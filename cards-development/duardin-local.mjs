@@ -1,0 +1,47 @@
+import {eligibleDamageReactions,planDamageReaction,mountDamageReactionMenu} from './duardin.mjs';
+// Adaptador para treino local; servidor autoritativo não deve confiar nele.
+export function snapshotCreature(id,c) {
+  return c?{id,catalogId:c.nome==='Duardin'?17:null,controller:c.dono,hp:Number(c.hpAtual),tokens:Number(c.fichasHabilidade),revealed:c.revelada===true&&!c.morrendo}:null;
+}
+export function contextForLocalDamage({event,board,blocked=false}) {
+  const target=snapshotCreature(event.targetId,board[event.targetId]);
+  if(target?.controller!=='jogador')return null;
+  const attacker=snapshotCreature(event.sourceId,board[event.sourceId]);
+  const leader=Object.entries(board).find(([id,c])=>c?.nome==='Duardin'&&c.dono===target.controller&&eligibleDamageReactions({event,champion:snapshotCreature(id,c),target,attacker,blocked}).length);
+  return leader?{event,champion:snapshotCreature(leader[0],leader[1]),target,attacker,blocked}:null;
+}
+export function createLocalReactionEngine({readBoard,readBlocked,choose,onError=()=>{}}) {
+  const settled=new Map(),pending=new Map();
+  function react(event) {
+    if(settled.has(event.id))return Promise.resolve(settled.get(event.id));
+    if(pending.has(event.id))return pending.get(event.id);
+    const before=readBoard(),original=contextForLocalDamage({event,board:before,blocked:readBlocked()});
+    if(!original)return null;
+    const leader=before[original.champion.id],target=before[event.targetId],source=before[event.sourceId];
+    const normal={eventId:event.id,incomingDamage:event.amount,reflectedEvent:null,tokenCost:0};
+    const work=Promise.resolve().then(()=>choose(original)).then(choice=>{
+      const board=readBoard(),current=contextForLocalDamage({event,board,blocked:readBlocked()});
+      let result=normal;
+      if(choice&&current&&current.champion.id===original.champion.id&&board[current.champion.id]===leader&&board[event.targetId]===target&&board[event.sourceId]===source) {
+        try{result=planDamageReaction(current,choice);leader.fichasHabilidade=result.tokensAfter;}catch(err){onError(err);}
+      }
+      settled.set(event.id,result);return result;
+    }).catch(err=>{onError(err);settled.set(event.id,normal);return normal;}).finally(()=>pending.delete(event.id));
+    pending.set(event.id,work);return work;
+  }
+  return {react};
+}
+export function showLocalReactionDialog(doc,context) {
+  return new Promise(resolve=>{
+    const overlay=doc.createElement('div');overlay.className='modal-overlay';overlay.id='overlay-duardin-reaction';
+    overlay.style.cssText='z-index:10000001;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.9)';
+    const panel=doc.createElement('div');panel.className='modal-content-fichas';panel.style.cssText='max-width:min(90vw,340px);max-height:85vh;overflow:auto;text-align:center;padding:18px';
+    overlay.append(panel);doc.body.append(overlay);
+    let finished=false;
+    const finish=choice=>{if(finished)return;finished=true;overlay.remove();resolve(choice)};
+    const menu=mountDamageReactionMenu(panel,context,finish);
+    if(!menu){finish(null);return;}
+    menu.style.cssText='display:flex;flex-direction:column;gap:12px';
+    overlay.addEventListener('click',e=>{if(e.target===overlay)finish(null)});
+  });
+}

@@ -11,8 +11,10 @@ const [cards,sql,ui] = await Promise.all([
 test("3x3: the original 16 creatures and art paths remain intact",()=>{
  const section=cards.slice(cards.indexOf("const MONSTROS = ["),cards.indexOf("const ATAQUES = ["));
  const creatures=[...section.matchAll(/\{ id: (\d+), nome: "([^"]+)"/g)];
- assert.equal(creatures.length,16);
- assert.equal(new Set(creatures.map(x=>x[1])).size,16);
+ assert.equal(creatures.length,17);
+ assert.deepEqual(creatures.slice(0,16).map(x=>Number(x[1])),Array.from({length:16},(_,i)=>i+1));
+ assert.equal(creatures[16][2],"Duardin");
+ assert.equal(new Set(creatures.map(x=>x[1])).size,17);
  assert.match(section,/nome: "Lion"[^\n]*elementos: \["Fogo", "Terra"\]/);
  assert.match(section,/nome: "Rex"[^\n]*elementos: \["Ar"\]/);
  assert.match(section,/nome: "Naty"[^\n]*elementos: \[\]/);

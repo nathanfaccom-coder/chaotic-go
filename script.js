@@ -874,6 +874,7 @@ window.spawnMonstrosNaArea = function(lat, lon, forcarPassivo = false) {
     let listaFiltrada = [];
     if (typeof MONSTROS !== 'undefined') {
         MONSTROS.forEach(m => {
+            if (m.disponivelCaptura === false) return; // homologação: não distribuir carta incompleta
             let triboOK = (triboRegra === "Qualquer" || m.tribo === triboRegra);
             let elementoOK = (!elementoRegra || (m.elementos && m.elementos.includes(elementoRegra)));
             
@@ -891,7 +892,7 @@ window.spawnMonstrosNaArea = function(lat, lon, forcarPassivo = false) {
     if (regrasLocal && regrasLocal.boostSpawn) {
         regrasLocal.boostSpawn.forEach(boost => {
             let monstroBoost = MONSTROS.find(m => m.nome === boost.nome);
-            if (monstroBoost) {
+            if (monstroBoost && monstroBoost.disponivelCaptura !== false) {
                 // Coloca várias cópias do monstro na listaFiltrada dependendo do "peso"
                 for (let i = 0; i < boost.peso; i++) {
                     listaFiltrada.push(monstroBoost);
