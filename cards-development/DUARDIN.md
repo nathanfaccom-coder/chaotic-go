@@ -18,4 +18,5 @@ Base main: dff4a769c675114ef83e3b977cd05526e89c069f. A arte aprovada tem os cinc
 6. Conferir com a evolução mais recente do outro chat; preservar alterações existentes. Não fazer merge deste rascunho enquanto os bloqueios estiverem abertos.
 
 ## Integração de homologação local
-Catálogo da branch: ID 17, raridade provisória 0,1, captura desativada. Menu e dedução conectados ao combate local em ataques, Bomba de Fogo, Leona e Frador. Falta veneno, demais fontes de dano, teste em navegador, concorrência, mortes simultâneas e DROME/Supabase autoritativo. Não integrar main enquanto faltarem artes e validação.
+Catálogo da branch: ID 17, raridade provisória 0,1, captura desativada. Menu e dedução conectados ao combate local em ataques, Bomba de Fogo, Leona e Frador. O veneno também está conectado ao adaptador local. Falta revisar demais fontes de dano, teste em navegador, concorrência, mortes simultâneas e DROME/Supabase autoritativo. Não integrar main enquanto faltarem artes e validação.
+A proteção contra veneno zera apenas o dano daquele evento; não cura nem retira a condição de envenenamento.

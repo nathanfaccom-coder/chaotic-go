@@ -179,6 +179,7 @@ function embaralharArray(array) {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 window.carregarDeckParaBatalha = function(salaId, souP1) {
+    motorReacaoDuardinLocal = null;
     campoJogador = { c1: null, c2: null, c3: null, c4: null, c5: null, c6: null };
     window.campoOponente = { c1: null, c2: null, c3: null, c4: null, c5: null, c6: null };
     window.slotSelecionadoMovimento = null;
@@ -1329,9 +1330,9 @@ window.resolverReacaoDanoLocal = function(alvoId, quantidade, tipo, origemId = n
     if (!motorReacaoDuardinLocal) motorReacaoDuardinLocal = createLocalReactionEngine({
         readBoard,readBlocked: () => Boolean(window.turnosPresoVinha?.jogador > 0),
         choose: async ctx => {
-            window.pausarCronometro?.();
+            if (ctx.event.kind !== 'poison') window.pausarCronometro?.();
             try { return await showLocalReactionDialog(document, ctx); }
-            finally { window.retomarCronometro?.(); }
+            finally { if (ctx.event.kind !== 'poison') window.retomarCronometro?.(); }
         },
         onError: err => console.warn('Reação Duardin:',err)
     });
@@ -4307,7 +4308,7 @@ window.processarFilaDeTurnos = function() {
 
 
 // O verdadeiro motor que vira a mesa (Separado do clique do botão)
-window.executarPassagemDeTurnoLocal = function() {
+window.executarPassagemDeTurnoLocal = async function() {
     clearInterval(window.cronometroTurnoInterval); // Interrompe o relógio antigo
     let emCombate = window.estadoCombate && window.estadoCombate.ativo;
 
@@ -4339,14 +4340,17 @@ window.executarPassagemDeTurnoLocal = function() {
     let prefixoLado = jogadorSaindo === 'jogador' ? 'jog-' : 'op-';
 
     if (ladoParaSofrerDano) {
-        Object.keys(ladoParaSofrerDano).forEach(chave => {
+        for (const chave of Object.keys(ladoParaSofrerDano)) {
             let monstro = ladoParaSofrerDano[chave];
             if (monstro && monstro.hpAtual > 0 && monstro.envenenadoLetal) {
-                monstro.hpAtual -= 5;
+                const escolhaVeneno = window.resolverReacaoDanoLocal(prefixoLado+chave,5,"poison");
+                const danoVeneno = escolhaVeneno ? (await escolhaVeneno).incomingDamage : 5;
+                if (ladoParaSofrerDano[chave] !== monstro) continue;
+                monstro.hpAtual -= danoVeneno;
                 if (monstro.hpAtual < 0) monstro.hpAtual = 0;
                 
                 let nomeDono = jogadorSaindo === 'jogador' ? "Seu" : "O";
-                window.mostrarMensagemScanner(`🐍 FIM DE TURNO: ${nomeDono} campeão ${monstro.nome} sofreu 5 de dano do Veneno Letal!`);
+                window.mostrarMensagemScanner(`🐍 FIM DE TURNO: ${nomeDono} campeão ${monstro.nome} sofreu ${danoVeneno} de dano do Veneno Letal!`);
                 if(window.tocarSFX) window.tocarSFX('notificacao');
                 
                 let elCard = document.getElementById(prefixoLado + chave);
@@ -4360,7 +4364,7 @@ window.executarPassagemDeTurnoLocal = function() {
                     setTimeout(() => window.encerrarCombateMorte(prefixoLado + chave), 500);
                 }
             }
-        });
+        }
     }
 
     if (window.estadoTurno.jogadorAtual === 'jogador') {
@@ -7155,19 +7159,22 @@ Object.defineProperty(window, 'modoAlvo', {
 // ==========================================
 // 🐍 EXORCISTA DO VENENO: Execução Segura Pós-Banner
 // ==========================================
-window.aplicarDanoVenenoLetalSeguro = function() {
+window.aplicarDanoVenenoLetalSeguro = async function() {
     let ladoParaSofrerDano = window.estadoTurno.jogadorAtual === 'jogador' ? campoJogador : window.campoOponente;
     let prefixoLado = window.estadoTurno.jogadorAtual === 'jogador' ? 'jog-' : 'op-';
 
     if (ladoParaSofrerDano) {
-        Object.keys(ladoParaSofrerDano).forEach(chave => {
+        for (const chave of Object.keys(ladoParaSofrerDano)) {
             let monstro = ladoParaSofrerDano[chave];
             if (monstro && monstro.hpAtual > 0 && monstro.envenenadoLetal) {
-                monstro.hpAtual -= 5;
+                const escolhaVeneno = window.resolverReacaoDanoLocal(prefixoLado+chave,5,"poison");
+                const danoVeneno = escolhaVeneno ? (await escolhaVeneno).incomingDamage : 5;
+                if (ladoParaSofrerDano[chave] !== monstro) continue;
+                monstro.hpAtual -= danoVeneno;
                 if (monstro.hpAtual < 0) monstro.hpAtual = 0;
                 
                 let nomeDono = window.estadoTurno.jogadorAtual === 'jogador' ? "Seu" : "O";
-                window.mostrarMensagemScanner(`🐍 ${nomeDono} campeão ${monstro.nome} sofreu 5 de dano do Veneno Letal!`);
+                window.mostrarMensagemScanner(`🐍 ${nomeDono} campeão ${monstro.nome} sofreu ${danoVeneno} de dano do Veneno Letal!`);
                 if(window.tocarSFX) window.tocarSFX('notificacao');
                 
                 let elCard = document.getElementById(prefixoLado + chave);
@@ -7182,6 +7189,6 @@ window.aplicarDanoVenenoLetalSeguro = function() {
                     setTimeout(() => window.encerrarCombateMorte(prefixoLado + chave), 1000);
                 }
             }
-        });
+        }
     }
 };
