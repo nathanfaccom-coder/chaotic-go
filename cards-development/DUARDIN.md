@@ -16,3 +16,6 @@ Base main: dff4a769c675114ef83e3b977cd05526e89c069f. A arte aprovada tem os cinc
 4. O DROME 3x3 tem liquidação server-side e funções específicas de efeitos; adicionar suporte e testes autoritativos antes de disponibilizar o campeão em partidas oficiais. Não usar sincronização cega de HP/fichas para substituir a validação.
 5. Testar 1x1/3x3, burst e cancelamento, desconexão/replay, duas telas, veneno/dano de área, derrota simultânea, deck e arte. Atualizar versão e verificar GitHub Pages após integração com main.
 6. Conferir com a evolução mais recente do outro chat; preservar alterações existentes. Não fazer merge deste rascunho enquanto os bloqueios estiverem abertos.
+
+## Integração de homologação local
+Catálogo da branch: ID 17, raridade provisória 0,1, captura desativada. Menu e dedução conectados ao combate local em ataques, Bomba de Fogo, Leona e Frador. Falta veneno, demais fontes de dano, teste em navegador, concorrência, mortes simultâneas e DROME/Supabase autoritativo. Não integrar main enquanto faltarem artes e validação.

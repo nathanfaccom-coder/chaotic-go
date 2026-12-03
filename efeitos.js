@@ -31,9 +31,12 @@ window.MotorDeEfeitos = {
     },
 
     // Efeito do Frador (ID 6): Causa 25 de Dano
-    "dano_25": function(alvo, fullId, atualizarTela) {
+    "dano_25": async function(alvo, fullId, atualizarTela) {
         if (!alvo) return;
-        alvo.hpAtual = Number(alvo.hpAtual) - 25;
+        const respostaFrador = window.resolverReacaoDanoLocal?.(fullId,25,"ability");
+        const danoFrador = respostaFrador ? (await respostaFrador).incomingDamage : 25;
+        if (window.obterCriaturaNoSlot(fullId) !== alvo) return;
+        alvo.hpAtual = Number(alvo.hpAtual) - danoFrador;
         let morreu = false;
         if (alvo.hpAtual <= 0) { alvo.hpAtual = 0; morreu = true; }
 
@@ -41,7 +44,7 @@ window.MotorDeEfeitos = {
             window.enviarAcaoRede({ tipo: 'sincronizar_hp', alvo: fullId, novoHp: alvo.hpAtual });
         }
 
-        window.mostrarMensagemScanner(`🔥 IMPACTO! ${alvo.nome} sofreu 25 de dano pelo efeito!`);
+        window.mostrarMensagemScanner(`🔥 IMPACTO! ${alvo.nome} sofreu ${danoFrador} de dano pelo efeito!`);
         if (window.tocarSFX) window.tocarSFX('notificacao'); 
         atualizarTela();
 

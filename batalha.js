@@ -1,3 +1,4 @@
+import {createLocalReactionEngine,showLocalReactionDialog} from "./cards-development/duardin-local.mjs";
 // ==========================================
 // CONFIGURAÇÕES DE DESIGN
 // ==========================================
@@ -802,7 +803,9 @@ window.abrirModalAcoesCriatura = function(fullId, criatura) {
         let dbCarta = typeof MONSTROS !== 'undefined' ? MONSTROS.find(m => m.nome === criatura.nome) : null;
         let custoHab = (dbCarta && dbCarta.custoHabilidade !== undefined) ? dbCarta.custoHabilidade : 1;
 
-        if (criatura.temEfeito && habilidadeAtiva) {
+        if (Array.isArray(dbCarta?.habilidades) && dbCarta.habilidades.length > 0) {
+            botoesHTML += `<p style="color:#ffd700">Habilidades de reação: escolha quando um aliado receber dano.</p>`;
+        } else if (criatura.temEfeito && habilidadeAtiva) {
             if (criatura.fichasHabilidade >= custoHab) {
                 botoesHTML += `<button class="btn-acao-modal" style="border-color: #ff9800; color: #ff9800;" onclick="window.usarHabilidade('${fullId}')">Usar Habilidade</button>`;
             } else {
@@ -1315,6 +1318,36 @@ function obterCriaturaNoSlot(fullId) {
 window.obterCriaturaNoSlot = obterCriaturaNoSlot; // 🔥 A PONTE GLOBAL PARA O EFEITOS.JS
 window.atualizarTelaBatalha = atualizarTelaBatalha; // 🔥 A PONTE DO RENDERIZADOR VISUAL
 
+let sequenciaDanoDuardin = 0;
+let motorReacaoDuardinLocal = null;
+window.resolverReacaoDanoLocal = function(alvoId, quantidade, tipo, origemId = null) {
+    if (window.salaBatalhaAtual && window.salaBatalhaAtual !== "sala_simulada") return null;
+    const readBoard = () => Object.fromEntries([
+        ...Object.entries(campoJogador || {}).map(([k,c]) => ['jog-'+k,c]),
+        ...Object.entries(window.campoOponente || {}).map(([k,c]) => ['op-'+k,c])
+    ]);
+    if (!motorReacaoDuardinLocal) motorReacaoDuardinLocal = createLocalReactionEngine({
+        readBoard,readBlocked: () => Boolean(window.turnosPresoVinha?.jogador > 0),
+        choose: async ctx => {
+            window.pausarCronometro?.();
+            try { return await showLocalReactionDialog(document, ctx); }
+            finally { window.retomarCronometro?.(); }
+        },
+        onError: err => console.warn('Reação Duardin:',err)
+    });
+    return motorReacaoDuardinLocal.react({id:'local-dano-'+(++sequenciaDanoDuardin),targetId:alvoId,sourceId:origemId,amount:Number(quantidade),kind:tipo});
+};
+function aplicarReflexoDuardinLocal(resultado) {
+    const reflexo = resultado?.reflectedEvent;
+    if (!reflexo) return;
+    const inimigo = obterCriaturaNoSlot(reflexo.targetId);
+    if (!inimigo || inimigo.morrendo || Number(inimigo.hpAtual) <= 0) return;
+    inimigo.hpAtual = Math.max(0,Number(inimigo.hpAtual)-reflexo.amount);
+    window.mostrarMensagemScanner('Duardin devolveu '+reflexo.amount+' de dano de combate!');
+    if (inimigo.hpAtual === 0) setTimeout(() => window.encerrarCombateMorte(reflexo.targetId),1000);
+}
+
+
 function setarCriaturaNoSlot(fullId, criatura) {
 
     if (fullId.startsWith('jog-')) campoJogador[fullId.replace('jog-', '')] = criatura;
@@ -1331,7 +1364,7 @@ window.conjuradorMugicAtual = null; // Guarda quem vai lançar a magia
 
 
 
-window.lidarComCliqueTabuleiro = function(fullId) {
+window.lidarComCliqueTabuleiro = async function(fullId) {
 
     // 🔥 1. INTERCEPTADOR DE ALVOS (MIRA HOLOGRÁFICA) 🔥
     if (window.modoAlvo) {
@@ -1345,6 +1378,9 @@ window.lidarComCliqueTabuleiro = function(fullId) {
             window.modoAlvo = null; // Desliga a mira
             
             let danoBomba = 25;
+            const respostaBomba = window.resolverReacaoDanoLocal(fullId,danoBomba,"equipment");
+            if (respostaBomba) danoBomba = (await respostaBomba).incomingDamage;
+            if (obterCriaturaNoSlot(fullId) !== alvo) return;
             alvo.hpAtual -= danoBomba;
             if (alvo.hpAtual < 0) alvo.hpAtual = 0;
 
@@ -1468,7 +1504,7 @@ window.lidarComCliqueTabuleiro = function(fullId) {
     console.log("GATILHO: Efeito ID encontrado:", efeitoIdEncontrado);
 
     if (efeitoIdEncontrado && window.MotorDeEfeitos && window.MotorDeEfeitos[efeitoIdEncontrado]) {
-        window.MotorDeEfeitos[efeitoIdEncontrado](alvo, fullId, atualizarTelaBatalha, ctx);
+        return window.MotorDeEfeitos[efeitoIdEncontrado](alvo, fullId, atualizarTelaBatalha, ctx);
     } else {
         window.mostrarMensagemScanner(`⚡ Efeito ativado em ${alvo.nome} (Efeito não programado).`); 
     }
@@ -1503,7 +1539,7 @@ window.lidarComCliqueTabuleiro = function(fullId) {
 
                     // 2. Chama o Motor de Efeitos, igual as Habilidades!
                     if (efeitoIdEncontrado && window.MotorDeEfeitos && window.MotorDeEfeitos[efeitoIdEncontrado]) {
-                        window.MotorDeEfeitos[efeitoIdEncontrado](alvo, fullId, atualizarTelaBatalha, ctx);
+                        return window.MotorDeEfeitos[efeitoIdEncontrado](alvo, fullId, atualizarTelaBatalha, ctx);
                     } else {
                         window.mostrarMensagemScanner(`✨ Mugic explodiu em ${alvo.nome}!`); 
                         if(window.tocarSFX) window.tocarSFX('notificacao'); 
@@ -1519,16 +1555,19 @@ window.lidarComCliqueTabuleiro = function(fullId) {
                 dono: 'jogador',
                 nomeAcao: `Passiva da Leona ➔ ${alvo.nome}`,
                 tipo: 'habilidade',
-                executar: function() {
-                    alvo.hpAtual -= 5;
+                executar: async function() {
+                    const respostaLeona = window.resolverReacaoDanoLocal(fullId,5,"ability",ctx.origem);
+                    const danoLeona = respostaLeona ? (await respostaLeona).incomingDamage : 5;
+                    if (obterCriaturaNoSlot(fullId) !== alvo) return;
+                    alvo.hpAtual -= danoLeona;
                     if (alvo.hpAtual < 0) alvo.hpAtual = 0;
                     
-                    window.mostrarMensagemScanner(`🦁 Leona atirou e causou 5 de dano em ${alvo.nome}!`);
+                    window.mostrarMensagemScanner(`🦁 Leona atirou e causou ${danoLeona} de dano em ${alvo.nome}!`);
                     if(window.tocarSFX) window.tocarSFX('notificacao');
                     
                     // Avisa a rede pra tirar a vida do inimigo
                     if (window.salaBatalhaAtual && window.salaBatalhaAtual !== "sala_simulada") {
-                        window.enviarAcaoRede({ tipo: 'dano', alvo: fullId, valor: 5 });
+                        window.enviarAcaoRede({ tipo: 'dano', alvo: fullId, valor: danoLeona });
                     }
                     
                     // Treme a carta atingida
@@ -3254,7 +3293,7 @@ window.negarRespostaBurst = function() {
     setTimeout(() => window.resolverBurst(), 1000);
 };
 
-window.resolverBurst = function() {
+window.resolverBurst = async function() {
     // 🔥 FAXINA VISUAL: Garante que o botão vai sumir quando a corrente resolver
     let btnC = document.getElementById('btn-cancelar-burst');
     if (btnC) btnC.style.display = 'none';
@@ -3268,7 +3307,8 @@ window.resolverBurst = function() {
 
     let acaoAtual = window.pilhaBurst.pop();
     window.mostrarMensagemScanner(`✨ Resolvendo: ${acaoAtual.nomeAcao}`);
-    acaoAtual.executar();
+    const resolucao = acaoAtual.executar();
+    if (resolucao && typeof resolucao.then === "function") await resolucao;
     setTimeout(() => window.resolverBurst(), 2500);
 };
 
@@ -4763,7 +4803,7 @@ window.usarCartaAtaque = function(indexMao, idAtaque, custo, danoBase, nomeAtaqu
             dono: 'jogador',
             nomeAcao: nomeAcaoBurst,
             tipo: 'ataque',
-            executar: function() {
+            executar: async function() {
                 // 1. ATUALIZA A MIRA DINAMICAMENTE (Caso o Spedman tenha trocado de lugar com o alvo original)
                 let alvoAtualId = idMonstroInimigo;
                 if (window.estadoCombate && window.estadoCombate.ativo) {
@@ -4788,8 +4828,13 @@ window.usarCartaAtaque = function(indexMao, idAtaque, custo, danoBase, nomeAtaqu
                     // ==========================================
                     // 1º PASSO: APLICAR O DANO BRUTO IMEDIATAMENTE
                     // ==========================================
+                    const escolhaDuardin = window.resolverReacaoDanoLocal(alvoAtualId,danoFinalAposBurst,"combat",idMeuMonstro);
+                    const resultadoDuardin = escolhaDuardin ? await escolhaDuardin : null;
+                    if (obterCriaturaNoSlot(alvoAtualId) !== alvo) return;
+                    if (resultadoDuardin) danoFinalAposBurst = resultadoDuardin.incomingDamage;
                     alvo.hpAtual -= danoFinalAposBurst; 
                     if (alvo.hpAtual < 0) alvo.hpAtual = 0; // Trava o negativo
+                    aplicarReflexoDuardinLocal(resultadoDuardin);
                     if(window.tocarSFX) window.tocarSFX('notificacao'); 
                     
                     let msgScanner = `💥 Dano aplicado! ${alvo.nome} perdeu ${danoFinalAposBurst} de energia!`;
@@ -5801,6 +5846,8 @@ window.iniciarMiraCuraVeneno = function(fullId) {
 // 2. USAR HABILIDADE (AGORA INTELIGENTE: COM OU SEM MIRA)
 window.usarHabilidade = function(fullId) {
     let criatura = obterCriaturaNoSlot(fullId);
+    if (!criatura) return;
+    if (criatura.nome === 'Duardin') { window.mostrarMensagemScanner('As habilidades de Duardin são reações ao dano.'); return; }
     
     let monstroDB = typeof MONSTROS !== 'undefined' ? MONSTROS.find(m => m.nome === criatura.nome) : null;
     let custoHab = (monstroDB && monstroDB.custoHabilidade !== undefined) ? monstroDB.custoHabilidade : 1;
