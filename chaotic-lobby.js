@@ -4283,7 +4283,7 @@
           :"SPEED: não houve carta adicional disponível ou sua mão estava cheia. Custo zero, sem dano. "):
          attackId==="104"?"🎲 Fogo Primordial: dado do servidor "+settled.fire_die_roll+
           " × 5 = "+settled.base_damage+" de dano calculado; resultado único do turno. ":
-         attackId==="105"?"Revelação opcional liberada: escolha um campeão virado para baixo ou dispense. ":
+         attackId==="105"?(settled.duardin_prevented_damage===5?"Duardin anulou o dano; revelação opcional não ativada. ":"Revelação opcional liberada: escolha um campeão virado para baixo ou dispense. "):
          attackId==="101"?"Bônus elemental NATURAL de Fogo/Água confirmado no servidor: "+
            (settled.elemental_bonus_damage||0)+". ":
          attackId==="107"?"Terra natural +"+(settled.elemental_bonus_damage||0)+

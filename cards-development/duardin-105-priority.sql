@@ -153,6 +153,14 @@ begin
  leader.remaining_tokens::integer,'combat',true,true,true,false,
  leader.position=w.defender_slot,false,true,null);
  if (plan->>'valid_input') is distinct from 'true' then raise exception 'Estado inválido';end if;
+ if exists(select 1 from public.chaotic_preview_3x3_training_attack_locks k where k.lobby_id=p_lobby_id and k.defender_id=w.defender_id and k.catalog_attack_id='107' and k.last_blocked_turn>=p_expected_turn) then return null;end if;
+ -- Nonlethal training pilot only. Do not offer unsupported reflections.
+ if hp_def.hp_remaining<=5 or hp_att.hp_remaining<=10 or exists(select 1 from public.chaotic_preview_3x3_allies o
+ join public.chaotic_preview_3x3_hp_wallets oh on oh.lobby_id=o.lobby_id and oh.actor_id=o.actor_id and oh.position=o.position and oh.creature_instance_id=o.creature_instance_id
+ join public.chaotic_preview_3x3_face_states f on f.lobby_id=o.lobby_id and f.actor_id=o.actor_id and f.position=o.position
+ where o.lobby_id=p_lobby_id and o.actor_id=w.attacker_id and o.creature_name='Duardin'
+ and o.remaining_tokens>0 and oh.hp_remaining>0 and f.face_up=true)
+ then plan:=jsonb_set(plan,'{reflect_available}','false'::jsonb);end if;
  return jsonb_build_object('defender_id',actor,'attacker_id',w.attacker_id,
  'leader_slot',leader.position,'target_slot',w.defender_slot,'attacker_slot',w.attacker_slot,
  'leader_instance',leader.creature_instance_id,'target_instance',hp_def.creature_instance_id,
