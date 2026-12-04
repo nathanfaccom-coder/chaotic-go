@@ -12,6 +12,7 @@ export function contextForLocalDamage({event,board,blocked=false}) {
 }
 export function createLocalReactionEngine({readBoard,readBlocked,choose,onError=()=>{}}) {
   const settled=new Map(),pending=new Map();
+  let queue=Promise.resolve();
   function react(event) {
     if(settled.has(event.id))return Promise.resolve(settled.get(event.id));
     if(pending.has(event.id))return pending.get(event.id);
@@ -19,14 +20,22 @@ export function createLocalReactionEngine({readBoard,readBlocked,choose,onError=
     if(!original)return null;
     const leader=before[original.champion.id],target=before[event.targetId],source=before[event.sourceId];
     const normal={eventId:event.id,incomingDamage:event.amount,reflectedEvent:null,tokenCost:0};
-    const work=Promise.resolve().then(()=>choose(original)).then(choice=>{
+    const readCurrent=()=>{
       const board=readBoard(),current=contextForLocalDamage({event,board,blocked:readBlocked()});
+      return current&&current.champion.id===original.champion.id&&board[current.champion.id]===leader&&board[event.targetId]===target&&board[event.sourceId]===source ? current:null;
+    };
+    const work=queue.then(()=>{
+      const current=readCurrent();
+      return current?choose(current):null;
+    }).then(choice=>{
+      const board=readBoard(),current=readCurrent();
       let result=normal;
       if(choice&&current&&current.champion.id===original.champion.id&&board[current.champion.id]===leader&&board[event.targetId]===target&&board[event.sourceId]===source) {
         try{result=planDamageReaction(current,choice);leader.fichasHabilidade=result.tokensAfter;}catch(err){onError(err);}
       }
       settled.set(event.id,result);return result;
     }).catch(err=>{onError(err);settled.set(event.id,normal);return normal;}).finally(()=>pending.delete(event.id));
+    queue=work.then(()=>undefined,()=>undefined);
     pending.set(event.id,work);return work;
   }
   return {react};

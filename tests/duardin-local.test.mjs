@@ -17,3 +17,25 @@ test('cannot protect enemy',()=>{const f=fixture();assert.equal(f.engine.react({
 test('block before choosing makes no reaction',()=>{const f=fixture();f.block();assert.equal(f.engine.react(f.event),null);});
 test('tokens revalidated at settlement',async()=>{const f=fixture();const p=f.engine.react(f.event);f.board['jog-c1'].fichasHabilidade=0;assert.equal((await p).incomingDamage,20);});
 test('replacement target cannot inherit reaction',async()=>{const f=fixture();const p=f.engine.react({...f.event,targetId:'jog-c2'});f.board['jog-c2']={...f.board['jog-c2']};assert.equal((await p).incomingDamage,20);assert.equal(f.board['jog-c1'].fichasHabilidade,2);});
+
+test('concurrent damage presents one prompt at a time, revalidating tokens before the next',async()=>{
+ const f=fixture(); let release,started=0;
+ const engine=createLocalReactionEngine({readBoard:()=>f.board,readBlocked:()=>false,choose:async ctx=>{
+  started++;
+  if(started===1) return new Promise(resolve=>release=resolve);
+  assert.equal(ctx.champion.tokens,1);
+  return 'duardin_proteger';
+ }});
+ const a=engine.react(f.event),b=engine.react({...f.event,id:'b',targetId:'jog-c2'});
+ await Promise.resolve(); assert.equal(started,1);
+ release('duardin_proteger'); assert.equal((await a).incomingDamage,0);
+ assert.equal((await b).incomingDamage,0);assert.equal(started,2);
+ assert.equal(f.board['jog-c1'].fichasHabilidade,0);
+});
+test('queued reaction automatically declines after prior reflection spends both tokens',async()=>{
+ const f=fixture();let count=0;
+ const engine=createLocalReactionEngine({readBoard:()=>f.board,readBlocked:()=>false,choose:async()=>{count++;return 'duardin_refletir';}});
+ const first=engine.react(f.event),second=engine.react({...f.event,id:'b'});
+ assert.equal((await first).reflectedEvent.amount,40);assert.equal((await second).incomingDamage,20);
+ assert.equal(count,1);assert.equal(f.board['jog-c1'].fichasHabilidade,0);
+});

@@ -20,3 +20,9 @@ Base main: dff4a769c675114ef83e3b977cd05526e89c069f. A arte aprovada tem os cinc
 ## Integração de homologação local
 Catálogo da branch: ID 17, raridade provisória 0,1, captura desativada. Menu e dedução conectados ao combate local em ataques, Bomba de Fogo, Leona e Frador. O veneno também está conectado ao adaptador local. Falta revisar demais fontes de dano, teste em navegador, concorrência, mortes simultâneas e DROME/Supabase autoritativo. Não integrar main enquanto faltarem artes e validação.
 A proteção contra veneno zera apenas o dano daquele evento; não cura nem retira a condição de envenenamento.
+
+## Revisão de 04/12
+- Incorporada a correção mais recente de alinhamento da main sem substituir as outras cartas.
+- Calibração específica da arte Duardin (1086 x 1448), mantendo os demais templates intactos.
+- Fila de reações locais: apenas um diálogo por vez e revalidação de fichas/alvo antes de mostrar a próxima escolha.
+- Artes PNG ainda requerem upload no caminho exato. O perfil aprovado (1024 x 1536) possui alpha. Multiplayer autoritativo e publicação seguem bloqueados.

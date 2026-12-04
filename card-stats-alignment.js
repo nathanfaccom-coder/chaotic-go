@@ -83,6 +83,23 @@
       // fallbacks that shift/oversize values in the installed PWA.
       layer.style.setProperty('--card-attribute-font', (paintedW * 0.04) + 'px');
       layer.style.setProperty('--card-energy-font', (paintedW * 0.072) + 'px');
+      // Duardin has an independently approved 1086 x 1448 template.
+      // Keep the original calibration for every other card.
+      const isDuardin = /(?:^|\/)duardin\.png(?:[?#]|$)/i.test(image.currentSrc || image.src || '');
+      const positions = {
+        'stat-coragem': [12.9,65.6],
+        'stat-poder': [12.9,72.2],
+        'stat-sabedoria': [12.9,78.4],
+        'stat-velocidade': [12.9,85.1],
+        'stat-energia': [87.3,93.6]
+      };
+      for (const [id,coords] of Object.entries(positions)) {
+        const node = document.getElementById(id);
+        if (!node) continue;
+        node.style.left = isDuardin ? coords[0]+'%' : '';
+        node.style.top = isDuardin ? coords[1]+'%' : '';
+        if (id !== 'stat-energia') node.style.width = isDuardin ? '5.5%' : '';
+      }
       layer.style.visibility = 'visible';
     }
     function schedule() {
