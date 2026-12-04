@@ -26,3 +26,9 @@ A proteção contra veneno zera apenas o dano daquele evento; não cura nem reti
 - Calibração específica da arte Duardin (1086 x 1448), mantendo os demais templates intactos.
 - Fila de reações locais: apenas um diálogo por vez e revalidação de fichas/alvo antes de mostrar a próxima escolha.
 - Artes PNG ainda requerem upload no caminho exato. O perfil aprovado (1024 x 1536) possui alpha. Multiplayer autoritativo e publicação seguem bloqueados.
+
+## Verificação direta do Supabase / preparação de publicação
+- O projeto ChaoticGO está acessível. O ID 17 não está presente no catálogo de referência e Duardin não está no catálogo de fichas; Johnes confirma o formato. `cards-development/duardin-catalog.sql` contém o cadastro idempotente com verificação de colisões. Não executar isoladamente antes de o motor estar pronto.
+- O backend de treino 3x3 usa `chaotic_preview_3x3_allies.remaining_tokens`, HP por posição, uma janela de prioridade e um registro de dano por turno. A restrição real `chaotic_preview_3x3_training_elemental_hp_after` exige HP final igual a HP anterior menos dano base, bônus e elemental; proteção não cabe nesse cálculo. Reflexão exige registro separado e tratamento de nocaute do atacante. Não contornar essa validação com updates do cliente.
+- Corrigida a identificação canônica do líder nas três verificações de composição do deck, inclusive cópias antigas que usam tipo ou tipoClasse. Bloqueio de captura reforçado no minigame, DNA e salvamento.
+- Arte aprovada ausente do GitHub. Conexão Git direta indisponível por DNS; a conexão de texto não permite transportar o PNG local. Não habilitar captura nem publicar até que os arquivos originais estejam nos caminhos definidos.

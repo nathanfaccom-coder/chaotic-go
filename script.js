@@ -308,9 +308,16 @@ window.mostrarMensagemScanner = function(texto) {
     setTimeout(() => cx.classList.remove("mostrar"), 2500);
 }
 
+function classeCanonicaCriatura(carta, catalogo) {
+    const original = Array.isArray(catalogo) ? catalogo.find(m => m.nome === carta?.nome) : null;
+    return String(original?.tipoClasse || carta?.tipo || carta?.tipoClasse || "Subordinado")
+        .toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
+}
+
 function gerarDNA(monstroID) {
     if (typeof MONSTROS === 'undefined') return;
     const dados = MONSTROS.find(m => m.id === monstroID);
+    if (!dados || dados.disponivelCaptura === false) return;
     document.getElementById("camada-stats").style.display = "block";
 
     function sortearMultiploDe5(maximo, minimo = 0) {
@@ -370,6 +377,7 @@ document.getElementById("btn-acao-dir").onclick = function() {
         mudarMusicaFundo('mapa'); 
         iniciarGPS(); 
     } else if (tipoDeCartaAtual === "monstro") {
+       if (!monstroAtual || monstroAtual.disponivelCaptura === false) { mostrarMensagemScanner("Criatura indisponível para captura."); return; }
        let novaCaptura = {
             id: Date.now(), nome: monstroAtual.nome, tribo: monstroAtual.tribo || "Azul", tipoCarta: "Criatura", 
             tipo: monstroAtual.tipoClasse || "Subordinado", // 🛠️ FIX: Agora o Scanner lê a palavra 'tipoClasse' do seu BD!
@@ -442,6 +450,7 @@ function voltarAoRadar() {
 // 4. LÓGICA DO MINI-GAME E RADAR
 // ==========================================
 function iniciarMinigame(monstro) {
+    if (!monstro || monstro.disponivelCaptura === false) return;
     mudarMusicaFundo('minigameCriatura');
     monstroAtual = monstro;
     window.modoMenu = false;
@@ -2647,16 +2656,7 @@ window.interceptarMontagemDeck = function(idCarta) {
     if (cartaSelecionada.tipoCarta === "Criatura") {
         // 💡 O Leitor Inteligente: Busca a classe verdadeira mesmo em cartas antigas bugadas!
         // 💡 FIX: O Juiz consulta o banco de dados oficial (MONSTROS) para garantir a classe de cartas antigas!
-        let tipoBruto = cartaSelecionada.tipo || cartaSelecionada.tipoClasse;
-        if (typeof MONSTROS !== 'undefined') {
-            let cartaOriginal = MONSTROS.find(m => m.nome === cartaSelecionada.nome);
-            if (cartaOriginal && cartaOriginal.tipoClasse) {
-                tipoBruto = cartaOriginal.tipoClasse; // Agora ele lê a propriedade certinha do seu BD!
-            }
-        }
-        tipoBruto = tipoBruto || "Subordinado"; // Se não achar de jeito nenhum, vira Subordinado.
-        
-        let tipoNormalizado = tipoBruto.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
+        let tipoNormalizado = classeCanonicaCriatura(cartaSelecionada, typeof MONSTROS !== 'undefined' ? MONSTROS : []);
         
         let limitePerCard = 3; // Padrão é 3 (Subordinado/Outros)
         let isLider = false;
@@ -2689,7 +2689,7 @@ window.interceptarMontagemDeck = function(idCarta) {
         // B.2 Regras Absolutas de LÍDER
         if (isLider) {
             let temLider = criaturasNoDeck.some(c => {
-                let t = (c.tipo || "Subordinado").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+                let t = classeCanonicaCriatura(c, typeof MONSTROS !== 'undefined' ? MONSTROS : []);
                 return t.includes("lider");
             });
             if (temLider) {
@@ -2699,7 +2699,7 @@ window.interceptarMontagemDeck = function(idCarta) {
             
             // Verifica se você não tá colocando um líder de cor diferente das tropas que já estão lá
             let subordinados = criaturasNoDeck.filter(c => {
-                let t = (c.tipo || "Subordinado").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+                let t = classeCanonicaCriatura(c, typeof MONSTROS !== 'undefined' ? MONSTROS : []);
                 return !t.includes("lider");
             });
             let conflitoTribo = subordinados.find(sub => sub.tribo !== cartaSelecionada.tribo);
@@ -2712,7 +2712,7 @@ window.interceptarMontagemDeck = function(idCarta) {
         // B.3 Regras Absolutas de TROPAS (Não-líderes)
         if (!isLider) {
             let liderNoDeck = criaturasNoDeck.find(c => {
-                let t = (c.tipo || "Subordinado").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+                let t = classeCanonicaCriatura(c, typeof MONSTROS !== 'undefined' ? MONSTROS : []);
                 return t.includes("lider");
             });
             if (liderNoDeck && liderNoDeck.tribo !== cartaSelecionada.tribo) {
