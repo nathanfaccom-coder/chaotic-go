@@ -4301,6 +4301,24 @@
       const expectedRoomId=room.id,expectedView=viewGeneration,expectedTurn=match.turn_no;
       await require3x3Phase(expectedTurn,["awaiting_defender"],true);
       requireActionContext(expectedRoomId,expectedTurn,expectedView);
+      // Staging gate stays OFF until authoritative 105 settlement and assets
+      // are installed and tested. Ordinary defense behavior is unchanged.
+      if(globalThis.CHAOTIC_DUARDIN_105_STAGING===true&&allies3x3.some(x=>
+        x.actor_id===userId&&x.creature_name==="Duardin"&&x.remaining_tokens>0)){
+        const {runDuardin105Priority,showDuardin105Choice}=await import("./cards-development/duardin-priority.mjs");
+        const result=await runDuardin105Priority({rpc,
+          choose:data=>showDuardin105Choice(document,data),
+          requireCurrent:()=>requireActionContext(expectedRoomId,expectedTurn,expectedView),
+          lobbyId:expectedRoomId,turnNo:expectedTurn});
+        if(result.handled){
+          if(!result.cancelled){
+            await refresh3x3Allies();
+            if(isActionContextCurrent(expectedRoomId,expectedTurn,expectedView))
+              note("Reação Duardin reservada. O servidor fará a liquidação do dano e das fichas.");
+          }
+          return;
+        }
+      }
       const window=await rpc("chaotic_pass_preview_3x3_defense",{
         p_lobby_id:expectedRoomId,p_expected_turn:expectedTurn
       });
