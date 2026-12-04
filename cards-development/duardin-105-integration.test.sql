@@ -1,0 +1,165 @@
+-- Duardin: end-to-end fixture for isolated test DB only.
+-- Prerequisites: base game schema and four staged duardin SQL files installed.
+-- Rolls back all synthetic users/rooms. NOT executed on production.
+begin;
+do $verify$
+declare
+ host uuid:=gen_random_uuid(); guest uuid:=gen_random_uuid(); room uuid;
+ i int; t int:=1; slot int; instance text; err text; opts jsonb; choice text;
+ target_hp integer; source_hp integer; expected_hp integer; expected_source integer;
+ expected_tokens integer; leader_visible boolean; leader_tokens integer;
+ dmg public.chaotic_preview_3x3_training_damage_events;
+ receipt jsonb;
+begin
+ if pg_catalog.to_regprocedure('chaotic_internal.settle_duardin_105(uuid,integer,integer)') is null then
+   raise exception 'Install the staged pilot on an isolated test database first';end if;
+ insert into auth.users(id,instance_id,role,aud,email,created_at,updated_at)
+ values(host,'00000000-0000-0000-0000-000000000000','authenticated','authenticated',host::text||'@example.invalid',now(),now()),
+ (guest,'00000000-0000-0000-0000-000000000000','authenticated','authenticated',guest::text||'@example.invalid',now(),now());
+ for scenario in 1..8 loop
+  room:=gen_random_uuid();i:=1;instance:='duardin-test-'||scenario;
+  slot:=case when scenario in (1,4) then 5 else 4 end;
+  target_hp:=case when scenario in (4,7) then 5 else 40 end;
+  source_hp:=case when scenario=6 then 10 else 30 end;
+  leader_visible:=scenario<>5;
+  leader_tokens:=case when scenario=8 then 0 else 2 end;
+  choice:=case when scenario in (1,2,4,7) then 'duardin_proteger'
+     when scenario=3 then 'duardin_refletir' else null end;
+  expected_hp:=case when choice='duardin_proteger' then target_hp else greatest(0,target_hp-5) end;
+  expected_source:=case when choice='duardin_refletir' then source_hp-10 else source_hp end;
+  expected_tokens:=leader_tokens-case when choice='duardin_proteger' then 1 when choice='duardin_refletir' then 2 else 0 end;
+  insert into public.chaotic_lobbies(id,code,host_id,guest_id,mode,status)
+   values(room,upper(left(replace(room::text,'-',''),12)),host,guest,'3x3','ready');
+  insert into public.chaotic_match_turns(lobby_id,host_id,guest_id,current_player,turn_no)
+   values(room,host,guest,host,t);
+  insert into public.chaotic_preview_3x3_allies
+   (lobby_id,actor_id,position,deck_slot,creature_instance_id,creature_name,starting_tokens,remaining_tokens)
+   select room,actor,pos,1,(case when actor=host then 'H' else 'G' end)||pos::text,
+    case when actor=guest and pos=4 then 'Duardin' when pos=4 then 'Johnes' when pos=5 then 'Promos' else 'Alakazaz' end,
+    case pos when 4 then 2 when 5 then 3 else 5 end,
+    case when actor=guest and pos=4 then leader_tokens when pos=4 then 2 when pos=5 then 3 else 5 end
+   from (select x.actor,y.pos from (values(host),(guest)) x(actor) cross join (values(4),(5),(6)) y(pos)) q;
+  insert into public.chaotic_preview_3x3_hp_wallets
+   (lobby_id,actor_id,position,creature_instance_id,creature_name,hp_initial,hp_max,hp_remaining,initialized_turn,damage_events)
+   select room,actor_id,position,creature_instance_id,creature_name,hp,hp,hp,1,0
+   from (select a.*,case when actor_id=host and position=4 then source_hp
+    when actor_id=guest and position=slot then target_hp else 40 end as hp
+    from public.chaotic_preview_3x3_allies a where lobby_id=room) h;
+  insert into public.chaotic_preview_3x3_board_positions
+   (lobby_id,actor_id,formation_slot,creature_instance_id,hex_position)
+   select room,actor_id,position,creature_instance_id,
+     case when actor_id=guest and position=slot then 4
+       when actor_id=guest and position=4 and slot=5 then 5
+       when position=4 then 4 when position=5 then 5 else 1 end
+   from public.chaotic_preview_3x3_allies where lobby_id=room;
+  insert into public.chaotic_preview_3x3_face_states
+   (lobby_id,actor_id,position,face_up,revealed_turn,reveal_reason)
+   select room,actor_id,position,visible,case when visible then 1 else null end,
+    case when visible then 'combat' else 'face_down' end
+   from (select a.*,not(actor_id=guest and position=4 and not leader_visible) as visible
+    from public.chaotic_preview_3x3_allies a where lobby_id=room) f;
+  insert into public.chaotic_preview_3x3_attack_wallets
+   (lobby_id,actor_id,deck_slot,prepared_turn,last_draw_turn,total_cards)
+   values(room,host,1,1,1,3);
+  perform set_config('request.jwt.claim.sub',host::text,true);
+  insert into public.chaotic_preview_3x3_contact_intents
+  (lobby_id,turn_no,attacker_id,defender_id,attacker_slot,defender_slot,
+   attacker_creature_instance_id,defender_creature_instance_id,
+   attacker_hex,defender_hex,attacker_hp_at_contact,defender_hp_at_contact)
+  values(room,t,host,guest,4,slot,'H4','G'||slot,4,4,source_hp,target_hp);
+  insert into public.chaotic_preview_3x3_attack_projections
+  (lobby_id,turn_no,actor_id,attack_deck_slot,attack_card_slot,attack_instance_id,
+   catalog_attack_id,attack_name,base_damage,attack_cost,
+   attacker_slot,defender_id,defender_slot,defender_hp_before,
+   defender_hp_projected,projected_hp_loss,hypothetical_knockout)
+  values(room,t,host,1,i,instance,'105','Vento Forte',5,1,4,guest,slot,target_hp,greatest(0,target_hp-5),least(target_hp,5),target_hp<=5);
+  insert into public.chaotic_preview_3x3_attack_hand
+  (lobby_id,actor_id,card_slot,attack_instance_id,draw_position,card_state,spent_turn,spent_reason)
+  values(room,host,i,instance,i,'spent',t,'attack');
+  insert into public.chaotic_preview_3x3_cost_inspections
+  (lobby_id,turn_no,actor_id,attack_instance_id,card_slot,catalog_attack_id,
+   attack_cost,points_available,can_afford,points_after_if_paid)
+  values(room,t,host,instance,i,'105',1,10,true,9);
+  insert into public.chaotic_preview_3x3_attack_spends
+  (lobby_id,turn_no,actor_id,attack_deck_slot,card_slot,attack_instance_id,
+   catalog_attack_id,training_attack_cost,points_before,points_after)
+  values(room,t,host,1,i,instance,'105',1,10,9);
+  insert into public.chaotic_preview_3x3_defense_windows
+  (lobby_id,turn_no,attacker_id,defender_id,attacker_slot,defender_slot,
+   attack_instance_id,training_attack_cost,status,defender_passed_at)
+  values(room,t,host,guest,4,slot,instance,1,'awaiting_defender',null);
+  insert into public.chaotic_preview_3x3_elemental_inspections
+  (lobby_id,turn_no,attacker_id,defender_id,attacker_slot,defender_slot,
+   attack_instance_id,catalog_attack_id,attack_name,base_damage,
+   fire_component,water_component,earth_component,air_component,
+   special_resolution,attacker_hp_at_contact,defender_hp_at_contact)
+  values(room,t,host,guest,4,slot,instance,'105','Vento Forte',5,0,0,0,0,'none',source_hp,target_hp);
+  insert into public.chaotic_preview_3x3_creature_element_checks
+  (lobby_id,turn_no,attacker_id,defender_id,attacker_slot,defender_slot,
+   attacker_creature_instance_id,defender_creature_instance_id,
+   attacker_creature_name,defender_creature_name,
+   attacker_base_elements,defender_base_elements,
+   fire_base_match,water_base_match,earth_base_match,air_base_match)
+  values(room,t,host,guest,4,slot,'H4','G'||slot,'Johnes',
+   case slot when 4 then 'Duardin' when 5 then 'Promos' else 'Alakazaz' end,
+   '["terra"]'::jsonb,case when slot=4 then '["fogo","terra"]'::jsonb else '[]'::jsonb end,false,false,false,false);
+  insert into public.chaotic_preview_3x3_private_equipment_checks
+  (lobby_id,turn_no,attacker_id,defender_id,defender_slot,
+   defender_creature_instance_id,source_deck_slot,equipment_status)
+  values(room,t,host,guest,slot,'G'||slot,1,'no_equipment_in_slot');
+
+  -- Attacker must not query or reserve the defender's choice.
+  err:=null;
+  begin perform public.chaotic_preview_duardin_105_options(room,t);
+  exception when others then get stacked diagnostics err=message_text;end;
+  if err is null or position('Somente o defensor' in err)=0 then
+    raise exception 'Attacker was not denied: %',err;end if;
+  perform set_config('request.jwt.claim.sub',guest::text,true);
+  opts:=public.chaotic_preview_duardin_105_options(room,t);
+  if (scenario in (5,8)) is distinct from (opts->>'supported'='false') then
+    raise exception 'Availability mismatch scenario %: %',scenario,opts;end if;
+  if scenario in (1,4,6,7) and coalesce(opts->'options','[]') @> '[{"id":"duardin_refletir"}]'::jsonb then
+    raise exception 'Unsupported reflection offered scenario %',scenario;end if;
+  if choice is not null then
+   if not (opts->'options' @> jsonb_build_array(jsonb_build_object('id',choice))) then
+    raise exception 'Missing eligible choice scenario %',scenario;end if;
+   receipt:=public.chaotic_preview_duardin_105_choose(room,t,choice);
+   if receipt->>'settled' is distinct from 'false' then raise exception 'Premature settlement';end if;
+   if (select remaining_tokens from public.chaotic_preview_3x3_allies
+     where lobby_id=room and actor_id=guest and position=4) is distinct from leader_tokens
+   then raise exception 'Tokens charged at reservation';end if;
+   err:=null;
+   begin perform public.chaotic_preview_duardin_105_choose(room,t,choice);
+   exception when others then get stacked diagnostics err=message_text;end;
+   if err is null then raise exception 'Duplicate reservation accepted';end if;
+  else
+   perform public.chaotic_pass_preview_3x3_defense(room,t);
+  end if;
+  perform set_config('request.jwt.claim.sub',host::text,true);
+  dmg:=public.chaotic_apply_preview_3x3_training_base_105(room,t);
+  if dmg.hp_before is distinct from target_hp or dmg.hp_after is distinct from expected_hp
+   or dmg.damage_dealt is distinct from target_hp-expected_hp
+   or dmg.duardin_prevented_damage is distinct from (case when choice='duardin_proteger' then 5 else 0 end)
+   or dmg.optional_reveal_pending is distinct from (expected_hp<target_hp)
+  then raise exception 'Damage receipt mismatch scenario %',scenario;end if;
+  if (select hp_remaining from public.chaotic_preview_3x3_hp_wallets
+    where lobby_id=room and actor_id=host and position=4) is distinct from expected_source
+   or (select hp_remaining from public.chaotic_preview_3x3_hp_wallets
+    where lobby_id=room and actor_id=guest and position=slot) is distinct from expected_hp
+   or (select remaining_tokens from public.chaotic_preview_3x3_allies
+    where lobby_id=room and actor_id=guest and position=4) is distinct from expected_tokens
+   then raise exception 'HP/token settlement mismatch scenario %',scenario;end if;
+  err:=null;
+  begin perform public.chaotic_apply_preview_3x3_training_base_105(room,t);
+  exception when others then get stacked diagnostics err=message_text;end;
+  if err is null then raise exception 'Attack replay accepted';end if;
+  if choice='duardin_proteger' then
+    if exists(select 1 from public.chaotic_preview_3x3_training_knockouts where lobby_id=room) then
+     raise exception 'KO despite prevented damage';end if;
+    if (select resolution_status from public.chaotic_preview_3x3_attack_spends where lobby_id=room and turn_no=t)
+     is distinct from 'training_base_damage_105_reveal_resolved' then raise exception 'Reveal not closed';end if;
+  end if;
+ end loop;
+end $verify$;
+rollback;
+select 'PASS: eight Duardin 105 pilot scenarios, fixtures rolled back' as result;

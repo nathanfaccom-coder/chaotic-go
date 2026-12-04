@@ -56,3 +56,9 @@ A proteção contra veneno zera apenas o dano daquele evento; não cura nem reti
 - A passagem de turno agora agrega chamadas concorrentes enquanto aguarda reação ao veneno. Evita duplicar a aplicação de dano por cliques repetidos. O Burst também impede que outra ação seja retirada da pilha enquanto aguarda uma escolha assíncrona.
 - A interface de resultado distingue empate por nocaute simultâneo da derrota, preservando vitória/derrota. Três testes isolados novos aprovados; sintaxe do batalha.js verificada. Não foi testado em navegador ou multiplayer.
 - As artes aprovadas foram verificadas localmente: duardin.png 1086x1448 RGB (1973578 bytes), duardin_perfil.png 1024x1536 RGBA (1831080 bytes). Não presentes no GitHub. A leitura de anexos só expõe referência de imagem e não os bytes ao conector GitHub; o ambiente com os PNGs não resolve api.github.com. Upload manual para a branch ainda necessário.
+
+
+## Teste integrado do piloto
+- `duardin-105-integration.test.sql` cria oito salas sintéticas com rollback, cobrindo proteção própria e de aliado, proteção de dano letal, reflexão não letal, líder oculto, fichas esgotadas, reflexão letal indisponível, reserva sem consumo antecipado e antirreplay. Adaptado do fixture real v0.1.63 e conferido contra as colunas/constraints atuais.
+- Este teste é **preparado, não executado**. O Supabase informou apenas a branch principal (nenhuma de homologação separada). Não foi criada uma branch paga e não foram executadas alterações DDL/fixtures no banco de produção. Deve ser executado em banco de teste com o piloto instalado.
+- O Anel Precioso (201) descreve perda de energia, não dano; preservado seu funcionamento atual, sem decidir que o efeito constitui dano. As duas artes anexadas continuam sem upload no GitHub: ambiente de arquivo não resolve github.com e a leitura do anexo não fornece bytes ao conector. Não reativar captura.
