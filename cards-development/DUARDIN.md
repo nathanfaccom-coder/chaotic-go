@@ -50,3 +50,9 @@ A proteção contra veneno zera apenas o dano daquele evento; não cura nem reti
 - A reserva foi conectada à definição da RPC real Vento Forte em `duardin-105-settlement.sql`, com guarda de fingerprint para não sobrescrever alterações concorrentes. A proteção compensa o dano e encerra a revelação; a reflexão não letal revalida identidade, turno e fichas e debita o atacante na mesma transação. Preservado o caminho original sem reação.
 - 12/12 cenários SELECT do cálculo da nova constraint passaram no PostgreSQL real. O SQL de migração NÃO foi instalado e a RPC completa não foi executada. Não habilitar até testes integrados.
 - Limites temporários: reflexão letal, proteção de dano refletido por outro Duardin e demais fontes de dano ainda não cobertos. O piloto restringe Vinha conservadoramente. Não são alterações definitivas das regras da carta. Captura, flag online e publicação seguem desativadas, artes ausentes.
+
+
+## Robustez do combate local
+- A passagem de turno agora agrega chamadas concorrentes enquanto aguarda reação ao veneno. Evita duplicar a aplicação de dano por cliques repetidos. O Burst também impede que outra ação seja retirada da pilha enquanto aguarda uma escolha assíncrona.
+- A interface de resultado distingue empate por nocaute simultâneo da derrota, preservando vitória/derrota. Três testes isolados novos aprovados; sintaxe do batalha.js verificada. Não foi testado em navegador ou multiplayer.
+- As artes aprovadas foram verificadas localmente: duardin.png 1086x1448 RGB (1973578 bytes), duardin_perfil.png 1024x1536 RGBA (1831080 bytes). Não presentes no GitHub. A leitura de anexos só expõe referência de imagem e não os bytes ao conector GitHub; o ambiente com os PNGs não resolve api.github.com. Upload manual para a branch ainda necessário.

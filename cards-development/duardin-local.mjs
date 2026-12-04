@@ -54,3 +54,22 @@ export function showLocalReactionDialog(doc,context) {
     overlay.addEventListener('click',e=>{if(e.target===overlay)finish(null)});
   });
 }
+
+/** Coalesce overlapping asynchronous calls; a declined/failed action can be retried. */
+export function singleFlight(fn) {
+  let pending=null;
+  return function(...args) {
+    if(pending) return pending;
+    const current=Promise.resolve().then(()=>fn.apply(this,args));
+    pending=current;
+    const clear=()=>{if(pending===current)pending=null;};
+    current.then(clear,clear);
+    return current;
+  };
+}
+/** The existing engine can produce a genuine draw after simultaneous knockouts. */
+export function battleOutcomePresentation(winner) {
+  if(winner==='empate')return {cor:'#d6ab43',titulo:'EMPATE!',subtitulo:'AMBOS OS EXÉRCITOS FORAM DESTRUÍDOS.'};
+  if(winner==='jogador')return {cor:'#4CAF50',titulo:'VITÓRIA!',subtitulo:'O DROME É SEU.'};
+  return {cor:'#e53935',titulo:'DERROTA!',subtitulo:'VOCÊ FOI DESTRUÍDO.'};
+}

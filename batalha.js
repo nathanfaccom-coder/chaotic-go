@@ -1,4 +1,4 @@
-import {createLocalReactionEngine,showLocalReactionDialog} from "./cards-development/duardin-local.mjs";
+import {createLocalReactionEngine,showLocalReactionDialog,singleFlight,battleOutcomePresentation} from "./cards-development/duardin-local.mjs";
 // ==========================================
 // CONFIGURAÇÕES DE DESIGN
 // ==========================================
@@ -3294,7 +3294,9 @@ window.negarRespostaBurst = function() {
     setTimeout(() => window.resolverBurst(), 1000);
 };
 
+let aguardandoLiquidacaoBurst = false;
 window.resolverBurst = async function() {
+    if (aguardandoLiquidacaoBurst) return;
     // 🔥 FAXINA VISUAL: Garante que o botão vai sumir quando a corrente resolver
     let btnC = document.getElementById('btn-cancelar-burst');
     if (btnC) btnC.style.display = 'none';
@@ -3308,8 +3310,13 @@ window.resolverBurst = async function() {
 
     let acaoAtual = window.pilhaBurst.pop();
     window.mostrarMensagemScanner(`✨ Resolvendo: ${acaoAtual.nomeAcao}`);
-    const resolucao = acaoAtual.executar();
-    if (resolucao && typeof resolucao.then === "function") await resolucao;
+    aguardandoLiquidacaoBurst = true;
+    try {
+        const resolucao = acaoAtual.executar();
+        if (resolucao && typeof resolucao.then === "function") await resolucao;
+    } finally {
+        aguardandoLiquidacaoBurst = false;
+    }
     setTimeout(() => window.resolverBurst(), 2500);
 };
 
@@ -4308,7 +4315,7 @@ window.processarFilaDeTurnos = function() {
 
 
 // O verdadeiro motor que vira a mesa (Separado do clique do botão)
-window.executarPassagemDeTurnoLocal = async function() {
+window.executarPassagemDeTurnoLocal = singleFlight(async function() {
     clearInterval(window.cronometroTurnoInterval); // Interrompe o relógio antigo
     let emCombate = window.estadoCombate && window.estadoCombate.ativo;
 
@@ -4477,7 +4484,7 @@ window.executarPassagemDeTurnoLocal = async function() {
         window.processandoTurno = false;
         window.processarFilaDeTurnos();
     }, 1500); 
-};
+});
 
 // ==========================================
 // 🔥 MOTOR DE DESCARTE E LIXO DA MÃO 🔥
@@ -5598,9 +5605,7 @@ window.declararVitoria = function(vencedor, motivo) {
     // 🔥 PARADA DE EMERGÊNCIA: A partida acabou! Desliga o Anti-AFK IMEDIATAMENTE para evitar W.O. Fantasma!
     if (typeof window.desligarSistemaAntiAFK === 'function') window.desligarSistemaAntiAFK();
 
-    let cor = vencedor === 'jogador' ? '#4CAF50' : '#e53935';
-    let titulo = vencedor === 'jogador' ? 'VITÓRIA!' : 'DERROTA!';
-    let subtitulo = vencedor === 'jogador' ? 'O DROME É SEU.' : 'VOCÊ FOI DESTRUÍDO.';
+    const {cor,titulo,subtitulo}=battleOutcomePresentation(vencedor);
     
     // Toca som de fim de partida (se tiver)
     if(window.tocarSFX) window.tocarSFX('notificacao');
