@@ -32,3 +32,10 @@ A proteção contra veneno zera apenas o dano daquele evento; não cura nem reti
 - O backend de treino 3x3 usa `chaotic_preview_3x3_allies.remaining_tokens`, HP por posição, uma janela de prioridade e um registro de dano por turno. A restrição real `chaotic_preview_3x3_training_elemental_hp_after` exige HP final igual a HP anterior menos dano base, bônus e elemental; proteção não cabe nesse cálculo. Reflexão exige registro separado e tratamento de nocaute do atacante. Não contornar essa validação com updates do cliente.
 - Corrigida a identificação canônica do líder nas três verificações de composição do deck, inclusive cópias antigas que usam tipo ou tipoClasse. Bloqueio de captura reforçado no minigame, DNA e salvamento.
 - Arte aprovada ausente do GitHub. Conexão Git direta indisponível por DNS; a conexão de texto não permite transportar o PNG local. Não habilitar captura nem publicar até que os arquivos originais estejam nos caminhos definidos.
+
+
+## Motor de cálculo PostgreSQL
+- `duardin-reaction-plan.sql` define uma função pura, interna, sem acesso por anon/authenticated. Usa valores provenientes do servidor; não é RPC de partida e não aceita dano informado pelo cliente. O chamador deverá rejeitar input inválido ou escolha recusada.
+- A mesma expressão SQL passou em 22/22 cenários SELECT executados no PostgreSQL do ChaoticGO (sem mutar dados ou criar funções). `duardin-reaction-plan.test.sql` permite repetir o teste após instalar o arquivo em ambiente de homologação.
+- Proteção, reflexão, recusa, dano letal duplo, fichas insuficientes, carta oculta, líder morto, controlador errado e reflexão recursiva cobertos. A reflexão usa o dano anterior ao clamp de energia, mantém o dano original.
+- Ainda não ligado às sete rotinas de dano de combate 3x3. A função de nocaute atual do banco rejeita a morte do atacante e tem restrições específicas de Vento Forte e cartas emprestadas; não alterar trigger ou constraints globalmente enquanto não houver teste integrado de dupla morte e prioridade. A arte segue ausente e a captura desabilitada.
