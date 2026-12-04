@@ -5,9 +5,10 @@ do $guard$
 begin
  if exists(select 1 from public.chaotic_preview_card_reference
    where kind='creature' and (card_id='17' or card_name='Duardin')
-   and not (card_id='17' and card_name='Duardin' and energy_base=70
-     and creature_elements='["fogo","terra"]'::jsonb
-     and creature_stats='{"coragem":90,"poder":55,"sabedoria":70,"velocidade":40,"energia":70}'::jsonb))
+   and (card_id is distinct from '17' or card_name is distinct from 'Duardin'
+     or energy_base is distinct from 70
+     or creature_elements is distinct from '["fogo","terra"]'::jsonb
+     or creature_stats is distinct from '{"coragem":90,"poder":55,"sabedoria":70,"velocidade":40,"energia":70}'::jsonb))
  then raise exception 'Duardin: conflicting canonical creature identity or stats'; end if;
  if exists(select 1 from public.chaotic_preview_mugic_token_catalog
    where creature_name='Duardin' and starting_tokens<>2)
