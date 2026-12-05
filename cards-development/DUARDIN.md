@@ -65,3 +65,6 @@ A proteção contra veneno zera apenas o dano daquele evento; não cura nem reti
 
 ## Reações do adversário local
 - Adaptador agora considera ambos os controladores e bloqueio Vinha por lado. IA local determinística protege aliados e reflete se sobreviver ao golpe e derrotar o atacante; não abre diálogo para o jogador escolher pelo adversário. Quatro testes isolados aprovados e sintaxe de batalha.js conferida. Política de IA provisória; ainda não valida todas as fontes de dano, navegador ou multiplayer.
+
+## Proteção contra reflexão local
+- O dano refletido passa pela reação de proteção do lado atingido, classificado como habilidade para impedir reflexão recursiva. A aplicação aguarda a escolha e revalida a identidade do alvo. Três testes isolados aprovados; navegador e servidor ainda pendentes.

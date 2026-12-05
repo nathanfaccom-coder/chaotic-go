@@ -1339,13 +1339,17 @@ window.resolverReacaoDanoLocal = function(alvoId, quantidade, tipo, origemId = n
     });
     return motorReacaoDuardinLocal.react({id:'local-dano-'+(++sequenciaDanoDuardin),targetId:alvoId,sourceId:origemId,amount:Number(quantidade),kind:tipo});
 };
-function aplicarReflexoDuardinLocal(resultado) {
+async function aplicarReflexoDuardinLocal(resultado) {
     const reflexo = resultado?.reflectedEvent;
     if (!reflexo) return;
     const inimigo = obterCriaturaNoSlot(reflexo.targetId);
     if (!inimigo || inimigo.morrendo || Number(inimigo.hpAtual) <= 0) return;
-    inimigo.hpAtual = Math.max(0,Number(inimigo.hpAtual)-reflexo.amount);
-    window.mostrarMensagemScanner('Duardin devolveu '+reflexo.amount+' de dano de combate!');
+    const escolha = window.resolverReacaoDanoLocal(reflexo.targetId,reflexo.amount,"ability",reflexo.sourceId);
+    const defesa = escolha ? await escolha : null;
+    if (obterCriaturaNoSlot(reflexo.targetId) !== inimigo || inimigo.morrendo || Number(inimigo.hpAtual) <= 0) return;
+    const dano = defesa ? defesa.incomingDamage : reflexo.amount;
+    inimigo.hpAtual = Math.max(0,Number(inimigo.hpAtual)-dano);
+    window.mostrarMensagemScanner('Duardin devolveu '+dano+' de dano de combate!');
     if (inimigo.hpAtual === 0) setTimeout(() => window.encerrarCombateMorte(reflexo.targetId),1000);
 }
 
@@ -4846,7 +4850,7 @@ window.usarCartaAtaque = function(indexMao, idAtaque, custo, danoBase, nomeAtaqu
                     if (resultadoDuardin) danoFinalAposBurst = resultadoDuardin.incomingDamage;
                     alvo.hpAtual -= danoFinalAposBurst; 
                     if (alvo.hpAtual < 0) alvo.hpAtual = 0; // Trava o negativo
-                    aplicarReflexoDuardinLocal(resultadoDuardin);
+                    await aplicarReflexoDuardinLocal(resultadoDuardin);
                     if(window.tocarSFX) window.tocarSFX('notificacao'); 
                     
                     let msgScanner = `💥 Dano aplicado! ${alvo.nome} perdeu ${danoFinalAposBurst} de energia!`;
