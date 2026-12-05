@@ -5,7 +5,7 @@ export function snapshotCreature(id,c) {
 }
 export function contextForLocalDamage({event,board,blocked=false}) {
   const target=snapshotCreature(event.targetId,board[event.targetId]);
-  if(target?.controller!=='jogador')return null;
+  if(!['jogador','oponente'].includes(target?.controller))return null;
   const attacker=snapshotCreature(event.sourceId,board[event.sourceId]);
   const leader=Object.entries(board).find(([id,c])=>c?.nome==='Duardin'&&c.dono===target.controller&&eligibleDamageReactions({event,champion:snapshotCreature(id,c),target,attacker,blocked}).length);
   return leader?{event,champion:snapshotCreature(leader[0],leader[1]),target,attacker,blocked}:null;
@@ -16,12 +16,12 @@ export function createLocalReactionEngine({readBoard,readBlocked,choose,onError=
   function react(event) {
     if(settled.has(event.id))return Promise.resolve(settled.get(event.id));
     if(pending.has(event.id))return pending.get(event.id);
-    const before=readBoard(),original=contextForLocalDamage({event,board:before,blocked:readBlocked()});
+    const before=readBoard(),original=contextForLocalDamage({event,board:before,blocked:readBlocked(event, snapshotCreature(event.targetId, before[event.targetId])?.controller)});
     if(!original)return null;
     const leader=before[original.champion.id],target=before[event.targetId],source=before[event.sourceId];
     const normal={eventId:event.id,incomingDamage:event.amount,reflectedEvent:null,tokenCost:0};
     const readCurrent=()=>{
-      const board=readBoard(),current=contextForLocalDamage({event,board,blocked:readBlocked()});
+      const board=readBoard(),current=contextForLocalDamage({event,board,blocked:readBlocked(event, snapshotCreature(event.targetId, board[event.targetId])?.controller)});
       return current&&current.champion.id===original.champion.id&&board[current.champion.id]===leader&&board[event.targetId]===target&&board[event.sourceId]===source ? current:null;
     };
     const work=queue.then(()=>{
@@ -39,6 +39,14 @@ export function createLocalReactionEngine({readBoard,readBlocked,choose,onError=
     pending.set(event.id,work);return work;
   }
   return {react};
+}
+// Deterministic local AI: preserve a living ally, or retaliate if it can defeat the attacker without dying.
+export function chooseLocalOpponentReaction(context) {
+  const options=eligibleDamageReactions(context);
+  const has=id=>options.some(x=>x.id===id);
+  if(has('duardin_refletir') && context.event.amount<context.target.hp &&
+     context.event.amount*2>=context.attacker.hp) return 'duardin_refletir';
+  return has('duardin_proteger')?'duardin_proteger':null;
 }
 export function showLocalReactionDialog(doc,context) {
   return new Promise(resolve=>{

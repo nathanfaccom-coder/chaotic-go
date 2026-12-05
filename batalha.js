@@ -1,4 +1,4 @@
-import {createLocalReactionEngine,showLocalReactionDialog,singleFlight,battleOutcomePresentation} from "./cards-development/duardin-local.mjs";
+import {createLocalReactionEngine,showLocalReactionDialog,singleFlight,battleOutcomePresentation,chooseLocalOpponentReaction} from "./cards-development/duardin-local.mjs";
 // ==========================================
 // CONFIGURAÇÕES DE DESIGN
 // ==========================================
@@ -1328,8 +1328,9 @@ window.resolverReacaoDanoLocal = function(alvoId, quantidade, tipo, origemId = n
         ...Object.entries(window.campoOponente || {}).map(([k,c]) => ['op-'+k,c])
     ]);
     if (!motorReacaoDuardinLocal) motorReacaoDuardinLocal = createLocalReactionEngine({
-        readBoard,readBlocked: () => Boolean(window.turnosPresoVinha?.jogador > 0),
+        readBoard,readBlocked: (_event,side) => Boolean(window.turnosPresoVinha?.[side] > 0),
         choose: async ctx => {
+            if (ctx.champion.controller === 'oponente') return chooseLocalOpponentReaction(ctx);
             if (ctx.event.kind !== 'poison') window.pausarCronometro?.();
             try { return await showLocalReactionDialog(document, ctx); }
             finally { if (ctx.event.kind !== 'poison') window.retomarCronometro?.(); }
