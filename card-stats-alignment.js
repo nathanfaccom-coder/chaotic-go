@@ -63,7 +63,8 @@
       // keywords (e.g. "top left"). Lengths are offsets, not fractions.
       const position = computed.objectPosition.trim().split(/\s+/);
       const vertical = v => v === 'top' || v === 'bottom';
-      if (vertical(position[0]) && !vertical(position[1])) position.reverse();
+      if (position.length === 1 && vertical(position[0])) position.unshift('center');
+      else if (vertical(position[0]) && !vertical(position[1])) position.reverse();
       function displacement(value, remaining) {
         if (value === 'left' || value === 'top') return 0;
         if (value === 'right' || value === 'bottom') return remaining;
