@@ -14,10 +14,13 @@ export function createLocalReactionEngine({readBoard,readBlocked,choose,onError=
   const settled=new Map(),pending=new Map();
   let queue=Promise.resolve();
   function react(event) {
-    if(settled.has(event.id))return Promise.resolve(settled.get(event.id));
+    if(settled.has(event.id)) {
+      const result=settled.get(event.id);
+      return result===null?null:Promise.resolve(result);
+    }
     if(pending.has(event.id))return pending.get(event.id);
     const before=readBoard(),original=contextForLocalDamage({event,board:before,blocked:readBlocked(event, snapshotCreature(event.targetId, before[event.targetId])?.controller)});
-    if(!original)return null;
+    if(!original){settled.set(event.id,null);return null;}
     const leader=before[original.champion.id],target=before[event.targetId],source=before[event.sourceId];
     const normal={eventId:event.id,incomingDamage:event.amount,reflectedEvent:null,tokenCost:0};
     const readCurrent=()=>{
