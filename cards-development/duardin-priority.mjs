@@ -10,7 +10,8 @@ export function normalizeDuardinOptions(data){
  throw Error('Dados da reação Duardin inválidos.');
  const seen=new Set();
  return data.options.map(o=>{
-  const expected=abilities[o?.id];
+  if(typeof o?.id!=='string')throw Error('Opção de reação Duardin inválida.');
+  const expected=abilities[o.id];
   if(!Object.hasOwn(abilities,o?.id)||o.cost!==expected.cost||seen.has(o.id)||o.cost>data.tokens)
    throw Error('Opção de reação Duardin inválida.');
   seen.add(o.id);return {id:o.id,...expected};
