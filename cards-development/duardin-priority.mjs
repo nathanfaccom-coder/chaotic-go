@@ -4,7 +4,8 @@ const abilities=Object.freeze({
  duardin_refletir:{cost:2,label:'Contra-ataque',description:'Duardin recebe o dano original e devolve o dobro ao atacante.'}
 });
 export function normalizeDuardinOptions(data){
- if(data?.supported!==true)return [];
+ if(data?.supported===false&&Array.isArray(data.options)&&data.options.length===0)return [];
+ if(data?.supported!==true)throw Error('Dados da reação Duardin inválidos.');
  if(data.raw_damage!==5||!Number.isInteger(data.tokens)||data.tokens<1||data.tokens>20
  ||![4,5,6].includes(data.target_slot)||!Array.isArray(data.options))
  throw Error('Dados da reação Duardin inválidos.');
