@@ -1341,7 +1341,8 @@ window.resolverReacaoDanoLocal = function(alvoId, quantidade, tipo, origemId = n
 };
 async function aplicarReflexoDuardinLocal(resultado) {
     const reflexo = resultado?.reflectedEvent;
-    if (!reflexo) return;
+    if (!reflexo || aplicarReflexoDuardinLocal.aplicados?.has(reflexo)) return;
+    (aplicarReflexoDuardinLocal.aplicados ??= new WeakSet()).add(reflexo);
     const inimigo = obterCriaturaNoSlot(reflexo.targetId);
     if (!inimigo || inimigo.morrendo || Number(inimigo.hpAtual) <= 0) return;
     const escolha = window.resolverReacaoDanoLocal(reflexo.targetId,reflexo.amount,"ability",reflexo.sourceId);
