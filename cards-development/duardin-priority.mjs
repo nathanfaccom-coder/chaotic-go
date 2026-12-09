@@ -7,7 +7,8 @@ export function normalizeDuardinOptions(data){
  if(data?.supported===false&&Array.isArray(data.options)&&data.options.length===0)return [];
  if(data?.supported!==true)throw Error('Dados da reação Duardin inválidos.');
  if(data.raw_damage!==5||!Number.isInteger(data.tokens)||data.tokens<1||data.tokens>20
- ||![4,5,6].includes(data.target_slot)||!Array.isArray(data.options))
+ ||![4,5,6].includes(data.target_slot)||!Array.isArray(data.options)
+ ||!data.options.some(o=>o?.id==='duardin_proteger'))
  throw Error('Dados da reação Duardin inválidos.');
  const seen=new Set();
  return data.options.map(o=>{
