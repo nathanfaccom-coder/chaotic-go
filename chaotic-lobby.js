@@ -4320,8 +4320,10 @@
           :settled.optional_reveal_pending===false
           ?"Treino encerrado sem revelação opcional. Consulte o comprovante. "
           :"Revelação opcional liberada: escolha um campeão virado para baixo ou dispense. "):
-         attackId==="101"?"Bônus elemental NATURAL de Fogo/Água confirmado no servidor: "+
-           (settled.elemental_bonus_damage||0)+". ":
+         attackId==="101"?(settled.duardin_prevented_damage>0
+          ?"Duardin preveniu "+settled.duardin_prevented_damage+" de dano base e elemental. "
+          :"Bônus elemental NATURAL de Fogo/Água confirmado no servidor: "+
+           (settled.elemental_bonus_damage||0)+". "):
          attackId==="107"?"Terra natural +"+(settled.elemental_bonus_damage||0)+
            "; bloqueio de ataque/compra no próximo turno. Habilidades/Mugics ainda pendentes. ":
          attackId==="110"?"SONAR: bônus Terra/Ar aplicado "+(settled.elemental_bonus_damage||0)+
@@ -4341,8 +4343,11 @@
       // are installed and tested. Ordinary defense behavior is unchanged.
       if(globalThis.CHAOTIC_DUARDIN_105_STAGING===true&&allies3x3.some(x=>
         x.actor_id===userId&&x.creature_name==="Duardin"&&x.remaining_tokens>0)){
-        const {runDuardin105Priority,showDuardin105Choice}=await import("./cards-development/duardin-priority.mjs");
-        const result=await runDuardin105Priority({rpc,
+        const {runDuardin101Protection,runDuardin105Priority,showDuardin105Choice}=await import("./cards-development/duardin-priority.mjs");
+        const attackId=attackProjections3x3.find(x=>x.turn_no===expectedTurn
+          &&x.actor_id===match.current_player)?.catalog_attack_id;
+        const runPriority=attackId==="101"?runDuardin101Protection:runDuardin105Priority;
+        const result=await runPriority({rpc,
           choose:data=>showDuardin105Choice(document,data),
           requireCurrent:()=>requireActionContext(expectedRoomId,expectedTurn,expectedView),
           lobbyId:expectedRoomId,turnNo:expectedTurn});

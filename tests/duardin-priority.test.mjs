@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {normalizeDuardinOptions,runDuardin105Priority,runDuardin105Reflection} from '../cards-development/duardin-priority.mjs';
+import {normalizeDuardinOptions,runDuardin105Priority,runDuardin105Reflection,runDuardin101Protection} from '../cards-development/duardin-priority.mjs';
 const data={supported:true,raw_damage:5,target_slot:4,tokens:2,options:[
 {id:'duardin_proteger',cost:1},{id:'duardin_refletir',cost:2}]};
 function fixture(selection='duardin_refletir',response=data){
@@ -71,4 +71,39 @@ test('reflected damage rejects another reflection and ignores a stale decision',
  stale.args.requireCurrent=()=>{if(++checks===3)throw Error('stale');};
  await assert.rejects(()=>runDuardin105Reflection(stale.args),/stale/);
  assert.equal(stale.calls.length,1);
+});
+
+
+test('Acid 101 offers only protection for the quoted native elemental total',async()=>{
+ for(const amount of [10,15,20]){
+  const f=reflectionFixture('duardin_proteger');
+  const rpc=f.args.rpc;
+  f.args.rpc=async(method,args)=>({...await rpc(method,args),raw_damage:amount});
+  const result=await runDuardin101Protection(f.args);
+  assert.equal(result.receipt.choice,'duardin_proteger');
+  assert.equal(f.choices[0].damage,amount);
+  assert.equal(f.choices[0].reflected,false);
+  assert.deepEqual(f.choices[0].options.map(x=>[x.id,x.cost]),[['duardin_proteger',1]]);
+  assert.deepEqual(f.calls[1],['chaotic_preview_duardin_101_protection',{
+   p_lobby_id:'room',p_expected_turn:3,p_choice:'duardin_proteger'
+  }]);
+ }
+});
+test('Acid 101 sends explicit passes and leaves a closed dialog pending',async()=>{
+ const pass=reflectionFixture('pass');
+ assert.equal((await runDuardin101Protection(pass.args)).receipt.choice,'pass');
+ assert.equal(pass.calls[1][1].p_choice,'pass');
+ const cancel=reflectionFixture(null);
+ assert.deepEqual(await runDuardin101Protection(cancel.args),{handled:true,cancelled:true});
+ assert.equal(cancel.calls.length,1);
+});
+test('Acid 101 rejects invalid server damage and unauthorized client choices',async()=>{
+ const tampered=reflectionFixture('duardin_proteger');
+ const rpc=tampered.args.rpc;
+ tampered.args.rpc=async(method,args)=>({...await rpc(method,args),raw_damage:35});
+ await assert.rejects(()=>runDuardin101Protection(tampered.args),/Dados da proteção/);
+ assert.equal(tampered.choices.length,0);
+ const reflect=reflectionFixture('duardin_refletir');
+ await assert.rejects(()=>runDuardin101Protection(reflect.args),/Escolha inválida/);
+ assert.equal(reflect.calls.length,1);
 });

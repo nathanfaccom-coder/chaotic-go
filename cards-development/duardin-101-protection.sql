@@ -1,0 +1,394 @@
+-- STAGING ONLY. Install after the 105 pilot and existing 101 training RPC.
+begin;
+do $guard$
+begin
+ if md5(pg_get_functiondef('public.chaotic_apply_preview_3x3_training_acid_101(uuid,integer)'::regprocedure))
+  is distinct from '74620d95afc8598583863b42d208fd7d'
+ then raise exception 'A RPC 101 mudou; revise a integração Duardin';end if;
+end $guard$;
+
+-- Only 101's entire unmodified native attack may be prevented here.
+-- Keep the previous Vento Forte and ordinary damage cases.
+alter table public.chaotic_preview_3x3_training_damage_events
+ drop constraint chaotic_preview_3x3_training_elemental_hp_after,
+ add constraint chaotic_preview_3x3_training_elemental_hp_after check(
+  hp_after=greatest(0,hp_before-base_damage-bonus_damage-elemental_bonus_damage+duardin_prevented_damage)
+  and hp_after between 0 and 500
+  and (duardin_prevented_damage=0 or (
+   bonus_damage=0 and immunity_prevented_damage=0 and hp_before=hp_after and damage_dealt=0
+   and not optional_reveal_pending and effects_fully_resolved
+   and ((catalog_attack_id='105' and base_damage=5 and elemental_bonus_damage=0 and duardin_prevented_damage=5)
+    or (catalog_attack_id='101' and base_damage=10 and duardin_prevented_damage=10+elemental_bonus_damage))
+ )));
+
+create table chaotic_internal.duardin_101_intents (
+ lobby_id uuid not null,
+ turn_no integer not null,
+ attacker_id uuid not null,
+ defender_id uuid not null,
+ attack_instance text not null,
+ attacker_slot smallint not null check(attacker_slot between 4 and 6),
+ attacker_instance text not null,
+ defender_slot smallint not null check(defender_slot between 4 and 6),
+ defender_instance text not null,
+ protector_slot smallint not null check(protector_slot between 4 and 6),
+ protector_instance text not null,
+ protector_tokens smallint not null check(protector_tokens between 1 and 20),
+ raw_damage smallint not null check(raw_damage in (10,15,20)),
+ choice text not null check(choice in ('duardin_proteger','pass')),
+ settled boolean not null default false,
+ primary key(lobby_id,turn_no),
+ foreign key(lobby_id,turn_no)
+  references public.chaotic_preview_3x3_defense_windows(lobby_id,turn_no) on delete cascade,
+ check(attacker_id<>defender_id)
+);
+alter table chaotic_internal.duardin_101_intents enable row level security;
+revoke all on chaotic_internal.duardin_101_intents from public,anon,authenticated;
+
+-- Factored from the existing 101 RPC. Both the defense quote and the
+-- settlement validate the same paid attack and natural-element calculation.
+create function chaotic_internal.duardin_101_attack_context(
+ p_lobby_id uuid,p_expected_turn integer,p_defender_preview boolean
+) returns table(
+ source public.chaotic_preview_3x3_hp_wallets,
+ target public.chaotic_preview_3x3_hp_wallets,
+ attack_instance text,
+ native_bonus integer
+) language plpgsql security invoker set search_path=''
+as $fn$
+declare
+ actor uuid:=auth.uid();
+ requester uuid:=actor;
+ m public.chaotic_match_turns;
+ l public.chaotic_lobbies;
+ w public.chaotic_preview_3x3_defense_windows;
+ contact public.chaotic_preview_3x3_contact_intents;
+ proj public.chaotic_preview_3x3_attack_projections;
+ paid public.chaotic_preview_3x3_attack_spends;
+ meta public.chaotic_preview_3x3_elemental_inspections;
+ creature public.chaotic_preview_3x3_creature_element_checks;
+ gear public.chaotic_preview_3x3_private_equipment_checks;
+ hp_def public.chaotic_preview_3x3_hp_wallets;
+ hp_att public.chaotic_preview_3x3_hp_wallets;
+ damage_points integer;
+ elemental_bonus integer;
+ actor_ally public.chaotic_preview_3x3_allies;
+ actor_deck jsonb;
+ actual_elements jsonb;
+ element_count integer;
+ fire_granted boolean;
+ water_granted boolean;
+ expected_name text;
+ expected_cost integer;
+begin
+ if actor is null then raise exception 'Faça login';end if;
+ if p_lobby_id is null or p_expected_turn is null or p_expected_turn not between 1 and 120
+ then raise exception 'Turno de dano de treino inválido';end if;
+ select * into m from public.chaotic_match_turns
+  where lobby_id=p_lobby_id for update;
+ if not found or m.status<>'active' or m.turn_no<>p_expected_turn
+   or requester not in(m.host_id,m.guest_id)
+   or (not p_defender_preview and m.current_player is distinct from requester)
+   or (p_defender_preview and m.current_player is not distinct from requester)
+ then raise exception 'Somente o participante autorizado no turno ativo';end if;
+ actor:=m.current_player;
+ select * into l from public.chaotic_lobbies where id=p_lobby_id;
+ if not found or l.mode<>'3x3' or l.status<>'ready' or l.expires_at<=now()
+  or l.host_id is distinct from m.host_id or l.guest_id is distinct from m.guest_id
+ then raise exception 'Sala de treino 3x3 inválida';end if;
+ select * into w from public.chaotic_preview_3x3_defense_windows
+  where lobby_id=p_lobby_id and turn_no=p_expected_turn for update;
+ if not found or w.attacker_id is distinct from actor
+   or w.defender_id is distinct from
+    (case when actor=m.host_id then m.guest_id else m.host_id end)
+   or w.status is distinct from (case when p_defender_preview then 'awaiting_defender' else 'defender_passed_preview' end)
+   or (w.defender_passed_at is null) is distinct from p_defender_preview
+ then raise exception 'O defensor precisa passar a reação de treino antes do dano';end if;
+ if exists(select 1 from public.chaotic_preview_3x3_training_damage_events
+  where lobby_id=p_lobby_id and turn_no=p_expected_turn)
+ then raise exception 'Dano já debitado neste turno (antirreplay)';end if;
+ select * into contact from public.chaotic_preview_3x3_contact_intents
+  where lobby_id=p_lobby_id and turn_no=p_expected_turn;
+ select * into proj from public.chaotic_preview_3x3_attack_projections
+  where lobby_id=p_lobby_id and turn_no=p_expected_turn;
+ select * into paid from public.chaotic_preview_3x3_attack_spends
+  where lobby_id=p_lobby_id and turn_no=p_expected_turn for update;
+ if contact.lobby_id is null or proj.lobby_id is null or paid.lobby_id is null
+  or contact.attacker_id is distinct from actor
+  or contact.defender_id is distinct from w.defender_id
+  or contact.attacker_slot is distinct from w.attacker_slot
+  or contact.defender_slot is distinct from w.defender_slot
+  or contact.damage_applied or contact.official_match_modified
+  or proj.actor_id is distinct from actor
+  or proj.defender_id is distinct from w.defender_id
+  or proj.attacker_slot is distinct from w.attacker_slot
+  or proj.defender_slot is distinct from w.defender_slot
+  or proj.attack_instance_id is distinct from w.attack_instance_id
+  or paid.actor_id is distinct from actor
+  or paid.attack_instance_id is distinct from w.attack_instance_id
+  or paid.attack_instance_id is distinct from proj.attack_instance_id
+  or paid.training_attack_cost is distinct from w.training_attack_cost
+  or not paid.training_points_paid or not paid.training_card_spent
+  or paid.training_damage_applied or paid.official_match_modified
+ then raise exception 'Contato, ataque ou pagamento de treino divergente';end if;
+ if proj.catalog_attack_id<>'101' then
+  raise exception 'Somente Ácido Gástrico 101 é suportado por esta função elemental';end if;
+ damage_points:=10;
+ expected_name:='Ácido Gástrico';
+ expected_cost:=3;
+ if proj.attack_name is distinct from expected_name
+  or proj.base_damage is distinct from damage_points
+  or proj.attack_cost is distinct from expected_cost
+  or paid.catalog_attack_id is distinct from proj.catalog_attack_id
+  or paid.training_attack_cost is distinct from expected_cost
+  or proj.defender_hp_before is distinct from contact.defender_hp_at_contact
+ then raise exception 'Dados do Ácido Gástrico divergentes do catálogo original';end if;
+ if not exists(select 1 from public.chaotic_preview_card_reference c
+  where c.kind='attack' and c.card_id=proj.catalog_attack_id
+   and c.card_name=expected_name
+   and c.base_damage=damage_points and c.attack_cost=expected_cost)
+ then raise exception 'Referência canônica do Ácido Gástrico ausente';end if;
+ select * into meta from public.chaotic_preview_3x3_elemental_inspections
+  where lobby_id=p_lobby_id and turn_no=p_expected_turn;
+ select * into creature from public.chaotic_preview_3x3_creature_element_checks
+  where lobby_id=p_lobby_id and turn_no=p_expected_turn;
+ if meta.lobby_id is null or creature.lobby_id is null
+  or meta.attack_instance_id is distinct from w.attack_instance_id
+  or meta.catalog_attack_id is distinct from proj.catalog_attack_id
+  or meta.base_damage is distinct from damage_points
+  or meta.special_resolution<>'none'
+  or meta.fire_component<>5 or meta.water_component<>5
+  or meta.earth_component<>0 or meta.air_component<>0
+  or meta.attacker_id is distinct from actor
+  or meta.defender_id is distinct from w.defender_id
+  or creature.attacker_id is distinct from actor
+  or creature.defender_id is distinct from w.defender_id
+  or creature.attacker_slot is distinct from w.attacker_slot
+  or creature.defender_slot is distinct from w.defender_slot
+  or creature.official_match_modified or creature.final_damage_calculated
+ then raise exception 'Componentes ou criaturas não validados no catálogo';end if;
+ select * into gear from public.chaotic_preview_3x3_private_equipment_checks
+  where lobby_id=p_lobby_id and turn_no=p_expected_turn;
+ if gear.lobby_id is null or gear.defender_id is distinct from w.defender_id
+  or gear.defender_slot is distinct from w.defender_slot
+  or gear.defender_creature_instance_id is distinct from creature.defender_creature_instance_id
+  or gear.equipment_status<>'no_equipment_in_slot'
+  or gear.equipment_instance_id is not null
+ then raise exception 'Resolva a defesa: somente defensor SEM equipamento é elegível';end if;
+ select * into hp_att from public.chaotic_preview_3x3_hp_wallets
+  where lobby_id=p_lobby_id and actor_id=actor and position=w.attacker_slot for update;
+ select * into hp_def from public.chaotic_preview_3x3_hp_wallets
+  where lobby_id=p_lobby_id and actor_id=w.defender_id and position=w.defender_slot for update;
+ if hp_att.lobby_id is null or hp_def.lobby_id is null
+  or hp_att.creature_instance_id is distinct from contact.attacker_creature_instance_id
+  or hp_def.creature_instance_id is distinct from contact.defender_creature_instance_id
+  or hp_att.creature_instance_id is distinct from creature.attacker_creature_instance_id
+  or hp_def.creature_instance_id is distinct from creature.defender_creature_instance_id
+  or hp_att.hp_remaining is distinct from contact.attacker_hp_at_contact
+  or hp_def.hp_remaining is distinct from contact.defender_hp_at_contact
+  or hp_att.hp_remaining<1 or hp_def.hp_remaining<1
+  or hp_def.damage_events>=120
+ then raise exception 'HP alterado ou criatura diferente do contato';end if;
+ -- Strict subset: original/native Fire and Water only. Dynamic element sources,
+ -- Naty progression and attacker gear are not yet resolved by 3x3 training.
+ select * into actor_ally from public.chaotic_preview_3x3_allies
+  where lobby_id=p_lobby_id and actor_id=actor and position=w.attacker_slot;
+ if actor_ally.lobby_id is null
+  or actor_ally.creature_name is distinct from creature.attacker_creature_name
+  or actor_ally.creature_instance_id is distinct from creature.attacker_creature_instance_id
+  or actor_ally.creature_name='Naty'
+ then raise exception 'Atacante elemental não está na formação básica elegível';end if;
+ select g.data into actor_deck from public.chaotic_game_nodes g
+  where g.user_id=actor
+   and g.node_path in('decks/3x3_slot_'||actor_ally.deck_slot::text,
+                      'decks/3x3_'||actor_ally.deck_slot::text)
+  order by (g.node_path='decks/3x3_slot_'||actor_ally.deck_slot::text) desc
+  limit 1 for update;
+ if actor_deck is null
+  or pg_catalog.jsonb_typeof(actor_deck->'criaturas')<>'array'
+  or actor_deck->'criaturas'->>(w.attacker_slot-1)
+       is distinct from actor_ally.creature_instance_id
+  or (actor_deck ? 'equipamentos'
+    and pg_catalog.jsonb_typeof(actor_deck->'equipamentos')<>'array')
+  or nullif(nullif(actor_deck->'equipamentos'->>(w.attacker_slot-1),''),'null')
+      is not null
+ then raise exception 'Ácido Gástrico no treino requer atacante sem equipamento e Deck original íntegro';end if;
+ select count(*),min(c.creature_elements::text)::jsonb
+  into element_count,actual_elements
+ from public.chaotic_preview_card_reference c
+ where c.kind='creature' and c.card_name=actor_ally.creature_name;
+ if element_count<>1 or actual_elements is distinct from creature.attacker_base_elements
+   or pg_catalog.jsonb_typeof(actual_elements)<>'array'
+ then raise exception 'Elementos naturais do atacante divergentes do catálogo original';end if;
+ fire_granted:=actual_elements ? 'fogo';
+ water_granted:=actual_elements ? 'agua';
+ if creature.fire_base_match is distinct from fire_granted
+  or creature.water_base_match is distinct from water_granted
+  or creature.earth_base_match or creature.air_base_match
+ then raise exception 'Comparação de componentes elementais inconsistente';end if;
+ elemental_bonus:=5*fire_granted::integer+5*water_granted::integer;
+ return query select hp_att,hp_def,w.attack_instance_id,elemental_bonus;
+end;
+$fn$;
+revoke all on function chaotic_internal.duardin_101_attack_context(uuid,integer,boolean)
+ from public,anon,authenticated;
+
+create function public.chaotic_preview_duardin_101_protection(
+ p_lobby_id uuid,p_expected_turn integer,p_choice text default null
+) returns jsonb language plpgsql security definer set search_path=''
+as $fn$
+declare
+ actor uuid:=auth.uid();
+ m public.chaotic_match_turns;
+ w public.chaotic_preview_3x3_defense_windows;
+ i chaotic_internal.duardin_101_intents;
+ attack record;
+ src public.chaotic_preview_3x3_hp_wallets;
+ dst public.chaotic_preview_3x3_hp_wallets;
+ protector public.chaotic_preview_3x3_allies;
+begin
+ if p_choice is not null and p_choice not in('duardin_proteger','pass')
+ then raise exception 'Escolha inválida para Ácido Gástrico';end if;
+ if actor is null or p_lobby_id is null or p_expected_turn is null or p_expected_turn not between 1 and 120
+ then raise exception 'Turno de proteção 101 inválido';end if;
+ select * into m from public.chaotic_match_turns where lobby_id=p_lobby_id for update;
+ if not found or (actor is distinct from m.host_id and actor is distinct from m.guest_id)
+ then raise exception 'Somente o defensor pode escolher a proteção 101';end if;
+ select * into i from chaotic_internal.duardin_101_intents
+  where lobby_id=p_lobby_id and turn_no=p_expected_turn;
+ if found and i.defender_id=actor then
+  if p_choice is not null and i.choice is distinct from p_choice
+  then raise exception 'A resposta ao Ácido Gástrico já foi reservada';end if;
+  return jsonb_build_object('status','chosen','turn_no',i.turn_no,'choice',i.choice);
+ end if;
+ if m.status is distinct from 'active' or m.turn_no is distinct from p_expected_turn
+  or m.current_player is not distinct from actor
+ then raise exception 'Somente o defensor no turno ativo pode escolher a proteção 101';end if;
+ select * into w from public.chaotic_preview_3x3_defense_windows
+  where lobby_id=p_lobby_id and turn_no=p_expected_turn;
+ if not found or w.status is distinct from 'awaiting_defender' or w.defender_passed_at is not null
+  or w.attacker_id is distinct from m.current_player or w.defender_id is distinct from actor
+ then raise exception 'Janela de proteção 101 encerrada';end if;
+ if exists(select 1 from public.chaotic_preview_3x3_attack_spends p
+  where p.lobby_id=p_lobby_id and p.turn_no=p_expected_turn and p.actor_id=w.attacker_id
+   and p.attack_instance_id=w.attack_instance_id and p.catalog_attack_id='101')
+ then
+  select * into dst from public.chaotic_preview_3x3_hp_wallets
+   where lobby_id=p_lobby_id and actor_id=actor and position=w.defender_slot;
+  if dst.hp_remaining>0 then
+   protector:=chaotic_internal.duardin_3x3_protector(dst,p_expected_turn);
+  end if;
+ end if;
+ if protector.lobby_id is null then
+  if p_choice is not null then raise exception 'Proteção contra Ácido Gástrico indisponível';end if;
+  return jsonb_build_object('status','unavailable','turn_no',p_expected_turn);
+ end if;
+ select * into attack from chaotic_internal.duardin_101_attack_context(p_lobby_id,p_expected_turn,true);
+ src:=attack.source;
+ dst:=attack.target;
+ perform chaotic_internal.assert_duardin_3x3_combatants(p_expected_turn,src,dst);
+ if p_choice is null then
+  return jsonb_build_object('status','awaiting_choice','turn_no',p_expected_turn,
+   'target_slot',dst.position,'raw_damage',10+attack.native_bonus,'tokens',protector.remaining_tokens);
+ end if;
+ insert into chaotic_internal.duardin_101_intents(
+  lobby_id,turn_no,attacker_id,defender_id,attack_instance,
+  attacker_slot,attacker_instance,defender_slot,defender_instance,
+  protector_slot,protector_instance,protector_tokens,raw_damage,choice
+ ) values(p_lobby_id,p_expected_turn,src.actor_id,dst.actor_id,attack.attack_instance,
+  src.position,src.creature_instance_id,dst.position,dst.creature_instance_id,
+  protector.position,protector.creature_instance_id,protector.remaining_tokens,10+attack.native_bonus,p_choice);
+ perform public.chaotic_pass_preview_3x3_defense(p_lobby_id,p_expected_turn);
+ return jsonb_build_object('status','chosen','turn_no',p_expected_turn,'choice',p_choice);
+end;
+$fn$;
+revoke all on function public.chaotic_preview_duardin_101_protection(uuid,integer,text) from public,anon,authenticated;
+grant execute on function public.chaotic_preview_duardin_101_protection(uuid,integer,text) to authenticated;
+
+create or replace function public.chaotic_apply_preview_3x3_training_acid_101(
+ p_lobby_id uuid,p_expected_turn integer
+) returns public.chaotic_preview_3x3_training_damage_events
+language plpgsql security definer set search_path=''
+as $fn$
+declare
+ actor uuid:=auth.uid();
+ m public.chaotic_match_turns;
+ i chaotic_internal.duardin_101_intents;
+ attack record;
+ src public.chaotic_preview_3x3_hp_wallets;
+ dst public.chaotic_preview_3x3_hp_wallets;
+ protector public.chaotic_preview_3x3_allies;
+ event_row public.chaotic_preview_3x3_training_damage_events;
+ prevented integer:=0;
+ after_hp integer;
+begin
+ if actor is null then raise exception 'Faça login';end if;
+ if p_lobby_id is null or p_expected_turn is null or p_expected_turn not between 1 and 120
+ then raise exception 'Turno de dano de treino inválido';end if;
+ select * into m from public.chaotic_match_turns where lobby_id=p_lobby_id for update;
+ if not found or (actor is distinct from m.host_id and actor is distinct from m.guest_id)
+ then raise exception 'Apenas o atacante no turno ativo aplica dano de treino';end if;
+ select * into i from chaotic_internal.duardin_101_intents
+  where lobby_id=p_lobby_id and turn_no=p_expected_turn for update;
+ if i.settled and i.attacker_id=actor then
+  select * into event_row from public.chaotic_preview_3x3_training_damage_events e
+   where e.lobby_id=i.lobby_id and e.turn_no=i.turn_no and e.catalog_attack_id='101'
+    and e.attack_instance_id=i.attack_instance and e.attacker_id=i.attacker_id
+    and e.defender_id=i.defender_id and e.attacker_slot=i.attacker_slot
+    and e.defender_slot=i.defender_slot;
+  if found then return event_row;end if;
+  raise exception 'Recibo da proteção 101 indisponível';
+ end if;
+ if m.status is distinct from 'active' or m.turn_no is distinct from p_expected_turn
+  or m.current_player is distinct from actor
+ then raise exception 'Apenas o atacante no turno ativo aplica dano de treino';end if;
+ select * into attack from chaotic_internal.duardin_101_attack_context(p_lobby_id,p_expected_turn,false);
+ src:=attack.source;
+ dst:=attack.target;
+ if i.lobby_id is not null then
+  if i.settled or i.attacker_id is distinct from actor or i.defender_id is distinct from dst.actor_id
+   or i.attacker_slot is distinct from src.position or i.defender_slot is distinct from dst.position
+   or i.attacker_instance is distinct from src.creature_instance_id
+   or i.defender_instance is distinct from dst.creature_instance_id
+   or i.attack_instance is distinct from attack.attack_instance
+   or i.raw_damage is distinct from 10+attack.native_bonus
+  then raise exception 'Reserva de proteção 101 diverge do ataque';end if;
+  perform chaotic_internal.assert_duardin_3x3_combatants(p_expected_turn,src,dst);
+  if i.choice='duardin_proteger' then
+   protector:=chaotic_internal.duardin_3x3_protector(dst,p_expected_turn);
+   if protector.lobby_id is null or protector.position is distinct from i.protector_slot
+    or protector.creature_instance_id is distinct from i.protector_instance
+    or protector.remaining_tokens is distinct from i.protector_tokens
+   then raise exception 'Proteção 101 mudou antes da liquidação';end if;
+   update public.chaotic_preview_3x3_allies set remaining_tokens=remaining_tokens-1,updated_at=now()
+    where lobby_id=p_lobby_id and actor_id=dst.actor_id and position=protector.position;
+   prevented:=i.raw_damage;
+  end if;
+ end if;
+ after_hp:=greatest(0,dst.hp_remaining-10-attack.native_bonus+prevented);
+ if prevented=0 then
+  update public.chaotic_preview_3x3_hp_wallets
+   set hp_remaining=after_hp,damage_events=damage_events+1
+   where lobby_id=p_lobby_id and actor_id=dst.actor_id and position=dst.position;
+ end if;
+ update public.chaotic_preview_3x3_attack_spends
+  set training_damage_applied=true,resolution_status='training_elemental_acid_101_native_only'
+  where lobby_id=p_lobby_id and turn_no=p_expected_turn;
+ insert into public.chaotic_preview_3x3_training_damage_events(
+  lobby_id,turn_no,attacker_id,defender_id,attacker_slot,defender_slot,
+  attack_instance_id,catalog_attack_id,base_damage,elemental_bonus_damage,
+  hp_before,hp_after,damage_dealt,duardin_prevented_damage,optional_reveal_pending,effects_fully_resolved
+ ) values(p_lobby_id,p_expected_turn,actor,dst.actor_id,src.position,dst.position,
+  attack.attack_instance,'101',10,attack.native_bonus,dst.hp_remaining,after_hp,dst.hp_remaining-after_hp,prevented,false,true)
+ returning * into event_row;
+ if i.lobby_id is not null then
+  update chaotic_internal.duardin_101_intents set settled=true
+   where lobby_id=p_lobby_id and turn_no=p_expected_turn;
+ end if;
+ return event_row;
+end;
+$fn$;
+revoke all on function public.chaotic_apply_preview_3x3_training_acid_101(uuid,integer)
+ from public,anon,authenticated;
+grant execute on function public.chaotic_apply_preview_3x3_training_acid_101(uuid,integer) to authenticated;
+commit;

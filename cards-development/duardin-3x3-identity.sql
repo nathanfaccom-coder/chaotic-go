@@ -150,7 +150,7 @@ $fn$;
 revoke all on function chaotic_internal.assert_duardin_3x3_champion(public.chaotic_preview_3x3_hp_wallets)
  from public,anon,authenticated;
 
-create function chaotic_internal.assert_duardin_105_combatants(
+create function chaotic_internal.assert_duardin_3x3_combatants(
  p_turn integer,
  p_attacker public.chaotic_preview_3x3_hp_wallets,
  p_defender public.chaotic_preview_3x3_hp_wallets
@@ -182,7 +182,45 @@ begin
  end if;
 end;
 $fn$;
-revoke all on function chaotic_internal.assert_duardin_105_combatants(
+revoke all on function chaotic_internal.assert_duardin_3x3_combatants(
  integer,public.chaotic_preview_3x3_hp_wallets,public.chaotic_preview_3x3_hp_wallets
 ) from public,anon,authenticated;
+-- Resolving callers hold the match lock before looking up this own-side
+-- protector. The damage source decides which reactions it supports.
+create or replace function chaotic_internal.duardin_3x3_protector(
+ p_attacker public.chaotic_preview_3x3_hp_wallets,p_turn integer
+) returns public.chaotic_preview_3x3_allies
+language plpgsql security invoker set search_path=''
+as $fn$
+declare
+ protector public.chaotic_preview_3x3_allies;
+ protector_hp public.chaotic_preview_3x3_hp_wallets;
+begin
+ if exists(select 1 from public.chaotic_preview_3x3_training_attack_locks k
+  where k.lobby_id=p_attacker.lobby_id and k.defender_id=p_attacker.actor_id
+   and k.catalog_attack_id='107' and k.last_blocked_turn>=p_turn)
+ then return null;end if;
+ if (select count(*) from public.chaotic_preview_3x3_allies a
+  where a.lobby_id=p_attacker.lobby_id and a.actor_id=p_attacker.actor_id and a.creature_name='Duardin')>1
+ then raise exception 'Formação contém mais de um Duardin';end if;
+ select a.* into protector from public.chaotic_preview_3x3_allies a
+ join public.chaotic_preview_3x3_hp_wallets h
+  on h.lobby_id=a.lobby_id and h.actor_id=a.actor_id and h.position=a.position
+  and h.creature_instance_id=a.creature_instance_id and h.creature_name=a.creature_name
+ join public.chaotic_preview_3x3_face_states f
+  on f.lobby_id=a.lobby_id and f.actor_id=a.actor_id and f.position=a.position
+ where a.lobby_id=p_attacker.lobby_id and a.actor_id=p_attacker.actor_id
+  and a.creature_name='Duardin' and a.remaining_tokens>0 and h.hp_remaining>0 and f.face_up
+ for update of a,h,f;
+ if found then
+  select * into protector_hp from public.chaotic_preview_3x3_hp_wallets
+   where lobby_id=protector.lobby_id and actor_id=protector.actor_id and position=protector.position;
+  perform chaotic_internal.assert_duardin_3x3_champion(protector_hp);
+ end if;
+ return protector;
+end;
+$fn$;
+revoke all on function chaotic_internal.duardin_3x3_protector(public.chaotic_preview_3x3_hp_wallets,integer)
+ from public,anon,authenticated;
+
 commit;

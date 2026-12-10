@@ -37,31 +37,37 @@ export async function runDuardin105Priority({rpc,choose,requireCurrent,lobbyId,t
  ||receipt.reserved_cost!==abilities[selected].cost)throw Error('Recibo Duardin inválido.');
  return {handled:true,receipt};
 }
-// Returns false only when the player closes a pending dialog. Cancel must
-// leave the attack unresolved so the same choice is available on retry.
-export async function runDuardin105Reflection({rpc,choose,requireCurrent,lobbyId,turnNo}){
- const method='chaotic_preview_duardin_105_reflection';
+async function runOptionalProtection({rpc,choose,requireCurrent,lobbyId,turnNo},method,validDamage,reflected){
  const args={p_lobby_id:lobbyId,p_expected_turn:turnNo};
  requireCurrent();
  const data=await rpc(method,args);
  requireCurrent();
- if(data?.turn_no!==turnNo)throw Error('Resposta à reflexão fora do turno.');
- if(data.status==='unavailable')return true;
- if(data.status==='chosen'&&['duardin_proteger','pass'].includes(data.choice))return true;
- if(data.status!=='awaiting_choice'||data.raw_damage!==10||![4,5,6].includes(data.target_slot)
+ if(data?.turn_no!==turnNo)throw Error('Resposta da proteção fora do turno.');
+ if(data.status==='unavailable')return {handled:false};
+ if(data.status==='chosen'&&['duardin_proteger','pass'].includes(data.choice))return {handled:true,receipt:data};
+ if(data.status!=='awaiting_choice'||!validDamage.includes(data.raw_damage)||![4,5,6].includes(data.target_slot)
   ||!Number.isInteger(data.tokens)||data.tokens<1||data.tokens>20)
-  throw Error('Dados da proteção contra reflexão inválidos.');
+  throw Error('Dados da proteção Duardin inválidos.');
  const selected=await choose({options:[{
-  id:'duardin_proteger',cost:1,label:'Proteção',description:'Anula apenas o dano refletido.'
- }],tokens:data.tokens,damage:data.raw_damage,targetSlot:data.target_slot,reflected:true});
+  id:'duardin_proteger',cost:1,label:'Proteção',
+  description:reflected?'Anula apenas o dano refletido.':'Anula o dano base e elemental deste ataque.'
+ }],tokens:data.tokens,damage:data.raw_damage,targetSlot:data.target_slot,reflected});
  requireCurrent();
- if(selected===null)return false;
- if(!['duardin_proteger','pass'].includes(selected))throw Error('Escolha inválida para dano refletido.');
+ if(selected===null)return {handled:true,cancelled:true};
+ if(!['duardin_proteger','pass'].includes(selected))throw Error('Escolha inválida para proteção.');
  const receipt=await rpc(method,{...args,p_choice:selected});
  requireCurrent();
  if(receipt?.status!=='chosen'||receipt.turn_no!==turnNo||receipt.choice!==selected)
-  throw Error('Recibo de proteção contra reflexão inválido.');
- return true;
+  throw Error('Recibo de proteção Duardin inválido.');
+ return {handled:true,receipt};
+}
+// A cancelled reflection dialog leaves the attack unresolved for retry.
+export async function runDuardin105Reflection(args){
+ const result=await runOptionalProtection(args,'chaotic_preview_duardin_105_reflection',[10],true);
+ return !result.cancelled;
+}
+export function runDuardin101Protection(args){
+ return runOptionalProtection(args,'chaotic_preview_duardin_101_protection',[10,15,20],false);
 }
 export function showDuardin105Choice(doc,{options,tokens,damage,targetSlot,reflected=false}){
  return new Promise(resolve=>{

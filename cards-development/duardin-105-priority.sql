@@ -42,44 +42,6 @@ create table if not exists chaotic_internal.duardin_105_intents (
 alter table chaotic_internal.duardin_105_intents enable row level security;
 revoke all on chaotic_internal.duardin_105_intents from public,anon,authenticated;
 
--- Resolving callers hold the match lock before looking up this own-side
--- protector. A reflected hit cannot offer any counterattack.
-create or replace function chaotic_internal.duardin_105_reflection_protector(
- p_attacker public.chaotic_preview_3x3_hp_wallets,p_turn integer
-) returns public.chaotic_preview_3x3_allies
-language plpgsql security invoker set search_path=''
-as $fn$
-declare
- protector public.chaotic_preview_3x3_allies;
- protector_hp public.chaotic_preview_3x3_hp_wallets;
-begin
- if exists(select 1 from public.chaotic_preview_3x3_training_attack_locks k
-  where k.lobby_id=p_attacker.lobby_id and k.defender_id=p_attacker.actor_id
-   and k.catalog_attack_id='107' and k.last_blocked_turn>=p_turn)
- then return null;end if;
- if (select count(*) from public.chaotic_preview_3x3_allies a
-  where a.lobby_id=p_attacker.lobby_id and a.actor_id=p_attacker.actor_id and a.creature_name='Duardin')>1
- then raise exception 'Formação contém mais de um Duardin';end if;
- select a.* into protector from public.chaotic_preview_3x3_allies a
- join public.chaotic_preview_3x3_hp_wallets h
-  on h.lobby_id=a.lobby_id and h.actor_id=a.actor_id and h.position=a.position
-  and h.creature_instance_id=a.creature_instance_id and h.creature_name=a.creature_name
- join public.chaotic_preview_3x3_face_states f
-  on f.lobby_id=a.lobby_id and f.actor_id=a.actor_id and f.position=a.position
- where a.lobby_id=p_attacker.lobby_id and a.actor_id=p_attacker.actor_id
-  and a.creature_name='Duardin' and a.remaining_tokens>0 and h.hp_remaining>0 and f.face_up
- for update of a,h,f;
- if found then
-  select * into protector_hp from public.chaotic_preview_3x3_hp_wallets
-   where lobby_id=protector.lobby_id and actor_id=protector.actor_id and position=protector.position;
-  perform chaotic_internal.assert_duardin_3x3_champion(protector_hp);
- end if;
- return protector;
-end;
-$fn$;
-revoke all on function chaotic_internal.duardin_105_reflection_protector(public.chaotic_preview_3x3_hp_wallets,integer)
- from public,anon,authenticated;
-
 -- Called only by the defender-scoped wrappers. The match lock serializes
 -- changes with the existing pass/attack/transfer RPCs.
 create or replace function chaotic_internal.duardin_105_context(p_lobby_id uuid,p_expected_turn integer)
@@ -200,7 +162,7 @@ begin
  select * into leader_hp from public.chaotic_preview_3x3_hp_wallets
   where lobby_id=p_lobby_id and actor_id=actor and position=leader.position;
  perform chaotic_internal.assert_duardin_3x3_champion(leader_hp);
- perform chaotic_internal.assert_duardin_105_combatants(p_expected_turn,hp_att,hp_def);
+ perform chaotic_internal.assert_duardin_3x3_combatants(p_expected_turn,hp_att,hp_def);
  -- No broadening to other attack IDs, borrowed attacks, or indirect damage here.
  -- A future shared resolver must check the authoritative ability suppression state.
  plan:=chaotic_internal.plan_duardin_reaction(5,hp_def.hp_remaining,hp_att.hp_remaining,
@@ -326,7 +288,7 @@ begin
    where lobby_id=p_lobby_id and actor_id=actor and position=i.attacker_slot for update;
   if not found or src.creature_instance_id is distinct from i.attacker_instance or src.hp_remaining<1
   then raise exception 'Alvo do dano refletido mudou';end if;
-  protector:=chaotic_internal.duardin_105_reflection_protector(src,p_expected_turn);
+  protector:=chaotic_internal.duardin_3x3_protector(src,p_expected_turn);
  end if;
  if protector.lobby_id is null then
   if p_choice is not null then raise exception 'Proteção contra reflexão indisponível';end if;
