@@ -1,5 +1,5 @@
 -- Duardin: end-to-end fixture for isolated test DB only.
--- Prerequisites: base game schema and four staged duardin SQL files installed.
+-- Prerequisites: base game schema and five staged Duardin SQL files installed.
 -- Rolls back all synthetic users/rooms. NOT executed on production.
 begin;
 -- Force only the rollback scenario to fail at the final damage write, after
@@ -17,6 +17,7 @@ declare
  outcome public.chaotic_preview_3x3_training_outcomes;
  terminal boolean;
  expires_before timestamptz;
+ fixture_owner uuid;
  protector_slot integer; protector_tokens integer; reflection_choice text;
  reflect_receipt jsonb;
  receipt jsonb;
@@ -26,14 +27,14 @@ begin
  insert into auth.users(id,instance_id,role,aud,email,created_at,updated_at)
  values(host,'00000000-0000-0000-0000-000000000000','authenticated','authenticated',host::text||'@example.invalid',now(),now()),
  (guest,'00000000-0000-0000-0000-000000000000','authenticated','authenticated',guest::text||'@example.invalid',now(),now());
- for scenario in 1..22 loop
+ for scenario in 1..25 loop
   room:=gen_random_uuid();i:=1;instance:='duardin-test-'||scenario;
   slot:=case when scenario in (1,4,5) then 5 else 4 end;
   target_hp:=case when scenario in (4,7,9,10,12,13,14,15,21,22) then 5 else 40 end;
   source_hp:=case when scenario in (6,10,11,13,14,16,18,21,22) then 10 else 30 end;
   leader_visible:=scenario<>5;
   leader_tokens:=case when scenario=8 then 0 else 2 end;
-  choice:=case when scenario in (1,2,4,7) then 'duardin_proteger'
+  choice:=case when scenario in (1,2,4,7,23,24,25) then 'duardin_proteger'
      when scenario in (3,6,9,10,11,12,13,14,16,17,18,19,20,21,22) then 'duardin_refletir' else null end;
   terminal:=scenario in (11,12,13,21);
   protector_slot:=case when scenario in (16,18,19,21,22) then 4 when scenario in (17,20) then 5 end;
@@ -53,15 +54,43 @@ begin
     case when actor=host and pos=protector_slot then 2 else case pos when 4 then 2 when 5 then 3 else 5 end end,
     case when actor=guest and pos=4 then leader_tokens when actor=host and pos=protector_slot then protector_tokens when pos=4 then 2 when pos=5 then 3 else 5 end
    from (select x.actor,y.pos from (values(host),(guest)) x(actor) cross join (values(4),(5),(6)) y(pos)) q;
-  insert into public.chaotic_preview_3x3_hp_wallets
-   (lobby_id,actor_id,position,creature_instance_id,creature_name,hp_initial,hp_max,hp_remaining,initialized_turn,damage_events)
-   select room,actor_id,position,creature_instance_id,creature_name,hp,hp,
-    case when eliminated then 0 else hp end,1,case when eliminated then 1 else 0 end
+  for fixture_owner in select unnest(array[host,guest]) loop
+   perform set_config('request.jwt.claim.sub',fixture_owner::text,true);
+   update public.chaotic_match_turns set current_player=fixture_owner where lobby_id=room;
+   delete from public.chaotic_game_nodes where user_id=fixture_owner
+    and node_path in ('decks/3x3_slot_1','decks/3x3_1','album');
+   insert into public.chaotic_game_nodes(user_id,node_path,data)
+   select fixture_owner,case when scenario=2 then 'decks/3x3_1' else 'decks/3x3_slot_1' end,
+    jsonb_build_object('criaturas','[null,null,null]'::jsonb||jsonb_agg(creature_instance_id order by position))
+   from public.chaotic_preview_3x3_allies where lobby_id=room and actor_id=fixture_owner;
+   insert into public.chaotic_game_nodes(user_id,node_path,data)
+   select fixture_owner,'album',case when scenario=2 then jsonb_object_agg(creature_instance_id,entry)
+                                    else jsonb_agg(entry) end
+   from (
+    select a.creature_instance_id,jsonb_build_object(
+     'id',a.creature_instance_id,'tipoCarta','Criatura','nome',a.creature_name,
+     'tribo','Azul',case when scenario=2 then 'tipoClasse' else 'tipo' end,
+     case when a.creature_name='Duardin' then 'Lider' else 'Subordinado' end,
+     'stats',jsonb_build_object('c','70','p','40','s','65','v','30','e',case
+      when fixture_owner=host and position=4 then greatest(15,source_hp)
+      when fixture_owner=guest and position=slot then greatest(15,target_hp) else 40 end)
+    ) as entry
+    from public.chaotic_preview_3x3_allies a where lobby_id=room and actor_id=fixture_owner
+   ) cards;
+   insert into public.chaotic_preview_3x3_hp_wallets
+    (lobby_id,actor_id,position,creature_instance_id,creature_name,hp_initial,hp_max,hp_remaining,initialized_turn,damage_events)
+   select room,actor_id,position,creature_instance_id,creature_name,
+     case when creature_name='Duardin' then greatest(hp,15) else hp end,
+     case when creature_name='Duardin' then greatest(hp,15) else hp end,
+     case when eliminated then 0 else hp end,1,
+     case when eliminated or (creature_name='Duardin' and hp<15) then 1 else 0 end
    from (select a.*,case when actor_id=host and position=4 then source_hp
-    when actor_id=guest and position=slot then target_hp else 40 end as hp,
-    position<>4 and ((actor_id=host and scenario in (11,13)) or
-                     (actor_id=guest and scenario in (12,13,15,21))) as eliminated
-    from public.chaotic_preview_3x3_allies a where lobby_id=room) h;
+     when actor_id=guest and position=slot then target_hp else 40 end as hp,
+     position<>4 and ((actor_id=host and scenario in (11,13)) or
+                      (actor_id=guest and scenario in (12,13,15,21))) as eliminated
+     from public.chaotic_preview_3x3_allies a where lobby_id=room and actor_id=fixture_owner) h;
+  end loop;
+  update public.chaotic_match_turns set current_player=host where lobby_id=room;
   insert into public.chaotic_preview_3x3_board_positions
    (lobby_id,actor_id,formation_slot,creature_instance_id,hex_position)
    select room,actor_id,position,creature_instance_id,
@@ -128,7 +157,8 @@ begin
    fire_base_match,water_base_match,earth_base_match,air_base_match)
   values(room,t,host,guest,4,slot,'H4','G'||slot,case when protector_slot=4 then 'Duardin' else 'Johnes' end,
    case slot when 4 then 'Duardin' when 5 then 'Promos' else 'Alakazaz' end,
-   '["terra"]'::jsonb,case when slot=4 then '["fogo","terra"]'::jsonb else '[]'::jsonb end,false,false,false,false);
+   case when protector_slot=4 then '["fogo","terra"]'::jsonb else '["terra"]'::jsonb end,
+   case when slot=4 then '["fogo","terra"]'::jsonb else '[]'::jsonb end,false,false,false,false);
   insert into public.chaotic_preview_3x3_private_equipment_checks
   (lobby_id,turn_no,attacker_id,defender_id,defender_slot,
    defender_creature_instance_id,source_deck_slot,equipment_status)
@@ -151,6 +181,23 @@ begin
   if err is null or position('Somente o defensor' in err)=0 then
     raise exception 'Attacker was not denied: %',err;end if;
   perform set_config('request.jwt.claim.sub',guest::text,true);
+  if scenario in (23,25) then
+   if scenario=23 then
+    update public.chaotic_preview_3x3_creature_element_checks set attacker_creature_name='Promos'
+     where lobby_id=room and turn_no=t;
+   else
+    delete from chaotic_internal.duardin_3x3_identity where lobby_id=room and actor_id=guest;
+   end if;
+   err:=null;
+   begin perform public.chaotic_preview_duardin_105_options(room,t);
+   exception when others then get stacked diagnostics err=message_text;end;
+   if err is null or (scenario=23 and err not like '%Combatentes do evento Duardin%')
+    or (scenario=25 and err not like '%Snapshot validado%')
+   then raise exception 'Invalid reaction opportunity scenario %: %',scenario,err;end if;
+   if exists(select 1 from chaotic_internal.duardin_105_intents where lobby_id=room)
+   then raise exception 'Invalid context created a reservation';end if;
+   continue;
+  end if;
   opts:=public.chaotic_preview_duardin_105_options(room,t);
   if (scenario in (5,8)) is distinct from (opts->>'supported'='false') then
     raise exception 'Availability mismatch scenario %: %',scenario,opts;end if;
@@ -170,6 +217,20 @@ begin
    if err is null then raise exception 'Duplicate reservation accepted';end if;
   else
    perform public.chaotic_pass_preview_3x3_defense(room,t);
+  end if;
+  if scenario=24 then
+   update public.chaotic_preview_3x3_creature_element_checks set defender_base_elements='["fogo"]'::jsonb
+    where lobby_id=room and turn_no=t;
+   perform set_config('request.jwt.claim.sub',host::text,true);
+   err:=null;
+   begin perform public.chaotic_apply_preview_3x3_training_base_105(room,t);
+   exception when others then get stacked diagnostics err=message_text;end;
+   if err is null or err not like '%Combatentes do evento Duardin%'
+    or exists(select 1 from public.chaotic_preview_3x3_training_damage_events where lobby_id=room)
+    or (select remaining_tokens from public.chaotic_preview_3x3_allies
+        where lobby_id=room and actor_id=guest and position=4) is distinct from leader_tokens
+   then raise exception 'Divergent combatant was settled: %',err;end if;
+   continue;
   end if;
   if scenario>=16 then
    err:=null;
@@ -305,7 +366,7 @@ begin
     join chaotic_internal.duardin_105_intents intent using(lobby_id,turn_no)
     where r.lobby_id=room and r.turn_no=t and r.hp_before=source_hp and r.hp_after=expected_source
      and r.prevented_damage=(case when reflection_choice='duardin_proteger' then 10 else 0 end)
-     and r.damage_events_before=0 and intent.state='settled'
+     and r.damage_events_before=(case when protector_slot=4 and source_hp<15 then 1 else 0 end) and intent.state='settled'
      and intent.attacker_instance='H4' and intent.leader_instance='G4')
    then raise exception 'Missing or divergent reflection evidence scenario %',scenario;end if;
    if expected_source=0 then
@@ -356,4 +417,4 @@ begin
  end loop;
 end $verify$;
 rollback;
-select 'PASS: twenty-two Duardin 105 pilot scenarios, fixtures rolled back' as result;
+select 'PASS: twenty-five Duardin 105 pilot scenarios, fixtures rolled back' as result;

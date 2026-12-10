@@ -1,5 +1,5 @@
 -- Duardin / 3x3 training pilot for owned Vento Forte (105).
--- STAGING ONLY. Install alongside the atomic settlement and knockout changes.
+-- STAGING ONLY. Requires duardin-3x3-identity.sql and atomic settlement.
 -- Never expose internal context/intent rows. No client-supplied damage or token counts.
 begin;
 create schema if not exists chaotic_internal;
@@ -49,7 +49,9 @@ create or replace function chaotic_internal.duardin_105_reflection_protector(
 ) returns public.chaotic_preview_3x3_allies
 language plpgsql security invoker set search_path=''
 as $fn$
-declare protector public.chaotic_preview_3x3_allies;
+declare
+ protector public.chaotic_preview_3x3_allies;
+ protector_hp public.chaotic_preview_3x3_hp_wallets;
 begin
  if exists(select 1 from public.chaotic_preview_3x3_training_attack_locks k
   where k.lobby_id=p_attacker.lobby_id and k.defender_id=p_attacker.actor_id
@@ -67,6 +69,11 @@ begin
  where a.lobby_id=p_attacker.lobby_id and a.actor_id=p_attacker.actor_id
   and a.creature_name='Duardin' and a.remaining_tokens>0 and h.hp_remaining>0 and f.face_up
  for update of a,h,f;
+ if found then
+  select * into protector_hp from public.chaotic_preview_3x3_hp_wallets
+   where lobby_id=protector.lobby_id and actor_id=protector.actor_id and position=protector.position;
+  perform chaotic_internal.assert_duardin_3x3_champion(protector_hp);
+ end if;
  return protector;
 end;
 $fn$;
@@ -87,6 +94,7 @@ declare
  proj public.chaotic_preview_3x3_attack_projections;
  contact public.chaotic_preview_3x3_contact_intents;
  leader record;
+ leader_hp public.chaotic_preview_3x3_hp_wallets;
  hp_def public.chaotic_preview_3x3_hp_wallets;
  hp_att public.chaotic_preview_3x3_hp_wallets;
  plan jsonb;
@@ -189,6 +197,10 @@ begin
  or hp_def.hp_remaining<1 or hp_att.hp_remaining<1
  or hp_def.damage_events>=120 or hp_att.damage_events>=120
  then raise exception 'Energia ou identidade do contato divergente';end if;
+ select * into leader_hp from public.chaotic_preview_3x3_hp_wallets
+  where lobby_id=p_lobby_id and actor_id=actor and position=leader.position;
+ perform chaotic_internal.assert_duardin_3x3_champion(leader_hp);
+ perform chaotic_internal.assert_duardin_105_combatants(p_expected_turn,hp_att,hp_def);
  -- No broadening to other attack IDs, borrowed attacks, or indirect damage here.
  -- A future shared resolver must check the authoritative ability suppression state.
  plan:=chaotic_internal.plan_duardin_reaction(5,hp_def.hp_remaining,hp_att.hp_remaining,

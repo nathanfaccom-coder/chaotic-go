@@ -1,4 +1,4 @@
--- STAGING ONLY. Depends on duardin-reaction-plan.sql and duardin-105-priority.sql.
+-- STAGING ONLY. Depends on the planner, 3x3 identity and 105 priority.
 -- Pilot supports protection and team outcomes for owned Vento Forte only.
 -- Do not install or enable capture until integration and KO tests are complete.
 begin;
@@ -236,6 +236,8 @@ begin
  or not exists(select 1 from public.chaotic_preview_3x3_face_states f where f.lobby_id=p_lobby_id
  and f.actor_id=i.defender_id and f.position=i.leader_slot and f.face_up=true)
  then raise exception 'Identidade, energia ou fichas mudaram';end if;
+ perform chaotic_internal.assert_duardin_3x3_champion(h);
+ perform chaotic_internal.assert_duardin_105_combatants(p_expected_turn,src,dst);
  if exists(select 1 from public.chaotic_preview_3x3_training_attack_locks k where k.lobby_id=p_lobby_id and k.defender_id=w.defender_id and k.catalog_attack_id='107' and k.last_blocked_turn>=p_expected_turn) then raise exception 'Reação bloqueada no piloto por Vinha';end if;
  if i.choice='duardin_refletir' and i.reflection_response is distinct from 'pass' then
   protector:=chaotic_internal.duardin_105_reflection_protector(src,p_expected_turn);
