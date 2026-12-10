@@ -3224,7 +3224,7 @@
       '<p>Após o passe defensivo, pode resolver no TREINO: Ácido Gástrico (101: 10 + Fogo/Água natural), Vento Forte (105), Armadilha de Vinha (107: 5 + Terra natural; bloqueia atacar e comprar cartas no turno rival seguinte), MÃO ELETRÔNICA (111), MÃO MÃO (112), PURGATÓRIO (113) e ESQUELETO (114). Para 101 e 107, ambos os campeões devem estar sem equipamento e não podem depender de elementos dinâmicos; Naty fica excluída. No 107, habilidades/Mugics ainda não são executados no treino. SONAR (110): dano natural Terra/Ar de até 20; Rex cancela o golpe inteiro por conter Ar. Busca privada de carta com custo até 1 DISPONÍVEL após o dano, pelo botão SONAR; atacante sem equipamento, sem Naty e sem bônus dinâmico de Guru. Nenhuma carta oficial é alterada.</p>',
       '<button id="lobby-3x3-training-damage" type="button" hidden>Atacante: resolver ataque de TREINO (101, 104, 105, 107–115)</button>',
       '<p id="lobby-3x3-training-damage-history" class="lobby-events" aria-live="polite">Nenhum dano de treino aplicado.</p>',
-      '<p>Fogo Primordial 2.0 (104): o servidor rola automaticamente 1d6 ao aplicar o dano (5 × resultado). O dado e o HP são registrados em uma única transação; não há nova rolagem se a conexão cair.</p>',
+      '<p>Fogo Primordial 2.0 (104): o servidor rola automaticamente 1d6 por ataque. O dano calculado é 5 × o dado.</p>',
       '<p>SPEED (108): custo 0, dano 0, compra mais 1 carta de ataque do seu monte (até 5 na mão). A compra é privada, acontece no servidor e não se repete após reconexão.</p>',
       '<p>SOPRO (115): custo 0, dano 0. O servidor descarta uma carta aleatória da mão do oponente, sem transferir a carta ou revelar sua identidade. O efeito não pode ser repetido após reconectar.</p>',
       '<p>TORNADO (109): custo 0, dano 0. Exige campeão atacante com Ar natural e mão adversária previamente preparada. Embaralha a mão do adversário no próprio monte e compra 2 cartas privadas. Nunca revela a identidade das cartas.</p>',
@@ -4316,9 +4316,11 @@
         &&x.actor_id===userId)?.catalog_attack_id;
       if(!resolvableTrainingAttacks3x3.has(attackId))
         throw new Error("Este ataque ainda não tem resolução de dano experimental.");
-      if((attackId==="105"||attackId==="101")&&globalThis.CHAOTIC_DUARDIN_105_STAGING===true){
-        const {runDuardin101Reflection,runDuardin105Reflection,showDuardin105Choice}=await import("./cards-development/duardin-priority.mjs");
-        const runReflection=attackId==="101"?runDuardin101Reflection:runDuardin105Reflection;
+      const fireReaction=attackId==="104"&&globalThis.CHAOTIC_DUARDIN_104_STAGING===true;
+      const existingReaction=(attackId==="105"||attackId==="101")&&globalThis.CHAOTIC_DUARDIN_105_STAGING===true;
+      if(fireReaction||existingReaction){
+        const {runDuardin101Reflection,runDuardin104Reflection,runDuardin105Reflection,showDuardin105Choice}=await import("./cards-development/duardin-priority.mjs");
+        const runReflection=fireReaction?runDuardin104Reflection:attackId==="101"?runDuardin101Reflection:runDuardin105Reflection;
         const ready=await runReflection({rpc,
           choose:data=>showDuardin105Choice(document,data),
           requireCurrent:()=>requireActionContext(expectedRoomId,expectedTurn,expectedView),
@@ -4359,7 +4361,8 @@
           ?"SPEED: 1 carta adicional foi comprada na sua mão privada. Custo zero, sem dano. "
           :"SPEED: não houve carta adicional disponível ou sua mão estava cheia. Custo zero, sem dano. "):
          attackId==="104"?"🎲 Fogo Primordial: dado do servidor "+settled.fire_die_roll+
-          " × 5 = "+settled.base_damage+" de dano calculado; resultado único do turno. ":
+          " × 5 = "+settled.base_damage+" de dano calculado. "+
+          (settled.duardin_prevented_damage>0?"Duardin preveniu esse dano. ":""):
          attackId==="105"?(settled.duardin_prevented_damage===5
           ?"Duardin anulou o dano; revelação opcional não ativada. "
           :settled.optional_reveal_pending===false
@@ -4384,14 +4387,14 @@
       const expectedRoomId=room.id,expectedView=viewGeneration,expectedTurn=match.turn_no;
       await require3x3Phase(expectedTurn,["awaiting_defender"],true);
       requireActionContext(expectedRoomId,expectedTurn,expectedView);
-      // Staging gate stays OFF until authoritative 105 settlement and assets
-      // are installed and tested. Ordinary defense behavior is unchanged.
-      if(globalThis.CHAOTIC_DUARDIN_105_STAGING===true&&allies3x3.some(x=>
-        x.actor_id===userId&&x.creature_name==="Duardin"&&x.remaining_tokens>0)){
-        const {runDuardin101Priority,runDuardin105Priority,showDuardin105Choice}=await import("./cards-development/duardin-priority.mjs");
-        const attackId=attackProjections3x3.find(x=>x.turn_no===expectedTurn
-          &&x.actor_id===match.current_player)?.catalog_attack_id;
-        const runPriority=attackId==="101"?runDuardin101Priority:runDuardin105Priority;
+      const attackId=attackProjections3x3.find(x=>x.turn_no===expectedTurn
+        &&x.actor_id===match.current_player)?.catalog_attack_id;
+      const fireReaction=attackId==="104"&&globalThis.CHAOTIC_DUARDIN_104_STAGING===true;
+      const existingReaction=globalThis.CHAOTIC_DUARDIN_105_STAGING===true&&allies3x3.some(x=>
+        x.actor_id===userId&&x.creature_name==="Duardin"&&x.remaining_tokens>0);
+      if(fireReaction||existingReaction){
+        const {runDuardin101Priority,runDuardin104Priority,runDuardin105Priority,showDuardin105Choice}=await import("./cards-development/duardin-priority.mjs");
+        const runPriority=fireReaction?runDuardin104Priority:attackId==="101"?runDuardin101Priority:runDuardin105Priority;
         const result=await runPriority({rpc,
           choose:data=>showDuardin105Choice(document,data),
           requireCurrent:()=>requireActionContext(expectedRoomId,expectedTurn,expectedView),

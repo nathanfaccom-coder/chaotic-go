@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {normalizeDuardinOptions,runDuardin105Priority,runDuardin105Reflection,runDuardin101Priority,runDuardin101Reflection} from '../cards-development/duardin-priority.mjs';
+import {normalizeDuardinOptions,runDuardin105Priority,runDuardin105Reflection,runDuardin101Priority,runDuardin101Reflection,runDuardin104Priority,runDuardin104Reflection} from '../cards-development/duardin-priority.mjs';
 const data={supported:true,raw_damage:5,target_slot:4,tokens:2,options:[
 {id:'duardin_proteger',cost:1},{id:'duardin_refletir',cost:2}]};
 function fixture(selection='duardin_refletir',response=data){
@@ -133,4 +133,40 @@ test('Acid 101 reflected elemental damage can only be protected or taken',async(
  invalid.args.rpc=async(method,args)=>({...await invalidRpc(method,args),raw_damage:30,reflect_available:true,tokens:2});
  await assert.rejects(()=>runDuardin101Reflection(invalid.args),/contra-ataque/);
  assert.equal(invalid.choices.length,0);
+});
+
+
+test('Fire 104 shows the frozen die and sends only the selected ability',async()=>{
+ const f=reflectionFixture('duardin_refletir');
+ const rpc=f.args.rpc;
+ f.args.rpc=async(method,args)=>({...await rpc(method,args),raw_damage:30,tokens:2,
+  fire_die_roll:6,reflect_available:true});
+ assert.equal((await runDuardin104Priority(f.args)).receipt.choice,'duardin_refletir');
+ assert.equal(f.choices[0].die,6);
+ assert.equal(f.choices[0].damage,30);
+ assert.deepEqual(f.calls[1],['chaotic_preview_duardin_104_protection',{
+  p_lobby_id:'room',p_expected_turn:3,p_choice:'duardin_refletir'
+ }]);
+});
+
+test('Fire 104 accepts an explicit pass after the quote loses its last token',async()=>{
+ const f=reflectionFixture('pass');
+ const rpc=f.args.rpc;
+ f.args.rpc=async(method,args)=>({...await rpc(method,args),raw_damage:5,tokens:0,fire_die_roll:1});
+ assert.equal((await runDuardin104Priority(f.args)).receipt.choice,'pass');
+ assert.deepEqual(f.choices[0].options,[]);
+});
+
+test('Fire 104 checks reflected damage against the same die and prevents a second reflection',async()=>{
+ const f=reflectionFixture('duardin_proteger');
+ const rpc=f.args.rpc;
+ f.args.rpc=async(method,args)=>({...await rpc(method,args),raw_damage:60,fire_die_roll:6});
+ assert.equal(await runDuardin104Reflection(f.args),true);
+ assert.deepEqual(f.choices[0].options.map(o=>o.id),['duardin_proteger']);
+ assert.equal(f.calls[1][0],'chaotic_preview_duardin_104_reflection');
+ const inconsistent=reflectionFixture('pass');
+ const reply=inconsistent.args.rpc;
+ inconsistent.args.rpc=async(method,args)=>({...await reply(method,args),raw_damage:60,fire_die_roll:5});
+ await assert.rejects(()=>runDuardin104Reflection(inconsistent.args),/Dados da proteção/);
+ assert.equal(inconsistent.choices.length,0);
 });
