@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {normalizeDuardinOptions,runDuardin105Priority,runDuardin105Reflection,runDuardin101Priority,runDuardin101Reflection,runDuardin104Priority,runDuardin104Reflection,runDuardin107Priority,runDuardin107Reflection,runDuardin110Priority,runDuardin110Reflection,runDuardinAttackLockPriority,runDuardinAttackLockReflection} from '../cards-development/duardin-priority.mjs';
+import {normalizeDuardinOptions,runDuardin105Priority,runDuardin105Reflection,runDuardin101Priority,runDuardin101Reflection,runDuardin104Priority,runDuardin104Reflection,runDuardin107Priority,runDuardin107Reflection,runDuardin110Priority,runDuardin110Reflection,runDuardinAttackLockPriority,runDuardinAttackLockReflection,runDuardinFallenAlliesPriority,runDuardinFallenAlliesReflection} from '../cards-development/duardin-priority.mjs';
 const data={supported:true,raw_damage:5,target_slot:4,tokens:2,options:[
 {id:'duardin_proteger',cost:1},{id:'duardin_refletir',cost:2}]};
 function fixture(selection='duardin_refletir',response=data){
@@ -254,4 +254,36 @@ test('reflection from 111 and 112 permits protection or an explicit pass',async(
    p_lobby_id:'room',p_expected_turn:3,p_choice:'pass'
   }]);
  }
+});
+
+
+test('a zero-damage PURGATÓRIO leaves the Duardin menu closed',async()=>{
+ const f=reflectionFixture('duardin_proteger','unavailable');
+ assert.deepEqual(await runDuardinFallenAlliesPriority(f.args),{handled:false});
+ assert.equal(f.choices.length,0);
+ assert.equal(f.calls.length,1);
+});
+
+test('conditional attacks use the quoted total and send only the ability decision',async()=>{
+ for(const damage of [5,10,15,20]){
+  const f=reflectionFixture('duardin_proteger');
+  const rpc=f.args.rpc;
+  f.args.rpc=async(method,args)=>({...await rpc(method,args),raw_damage:damage});
+  assert.equal((await runDuardinFallenAlliesPriority(f.args)).receipt.choice,'duardin_proteger');
+  assert.equal(f.choices[0].damage,damage);
+  assert.deepEqual(f.calls[1],['chaotic_preview_duardin_fallen_allies_protection',{
+   p_lobby_id:'room',p_expected_turn:3,p_choice:'duardin_proteger'
+  }]);
+ }
+});
+
+test('the highest ESQUELETO reflection opens protection only',async()=>{
+ const f=reflectionFixture('pass');
+ const rpc=f.args.rpc;
+ f.args.rpc=async(method,args)=>({...await rpc(method,args),raw_damage:40});
+ assert.equal(await runDuardinFallenAlliesReflection(f.args),true);
+ assert.deepEqual(f.choices[0].options.map(option=>option.id),['duardin_proteger']);
+ assert.deepEqual(f.calls[1],['chaotic_preview_duardin_fallen_allies_reflection',{
+  p_lobby_id:'room',p_expected_turn:3,p_choice:'pass'
+ }]);
 });
