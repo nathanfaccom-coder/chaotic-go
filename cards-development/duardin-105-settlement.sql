@@ -1,5 +1,5 @@
 -- STAGING ONLY. Depends on duardin-reaction-plan.sql and duardin-105-priority.sql.
--- Pilot supports protection and nonlethal reflection for owned Vento Forte only.
+-- Pilot supports protection and individual knockouts for owned Vento Forte only.
 -- Do not install or enable capture until integration and KO tests are complete.
 begin;
 do $guard$ begin
@@ -13,6 +13,59 @@ alter table public.chaotic_preview_3x3_training_damage_events add constraint cha
  and (duardin_prevented_damage=0 or (duardin_prevented_damage=5 and catalog_attack_id='105'
  and base_damage=5 and bonus_damage=0 and elemental_bonus_damage=0 and immunity_prevented_damage=0
  and hp_before=hp_after and damage_dealt=0 and not optional_reveal_pending and effects_fully_resolved)));
+-- A reflection has its own damage and KO evidence, linked to one reserved
+-- reaction. The original attack stays in the owned-attack damage ledger.
+create table chaotic_internal.duardin_105_reflections (
+ lobby_id uuid not null,
+ turn_no integer not null,
+ hp_before integer not null check(hp_before between 1 and 500),
+ hp_after integer generated always as (greatest(0,hp_before-10)) stored,
+ damage_events_before integer not null check(damage_events_before between 0 and 119),
+ primary key(lobby_id,turn_no),
+ foreign key(lobby_id,turn_no)
+  references chaotic_internal.duardin_105_intents(lobby_id,turn_no) on delete cascade
+);
+alter table chaotic_internal.duardin_105_reflections enable row level security;
+revoke all on chaotic_internal.duardin_105_reflections from public,anon,authenticated;
+
+-- Keep the owned and borrowed KO branches intact. An active attacker can
+-- reach zero HP here only through the pending, server-written reflection
+-- for that exact turn, wallet, creature and transition.
+do $knockout$
+declare
+ definition text:=pg_catalog.pg_get_functiondef('public.chaotic_record_preview_3x3_training_knockout()'::regprocedure);
+ old_guard constant text:=E' or actor=new.actor_id\n then raise exception ''Nocaute de treino exige atacante autenticado na partida'';end if;';
+ new_guard constant text:=$guard$
+ then raise exception 'Nocaute de treino exige atacante autenticado na partida';end if;
+ if actor=new.actor_id then
+  if exists(
+   select 1 from chaotic_internal.duardin_105_reflections r
+   join chaotic_internal.duardin_105_intents i using(lobby_id,turn_no)
+   where r.lobby_id=new.lobby_id and r.turn_no=m.turn_no
+    and i.state='pending' and i.choice='duardin_refletir'
+    and i.attacker_id=actor and i.attacker_slot=new.position
+    and i.attacker_instance=new.creature_instance_id
+    and r.hp_before=old.hp_remaining and r.hp_after=new.hp_remaining
+    and r.damage_events_before=old.damage_events
+  )
+   and new.damage_events=old.damage_events+1
+   and new.creature_instance_id=old.creature_instance_id
+   and new.creature_name=old.creature_name
+   and new.hp_max=old.hp_max
+   and exists(select 1 from public.chaotic_preview_3x3_hp_wallets h
+    where h.lobby_id=new.lobby_id and h.actor_id=actor
+     and h.position<>new.position and h.hp_remaining>0)
+  then return new;end if;
+  raise exception 'Nocaute de treino exige atacante autenticado na partida';
+ end if;$guard$;
+begin
+ if md5(definition) is distinct from 'e299e8de8ee8457183da7b0f0a941bfa'
+  or strpos(definition,old_guard)=0 then
+  raise exception 'O trigger de nocaute 3x3 mudou; revise a integração Duardin';
+ end if;
+ execute replace(definition,old_guard,new_guard);
+end $knockout$;
+
 create or replace function chaotic_internal.settle_duardin_105(p_lobby_id uuid,p_expected_turn integer,p_damage integer)
 returns jsonb language plpgsql security invoker set search_path=''
 as $fn$
@@ -53,12 +106,8 @@ begin
  and f.actor_id=i.defender_id and f.position=i.leader_slot and f.face_up=true)
  then raise exception 'Identidade, energia ou fichas mudaram';end if;
  if exists(select 1 from public.chaotic_preview_3x3_training_attack_locks k where k.lobby_id=p_lobby_id and k.defender_id=w.defender_id and k.catalog_attack_id='107' and k.last_blocked_turn>=p_expected_turn) then raise exception 'Reação bloqueada no piloto por Vinha';end if;
- if i.choice='duardin_refletir' and (dst.hp_remaining<=5 or src.hp_remaining<=10 or exists(select 1 from public.chaotic_preview_3x3_allies o
- join public.chaotic_preview_3x3_hp_wallets oh on oh.lobby_id=o.lobby_id and oh.actor_id=o.actor_id and oh.position=o.position and oh.creature_instance_id=o.creature_instance_id
- join public.chaotic_preview_3x3_face_states f on f.lobby_id=o.lobby_id and f.actor_id=o.actor_id and f.position=o.position
- where o.lobby_id=p_lobby_id and o.actor_id=w.attacker_id and o.creature_name='Duardin'
- and o.remaining_tokens>0 and oh.hp_remaining>0 and f.face_up=true))
- then raise exception 'Reflexão letal ou reação à reflexão fora do piloto';end if;
+ if i.choice='duardin_refletir' and chaotic_internal.duardin_105_reflection_supported(src,dst) is not true
+ then raise exception 'Desfecho de equipe ou proteção contra reflexão fora do piloto';end if;
  plan:=chaotic_internal.plan_duardin_reaction(5,dst.hp_remaining,src.hp_remaining,a.remaining_tokens::integer,
  'combat',true,true,true,false,i.leader_slot=i.target_slot,false,true,i.choice);
  if plan->>'valid_input' is distinct from 'true' or plan->>'choice_accepted' is distinct from 'true'
@@ -66,6 +115,8 @@ begin
  update public.chaotic_preview_3x3_allies set remaining_tokens=(plan->>'tokens_after')::smallint,updated_at=now()
  where lobby_id=p_lobby_id and actor_id=i.defender_id and position=i.leader_slot;
  if (plan->>'reflected_damage')::integer>0 then
+  insert into chaotic_internal.duardin_105_reflections(lobby_id,turn_no,hp_before,damage_events_before)
+  values(p_lobby_id,p_expected_turn,src.hp_remaining,src.damage_events);
   update public.chaotic_preview_3x3_hp_wallets set hp_remaining=(plan->>'source_hp_after')::integer,damage_events=damage_events+1
   where lobby_id=p_lobby_id and actor_id=actor and position=i.attacker_slot;
  end if;
