@@ -9,6 +9,7 @@ declare
  target_hp integer; source_hp integer; expected_hp integer; expected_source integer;
  expected_tokens integer; leader_visible boolean; leader_tokens integer;
  dmg public.chaotic_preview_3x3_training_damage_events;
+ replay public.chaotic_preview_3x3_training_damage_events;
  receipt jsonb;
 begin
  if pg_catalog.to_regprocedure('chaotic_internal.settle_duardin_105(uuid,integer,integer)') is null then
@@ -16,11 +17,11 @@ begin
  insert into auth.users(id,instance_id,role,aud,email,created_at,updated_at)
  values(host,'00000000-0000-0000-0000-000000000000','authenticated','authenticated',host::text||'@example.invalid',now(),now()),
  (guest,'00000000-0000-0000-0000-000000000000','authenticated','authenticated',guest::text||'@example.invalid',now(),now());
- for scenario in 1..8 loop
+ for scenario in 1..10 loop
   room:=gen_random_uuid();i:=1;instance:='duardin-test-'||scenario;
-  slot:=case when scenario in (1,4) then 5 else 4 end;
-  target_hp:=case when scenario in (4,7) then 5 else 40 end;
-  source_hp:=case when scenario=6 then 10 else 30 end;
+  slot:=case when scenario in (1,4,5) then 5 else 4 end;
+  target_hp:=case when scenario in (4,7,9,10) then 5 else 40 end;
+  source_hp:=case when scenario in (6,10) then 10 else 30 end;
   leader_visible:=scenario<>5;
   leader_tokens:=case when scenario=8 then 0 else 2 end;
   choice:=case when scenario in (1,2,4,7) then 'duardin_proteger'
@@ -52,12 +53,6 @@ begin
        when actor_id=guest and position=4 and slot=5 then 5
        when position=4 then 4 when position=5 then 5 else 1 end
    from public.chaotic_preview_3x3_allies where lobby_id=room;
-  insert into public.chaotic_preview_3x3_face_states
-   (lobby_id,actor_id,position,face_up,revealed_turn,reveal_reason)
-   select room,actor_id,position,visible,case when visible then 1 else null end,
-    case when visible then 'combat' else 'face_down' end
-   from (select a.*,not(actor_id=guest and position=4 and not leader_visible) as visible
-    from public.chaotic_preview_3x3_allies a where lobby_id=room) f;
   insert into public.chaotic_preview_3x3_attack_wallets
    (lobby_id,actor_id,deck_slot,prepared_turn,last_draw_turn,total_cards)
    values(room,host,1,1,1,3);
@@ -67,6 +62,16 @@ begin
    attacker_creature_instance_id,defender_creature_instance_id,
    attacker_hex,defender_hex,attacker_hp_at_contact,defender_hp_at_contact)
   values(room,t,host,guest,4,slot,'H4','G'||slot,4,4,source_hp,target_hp);
+  -- Formation and contact triggers create the face states and reveal the
+  -- combatants. An allied leader can separately have been revealed earlier.
+  if leader_visible and slot<>4 then
+   update public.chaotic_preview_3x3_face_states
+    set face_up=true,revealed_turn=t,reveal_reason='combat'
+    where lobby_id=room and actor_id=guest and position=4;
+  end if;
+  if (select face_up from public.chaotic_preview_3x3_face_states
+      where lobby_id=room and actor_id=guest and position=4) is distinct from leader_visible
+   then raise exception 'Duardin face state mismatch scenario %',scenario;end if;
   insert into public.chaotic_preview_3x3_attack_projections
   (lobby_id,turn_no,actor_id,attack_deck_slot,attack_card_slot,attack_instance_id,
    catalog_attack_id,attack_name,base_damage,attack_cost,
@@ -118,7 +123,7 @@ begin
   opts:=public.chaotic_preview_duardin_105_options(room,t);
   if (scenario in (5,8)) is distinct from (opts->>'supported'='false') then
     raise exception 'Availability mismatch scenario %: %',scenario,opts;end if;
-  if scenario in (1,4,6,7) and coalesce(opts->'options','[]') @> '[{"id":"duardin_refletir"}]'::jsonb then
+  if scenario in (1,4,6,7,9,10) and coalesce(opts->'options','[]') @> '[{"id":"duardin_refletir"}]'::jsonb then
     raise exception 'Unsupported reflection offered scenario %',scenario;end if;
   if choice is not null then
    if not (opts->'options' @> jsonb_build_array(jsonb_build_object('id',choice))) then
@@ -149,17 +154,47 @@ begin
    or (select remaining_tokens from public.chaotic_preview_3x3_allies
     where lobby_id=room and actor_id=guest and position=4) is distinct from expected_tokens
    then raise exception 'HP/token settlement mismatch scenario %',scenario;end if;
-  err:=null;
-  begin perform public.chaotic_apply_preview_3x3_training_base_105(room,t);
-  exception when others then get stacked diagnostics err=message_text;end;
-  if err is null then raise exception 'Attack replay accepted';end if;
+  if choice is null then
+   err:=null;
+   begin perform public.chaotic_apply_preview_3x3_training_base_105(room,t);
+   exception when others then get stacked diagnostics err=message_text;end;
+   if err is null then raise exception 'Ordinary attack replay accepted';end if;
+  else
+   replay:=public.chaotic_apply_preview_3x3_training_base_105(room,t);
+   if replay is distinct from dmg then raise exception 'Duardin replay receipt changed scenario %',scenario;end if;
+   if (select count(*) from public.chaotic_preview_3x3_training_damage_events where lobby_id=room and turn_no=t)<>1
+    or (select hp_remaining from public.chaotic_preview_3x3_hp_wallets
+        where lobby_id=room and actor_id=host and position=4) is distinct from expected_source
+    or (select hp_remaining from public.chaotic_preview_3x3_hp_wallets
+        where lobby_id=room and actor_id=guest and position=slot) is distinct from expected_hp
+    or (select remaining_tokens from public.chaotic_preview_3x3_allies
+        where lobby_id=room and actor_id=guest and position=4) is distinct from expected_tokens
+   then raise exception 'Duardin replay changed settlement scenario %',scenario;end if;
+   for j in 1..2 loop
+    perform set_config('request.jwt.claim.sub',case when j=1 then guest::text else gen_random_uuid()::text end,true);
+    err:=null;
+    begin perform public.chaotic_apply_preview_3x3_training_base_105(room,t);
+    exception when others then get stacked diagnostics err=message_text;end;
+    if err is null or position('Apenas o atacante' in err)=0 then
+     raise exception 'Duardin replay disclosed to unauthorized actor: %',err;end if;
+   end loop;
+   perform set_config('request.jwt.claim.sub',host::text,true);
+   if scenario=1 then
+    update public.chaotic_match_turns
+     set turn_no=t+1,last_player=host,current_player=guest
+     where lobby_id=room;
+    replay:=public.chaotic_apply_preview_3x3_training_base_105(room,t);
+    if replay is distinct from dmg then raise exception 'Previous-turn Duardin receipt changed';end if;
+   end if;
+  end if;
+  if (select count(*) from public.chaotic_preview_3x3_training_knockouts where lobby_id=room)
+   is distinct from (case when expected_hp=0 then 1::bigint else 0::bigint end)
+  then raise exception 'Wrong knockout count scenario %',scenario;end if;
   if choice='duardin_proteger' then
-    if exists(select 1 from public.chaotic_preview_3x3_training_knockouts where lobby_id=room) then
-     raise exception 'KO despite prevented damage';end if;
     if (select resolution_status from public.chaotic_preview_3x3_attack_spends where lobby_id=room and turn_no=t)
      is distinct from 'training_base_damage_105_reveal_resolved' then raise exception 'Reveal not closed';end if;
   end if;
  end loop;
 end $verify$;
 rollback;
-select 'PASS: eight Duardin 105 pilot scenarios, fixtures rolled back' as result;
+select 'PASS: ten Duardin 105 pilot scenarios, fixtures rolled back' as result;

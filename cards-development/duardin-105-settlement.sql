@@ -104,9 +104,22 @@ begin
  then raise exception 'Turno de dano de treino inválido';end if;
  select * into m from public.chaotic_match_turns
   where lobby_id=p_lobby_id for update;
- if not found or m.status<>'active' or m.turn_no<>p_expected_turn
+ if not found or (actor is distinct from m.host_id and actor is distinct from m.guest_id)
+ then raise exception 'Apenas o atacante no turno ativo aplica dano de treino';end if;
+ -- The match lock serializes settlement and retries. A paid Duardin reaction
+ -- can return its stored event to the original attacker after the turn moves on.
+ select e.* into event_row
+ from public.chaotic_preview_3x3_training_damage_events e
+ join chaotic_internal.duardin_105_intents i
+   on i.lobby_id=e.lobby_id and i.turn_no=e.turn_no
+   and i.attack_instance=e.attack_instance_id
+   and i.attacker_id=e.attacker_id and i.defender_id=e.defender_id
+   and i.attacker_slot=e.attacker_slot and i.target_slot=e.defender_slot
+ where e.lobby_id=p_lobby_id and e.turn_no=p_expected_turn
+   and e.catalog_attack_id='105' and e.attacker_id=actor and i.state='settled';
+ if found then return event_row;end if;
+ if m.status is distinct from 'active' or m.turn_no is distinct from p_expected_turn
    or m.current_player is distinct from actor
-   or actor not in(m.host_id,m.guest_id)
  then raise exception 'Apenas o atacante no turno ativo aplica dano de treino';end if;
  select * into l from public.chaotic_lobbies where id=p_lobby_id;
  if not found or l.mode<>'3x3' or l.status<>'ready' or l.expires_at<=now()
