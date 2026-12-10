@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {normalizeDuardinOptions,runDuardin105Priority,runDuardin105Reflection,runDuardin106Priority,runDuardin106Reflection,runDuardin106PoisonTurn,runDuardin101Priority,runDuardin101Reflection,runDuardin104Priority,runDuardin104Reflection,runDuardin107Priority,runDuardin107Reflection,runDuardin110Priority,runDuardin110Reflection,runDuardinAttackLockPriority,runDuardinAttackLockReflection,runDuardinFallenAlliesPriority,runDuardinFallenAlliesReflection} from '../cards-development/duardin-priority.mjs';
+import {normalizeDuardinOptions,runDuardin105Priority,runDuardin105Reflection,runDuardinBorrowed105Priority,runDuardinBorrowed105Reflection,runDuardin106Priority,runDuardin106Reflection,runDuardin106PoisonTurn,runDuardin101Priority,runDuardin101Reflection,runDuardin104Priority,runDuardin104Reflection,runDuardin107Priority,runDuardin107Reflection,runDuardin110Priority,runDuardin110Reflection,runDuardinAttackLockPriority,runDuardinAttackLockReflection,runDuardinFallenAlliesPriority,runDuardinFallenAlliesReflection} from '../cards-development/duardin-priority.mjs';
 const data={supported:true,raw_damage:5,target_slot:4,tokens:2,options:[
 {id:'duardin_proteger',cost:1},{id:'duardin_refletir',cost:2}]};
 function fixture(selection='duardin_refletir',response=data){
@@ -351,4 +351,27 @@ test('Viper turn without tokens sends no choice and forged reflection is rejecte
  const forged=poisonTurnFixture('duardin_refletir');
  await assert.rejects(runDuardin106PoisonTurn(forged.args),/Escolha inválida/);
  assert.equal(forged.calls.length,1);
+});
+
+test('the borrowed Vento Forte can reserve protection, reflection or an explicit pass',async()=>{
+ const f=reflectionFixture('duardin_refletir');
+ const rpc=f.args.rpc;
+ f.args.rpc=async(method,args)=>({...await rpc(method,args),raw_damage:5,tokens:2,reflect_available:true});
+ assert.equal((await runDuardinBorrowed105Priority(f.args)).receipt.choice,'duardin_refletir');
+ assert.deepEqual(f.calls[1],['chaotic_preview_duardin_borrowed_105_protection',{
+  p_lobby_id:'room',p_expected_turn:3,p_choice:'duardin_refletir'
+ }]);
+ f.args.choose=async()=>null;
+ assert.equal((await runDuardinBorrowed105Priority(f.args)).cancelled,true);
+});
+
+test('borrowed reflection offers only protection before settlement',async()=>{
+ const f=reflectionFixture('duardin_proteger');
+ const rpc=f.args.rpc;
+ f.args.rpc=async(method,args)=>({...await rpc(method,args),raw_damage:10});
+ assert.equal(await runDuardinBorrowed105Reflection(f.args),true);
+ assert.deepEqual(f.choices[0].options.map(option=>option.id),['duardin_proteger']);
+ assert.deepEqual(f.calls[1],['chaotic_preview_duardin_borrowed_105_reflection',{
+  p_lobby_id:'room',p_expected_turn:3,p_choice:'duardin_proteger'
+ }]);
 });

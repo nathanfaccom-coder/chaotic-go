@@ -125,6 +125,13 @@ export async function runDuardinFallenAlliesReflection(args){
  const result=await runOptionalPriority(args,'chaotic_preview_duardin_fallen_allies_reflection',[10,20,30,40],true);
  return !result.cancelled;
 }
+export function runDuardinBorrowed105Priority(args){
+ return runOptionalPriority(args,'chaotic_preview_duardin_borrowed_105_protection',[5],false);
+}
+export async function runDuardinBorrowed105Reflection(args){
+ const result=await runOptionalPriority(args,'chaotic_preview_duardin_borrowed_105_reflection',[10],true);
+ return !result.cancelled;
+}
 export async function runDuardin106PoisonTurn({rpc,choose,requireCurrent,lobbyId,turnNo}){
  const args={p_lobby_id:lobbyId,p_expected_turn:turnNo};
  requireCurrent();

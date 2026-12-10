@@ -278,6 +278,7 @@
     $("lobby-turn-start").hidden = !!match || room.host_id !== userId || room.status !== "ready";
     const hold3x3=room.mode==="3x3"&&match&&(
       contacts3x3.some(x=>x.turn_no===match.turn_no && x.attacker_id===userId
+        &&!(resumePhase3x3?.turn_no===match.turn_no&&resumePhase3x3.phase==="damage_settled")
         &&!attackSpends3x3.some(s=>s.turn_no===match.turn_no && s.actor_id===userId))
       ||attackProjections3x3.some(x=>x.turn_no===match.turn_no
         &&x.actor_id===userId
@@ -1932,8 +1933,10 @@
          (borrowedRevealEvents3x3.some(x=>x.turn_no===match?.turn_no)
            ?"Revelação opcional já decidida."
            :trainingOutcomes3x3.length
-             ?"Treino encerrado: não há revelação tardia."
-             :"Escolha revelar uma criatura adversária oculta ou dispense o efeito antes do próximo turno.")
+             ?"Treino encerrado."
+             :borrowedPriority3x3?.optional_reveal_pending===false
+               ?"Duardin protegeu contra o golpe. O turno já pode avançar."
+               :"Escolha revelar uma criatura adversária oculta ou dispense o efeito antes do próximo turno.")
       :borrowedPlan3x3?.state==="cancelled"
         ?"Intenção cancelada neste turno; nenhuma cobrança ou dano realizado."
         :"Nenhuma intenção de uso da carta emprestada preparada.";
@@ -1976,6 +1979,7 @@
     const borrowedRevealPanel=$("lobby-3x3-borrowed-reveal-panel");
     const borrowedRevealPending=myTurn
       &&borrowedPlan3x3?.state==="base_resolved_no_optional_reveal"
+      &&borrowedPriority3x3?.optional_reveal_pending!==false
       &&!trainingOutcomes3x3.length
       &&!borrowedRevealEvents3x3.some(x=>x.turn_no===match?.turn_no);
     if(borrowedRevealPanel)borrowedRevealPanel.hidden=!borrowedRevealPending;
@@ -2258,7 +2262,7 @@
       api.from("chaotic_preview_3x3_training_outcomes")
         .select("decided_turn,winner_id,defeated_id,defeated_team_size,outcome_scope,official_match_ended,official_match_modified,experience_awarded,currency_awarded")
         .eq("lobby_id",roomId).limit(1),
-      (globalThis.CHAOTIC_DUARDIN_106_TURN_STAGING===true||globalThis.CHAOTIC_DUARDIN_105_STAGING===true)
+      (globalThis.CHAOTIC_DUARDIN_BORROWED_105_STAGING===true||globalThis.CHAOTIC_DUARDIN_106_TURN_STAGING===true||globalThis.CHAOTIC_DUARDIN_105_STAGING===true)
         ?rpc("chaotic_preview_duardin_105_knockouts",{p_lobby_id:roomId}):[]
     ]);
     if(!isFinalRequest())return;
@@ -2367,6 +2371,7 @@
     borrowedPriority3x3=null;
     if(contacts3x3.some(x=>x.turn_no===match?.turn_no)
       && (borrowedAttacks3x3.length>0
+        || borrowedPlan3x3?.turn_no===match?.turn_no
         || hand3x3.some(x=>x.actor_id===userId&&x.card_state==="loaned"))){
       const pendingBorrowedPriority=await rpc("chaotic_get_preview_3x3_borrowed_105_priority",{
         p_lobby_id:requestedRoomId
@@ -2458,7 +2463,7 @@
       .eq("lobby_id",requestedRoomId).order("turn_no",{ascending:false}).limit(10);
     if(!isCurrent3x3Request())return;
     if(borrowedKnockouts.error)throw new Error(borrowedKnockouts.error.message);
-    const reflectedKnockouts=globalThis.CHAOTIC_DUARDIN_106_TURN_STAGING===true||globalThis.CHAOTIC_DUARDIN_105_STAGING===true
+    const reflectedKnockouts=globalThis.CHAOTIC_DUARDIN_BORROWED_105_STAGING===true||globalThis.CHAOTIC_DUARDIN_106_TURN_STAGING===true||globalThis.CHAOTIC_DUARDIN_105_STAGING===true
       ?await rpc("chaotic_preview_duardin_105_knockouts",{p_lobby_id:requestedRoomId}):[];
     if(!isCurrent3x3Request())return;
     trainingKnockouts3x3=(knockouts.data||[]).concat(
@@ -3979,11 +3984,29 @@
     });
     $("lobby-3x3-borrowed-defender-pass").onclick=()=>action(async()=>{
       if(!room||!match||room.mode!=="3x3"||match.current_player===userId)return;
-      await rpc("chaotic_pass_preview_3x3_borrowed_105_priority",{
-        p_lobby_id:room.id,p_expected_turn:match.turn_no
-      });
+      const expectedRoomId=room.id,expectedView=viewGeneration,expectedTurn=match.turn_no;
+      const args={p_lobby_id:expectedRoomId,p_expected_turn:expectedTurn};
+      if(globalThis.CHAOTIC_DUARDIN_BORROWED_105_STAGING===true){
+        const reactions=await import("./cards-development/duardin-priority.mjs");
+        const choice=await reactions.runDuardinBorrowed105Priority({rpc,
+          choose:data=>reactions.showDuardin105Choice(document,data),
+          requireCurrent:()=>requireActionContext(expectedRoomId,expectedTurn,expectedView),
+          lobbyId:expectedRoomId,turnNo:expectedTurn});
+        if(choice.handled){
+          if(!choice.cancelled){
+            await refresh3x3Allies();
+            if(isActionContextCurrent(expectedRoomId,expectedTurn,expectedView))
+              note("Reação ao Vento Forte emprestado registrada.");
+          }
+          return;
+        }
+      }
+      requireActionContext(expectedRoomId,expectedTurn,expectedView);
+      await rpc("chaotic_pass_preview_3x3_borrowed_105_priority",args);
+      if(!isActionContextCurrent(expectedRoomId,expectedTurn,expectedView))return;
       await refresh3x3Allies();
-      note("Passe defensivo registrado. Ataque emprestado ainda NÃO foi pago ou aplicado.");
+      if(isActionContextCurrent(expectedRoomId,expectedTurn,expectedView))
+        note("Passe defensivo registrado. Ataque emprestado ainda NÃO foi pago ou aplicado.");
     });
     $("lobby-3x3-borrowed-abort-priority").onclick=()=>action(async()=>{
       if(!room||!match||room.mode!=="3x3"||match.current_player!==userId)return;
@@ -3995,23 +4018,33 @@
     });
     $("lobby-3x3-borrowed-settle-base").onclick=()=>action(async()=>{
       if(!room||!match||room.mode!=="3x3"||match.current_player!==userId)return;
-      // One server transaction spends 1 point, applies up to 5 training HP,
-      // records any KO and restores the original owner's card.
-      // Equipment incompatibility aborts without charging. A nonterminal
-      // hit requires the optional face-down reveal or explicit skip next.
-      const settled=await rpc("chaotic_settle_preview_3x3_borrowed_105_base",{
-        p_lobby_id:room.id,p_expected_turn:match.turn_no
+      const expectedRoomId=room.id,expectedView=viewGeneration,expectedTurn=match.turn_no;
+      const staging=globalThis.CHAOTIC_DUARDIN_BORROWED_105_STAGING===true;
+      if(staging){
+        const reactions=await import("./cards-development/duardin-priority.mjs");
+        const ready=await reactions.runDuardinBorrowed105Reflection({rpc,
+          choose:data=>reactions.showDuardin105Choice(document,data),
+          requireCurrent:()=>requireActionContext(expectedRoomId,expectedTurn,expectedView),
+          lobbyId:expectedRoomId,turnNo:expectedTurn});
+        if(!ready)return;
+      }
+      requireActionContext(expectedRoomId,expectedTurn,expectedView);
+      const settled=await rpc(staging?"chaotic_settle_preview_3x3_duardin_borrowed_105_base"
+        :"chaotic_settle_preview_3x3_borrowed_105_base",{
+        p_lobby_id:expectedRoomId,p_expected_turn:expectedTurn
       });
+      if(!isActionContextCurrent(expectedRoomId,expectedTurn,expectedView))return;
       await refresh3x3Allies();
+      if(!isActionContextCurrent(expectedRoomId,expectedTurn,expectedView))return;
       note("Vento Forte EMPRESTADO no treino: pontos "+settled.points_before+
         " → "+settled.points_after+"; HP "+settled.hp_before+" → "+
         settled.hp_after+(settled.hp_after===0?" (NOCAUTE de criatura)":"")+
         ". Carta original devolvida ao dono. "+
         (settled.training_outcome_recorded
-          ?" VITÓRIA NO TREINO 3x3! Todos os empréstimos devolvidos; sem XP, moedas ou vitória oficial.":"")+
-        (settled.training_outcome_recorded
-          ?" Sem revelação tardia após a vitória final."
-          :" Agora escolha uma revelação opcional ou dispense o efeito antes de passar o turno.")+
+          ?staging?"Treino encerrado. Consulte o resultado.":" VITÓRIA NO TREINO 3x3! Todos os empréstimos devolvidos; sem XP, moedas ou vitória oficial."
+          :settled.optional_reveal_pending===false
+            ?"Duardin protegeu contra o golpe. O turno já pode avançar."
+            :"Agora escolha uma revelação opcional ou dispense o efeito antes de passar o turno.")+
         " Ataque oficial preservado.");
     });
     $("lobby-3x3-poison-inspect-own").onclick=()=>action(async()=>{
