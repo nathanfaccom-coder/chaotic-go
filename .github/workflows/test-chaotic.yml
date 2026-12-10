@@ -5,6 +5,10 @@ on:
       - feature/chaotic-completo-supabase
       - main
       - feature/contas-e-salvamento-supabase
+      - fix/scanner-cache-regression
+  pull_request:
+    branches:
+      - main
   workflow_dispatch:
 permissions:
   contents: read
