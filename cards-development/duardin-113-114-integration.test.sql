@@ -156,6 +156,8 @@ begin
 end;
 $seed$;
 
+\if :{?duardin_seed_only}
+\else
 \if :{?fallen_allies_concurrency}
 select pg_temp.seed_duardin_fallen_allies(:'lobby',:'host',:'guest',
  target_hp=>5,source_hp=>5,defender_terminal=>true,attacker_terminal=>true,p_catalog_id=>:'attack_id');
@@ -372,7 +374,9 @@ begin
      poison_preview:=public.chaotic_inspect_preview_3x3_poison_crystal_206(room,s.slot);
      if poison_preview->>'reason_code' is distinct from 'viper_106_cannot_be_cured'
       or poison_preview->>'creature_hp' is distinct from hp_d::text
-      or not poison_preview @> '{"poisoned":true,"poison_tick_enabled":false,
+      or (poison_preview->>'poison_tick_enabled')::boolean is distinct from
+       (to_regprocedure('public.chaotic_preview_duardin_106_poison(uuid,integer)') is not null)
+      or not poison_preview @> '{"poisoned":true,
              "poison_curable":false,"crystal_cure_enabled":false,"equipment_sacrificed":false,"hp_modified":false}'
      then raise exception 'Crystal inspection did not preserve the Viper effect: %',poison_preview;end if;
      perform set_config('request.jwt.claim.sub',host::text,true);
@@ -423,4 +427,5 @@ rollback;
 select 'PASS: 14 Viper cases for paid initial hit, authentic poison, protection, reflection, knockouts and replay' as result;
 \endif
 select 'PASS: 28 cases for attacks 113/114, frozen fallen allies, zero damage, protection, reflection, terminal results and replay' as result;
+\endif
 \endif

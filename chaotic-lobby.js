@@ -2258,7 +2258,7 @@
       api.from("chaotic_preview_3x3_training_outcomes")
         .select("decided_turn,winner_id,defeated_id,defeated_team_size,outcome_scope,official_match_ended,official_match_modified,experience_awarded,currency_awarded")
         .eq("lobby_id",roomId).limit(1),
-      globalThis.CHAOTIC_DUARDIN_105_STAGING===true
+      (globalThis.CHAOTIC_DUARDIN_106_TURN_STAGING===true||globalThis.CHAOTIC_DUARDIN_105_STAGING===true)
         ?rpc("chaotic_preview_duardin_105_knockouts",{p_lobby_id:roomId}):[]
     ]);
     if(!isFinalRequest())return;
@@ -2458,7 +2458,7 @@
       .eq("lobby_id",requestedRoomId).order("turn_no",{ascending:false}).limit(10);
     if(!isCurrent3x3Request())return;
     if(borrowedKnockouts.error)throw new Error(borrowedKnockouts.error.message);
-    const reflectedKnockouts=globalThis.CHAOTIC_DUARDIN_105_STAGING===true
+    const reflectedKnockouts=globalThis.CHAOTIC_DUARDIN_106_TURN_STAGING===true||globalThis.CHAOTIC_DUARDIN_105_STAGING===true
       ?await rpc("chaotic_preview_duardin_105_knockouts",{p_lobby_id:requestedRoomId}):[];
     if(!isCurrent3x3Request())return;
     trainingKnockouts3x3=(knockouts.data||[]).concat(
@@ -4027,7 +4027,10 @@
       $("lobby-3x3-poison-own-result").textContent=
         "Criatura c"+status.position+" · HP "+status.creature_hp+". "+message+
         " Bracelete 206 original: "+(status.crystal_206_verified?"verificado":"não verificado")+
-        ". Dano periódico: ainda não ativo. Cura: desabilitada. Nenhum ponto, HP ou equipamento foi alterado.";
+        (status.poison_tick_enabled
+          ?". Veneno ativo no fim do turno da vítima (5 HP). Eventos registrados: "+(status.ticks_applied||0)+"."
+          :". Dano periódico de 5 por turno ainda NÃO está ativo nesta criatura.")+
+        " Cura: desabilitada. Nenhum ponto, HP ou equipamento foi alterado.";
     });
     $("lobby-3x3-borrowed-reveal-choose").onclick=()=>action(async()=>{
       if(!room||!match||room.mode!=="3x3"||match.current_player!==userId)return;
@@ -4388,7 +4391,7 @@
            (settled.elemental_bonus_damage||0)+". "):
          attackId==="106"?(settled.duardin_prevented_damage>0
            ?"Duardin anulou o golpe inicial da Víbora. "
-           :"Golpe inicial da Víbora resolvido. O dano por turno segue desativado no treino. "):
+           :"Golpe inicial da Víbora resolvido. "):
          attackId==="107"?(settled.duardin_prevented_damage>0
            ?"Duardin protegeu contra a Vinha e evitou seu bloqueio. "
            :"Terra natural +"+(settled.elemental_bonus_damage||0)+
@@ -4700,12 +4703,21 @@
       requireActionContext(expectedRoomId,expectedTurn,expectedView);
       // Server rechecks expected turn under FOR UPDATE. A preflight
       // cannot bypass the server's contact/payment/defense guards.
-      const nextTurn=await rpc("chaotic_pass_turn", { p_lobby_id: expectedRoomId, p_expected_turn: expectedTurn });
-      if(!isActionContextCurrent(expectedRoomId,expectedTurn,expectedView))return;
+      let nextTurn;
+      if(room.mode==="3x3"&&globalThis.CHAOTIC_DUARDIN_106_TURN_STAGING===true){
+        const reactions=await import("./cards-development/duardin-priority.mjs");
+        nextTurn=await reactions.runDuardin106PoisonTurn({rpc,
+          choose:data=>reactions.showDuardin105Choice(document,data),
+          requireCurrent:()=>requireActionContext(expectedRoomId,expectedTurn,expectedView),
+          lobbyId:expectedRoomId,turnNo:expectedTurn});
+      }else{
+        nextTurn=await rpc("chaotic_pass_turn", { p_lobby_id: expectedRoomId, p_expected_turn: expectedTurn });
+      }
+      if(!nextTurn||!isActionContextCurrent(expectedRoomId,expectedTurn,expectedView))return;
       match=nextTurn;
       updateMatchUI();
       await refreshHistory();
-      note("Turno registrado. O outro jogador já pode agir.");
+      note(nextTurn.status==="finished"?"Treino encerrado. Consulte o resultado.":"Turno registrado. O outro jogador já pode agir.");
     });
     $("lobby-turn-stop").onclick = () => action(async () => {
       if (!room || match?.status !== "active") return;

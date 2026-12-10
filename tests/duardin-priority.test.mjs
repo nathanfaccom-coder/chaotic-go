@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {normalizeDuardinOptions,runDuardin105Priority,runDuardin105Reflection,runDuardin106Priority,runDuardin106Reflection,runDuardin101Priority,runDuardin101Reflection,runDuardin104Priority,runDuardin104Reflection,runDuardin107Priority,runDuardin107Reflection,runDuardin110Priority,runDuardin110Reflection,runDuardinAttackLockPriority,runDuardinAttackLockReflection,runDuardinFallenAlliesPriority,runDuardinFallenAlliesReflection} from '../cards-development/duardin-priority.mjs';
+import {normalizeDuardinOptions,runDuardin105Priority,runDuardin105Reflection,runDuardin106Priority,runDuardin106Reflection,runDuardin106PoisonTurn,runDuardin101Priority,runDuardin101Reflection,runDuardin104Priority,runDuardin104Reflection,runDuardin107Priority,runDuardin107Reflection,runDuardin110Priority,runDuardin110Reflection,runDuardinAttackLockPriority,runDuardinAttackLockReflection,runDuardinFallenAlliesPriority,runDuardinFallenAlliesReflection} from '../cards-development/duardin-priority.mjs';
 const data={supported:true,raw_damage:5,target_slot:4,tokens:2,options:[
 {id:'duardin_proteger',cost:1},{id:'duardin_refletir',cost:2}]};
 function fixture(selection='duardin_refletir',response=data){
@@ -314,4 +314,41 @@ test('the double Viper hit can only be protected and an incorrect quote fails be
  assert.deepEqual(f.calls[2],['chaotic_preview_duardin_fallen_allies_reflection',{
   p_lobby_id:'room',p_expected_turn:3,p_choice:'duardin_proteger'
  }]);
+});
+
+
+function poisonTurnFixture(selection,quote={turn_no:3,damage:5,tokens:1,target_slots:[4,5]}){
+ const calls=[],windows=[];
+ return {calls,windows,args:{lobbyId:'room',turnNo:3,requireCurrent(){},
+  choose:async offer=>{windows.push(offer);return selection;},
+  rpc:async(method,args)=>{calls.push([method,args]);return method.includes('preview')?quote:{turn_no:4};}
+ }};
+}
+
+test('Viper turn offers protection only and spends at most the quoted token budget',async()=>{
+ const f=poisonTurnFixture('duardin_proteger');
+ assert.equal((await runDuardin106PoisonTurn(f.args)).turn_no,4);
+ assert.equal(f.windows.length,1);
+ assert.deepEqual(f.windows[0].options.map(option=>option.id),['duardin_proteger']);
+ assert.equal(f.windows[0].poison,true);
+ assert.deepEqual(f.calls[1],['chaotic_pass_turn_with_duardin_106',{
+  p_lobby_id:'room',p_expected_turn:3,p_choices:{4:'duardin_proteger',5:'pass'}
+ }]);
+});
+
+test('closing a poison choice leaves the turn and previous choices unsettled',async()=>{
+ const f=poisonTurnFixture(null);
+ f.args.choose=async({targetSlot})=>targetSlot===4?'pass':null;
+ assert.equal(await runDuardin106PoisonTurn(f.args),null);
+ assert.equal(f.calls.length,1);
+});
+
+test('Viper turn without tokens sends no choice and forged reflection is rejected',async()=>{
+ const unprotected=poisonTurnFixture(null,{turn_no:3,damage:5,tokens:0,target_slots:[4]});
+ await runDuardin106PoisonTurn(unprotected.args);
+ assert.equal(unprotected.windows.length,0);
+ assert.deepEqual(unprotected.calls[1][1].p_choices,{});
+ const forged=poisonTurnFixture('duardin_refletir');
+ await assert.rejects(runDuardin106PoisonTurn(forged.args),/Escolha inválida/);
+ assert.equal(forged.calls.length,1);
 });

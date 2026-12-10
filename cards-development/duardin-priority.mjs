@@ -125,7 +125,33 @@ export async function runDuardinFallenAlliesReflection(args){
  const result=await runOptionalPriority(args,'chaotic_preview_duardin_fallen_allies_reflection',[10,20,30,40],true);
  return !result.cancelled;
 }
-export function showDuardin105Choice(doc,{options,tokens,damage,targetSlot,reflected=false,die}){
+export async function runDuardin106PoisonTurn({rpc,choose,requireCurrent,lobbyId,turnNo}){
+ const args={p_lobby_id:lobbyId,p_expected_turn:turnNo};
+ requireCurrent();
+ const quote=await rpc('chaotic_preview_duardin_106_poison',args);
+ requireCurrent();
+ const slots=quote?.target_slots;
+ if(quote?.turn_no!==turnNo||quote.damage!==5||!Array.isArray(slots)
+ ||slots.some(slot=>![4,5,6].includes(slot))||new Set(slots).size!==slots.length
+ ||!Number.isInteger(quote.tokens)||quote.tokens<0||quote.tokens>20)
+  throw Error('Dados do dano de veneno inválidos.');
+ const choices={};
+ let tokens=quote.tokens;
+ if(tokens>0){
+  const options=[{id:'duardin_proteger',...abilities.duardin_proteger,
+   description:'Anula o dano deste turno e mantém o veneno.'}];
+  for(const targetSlot of slots){
+   const selected=tokens>0?await choose({options,tokens,damage:5,targetSlot,poison:true}):'pass';
+   requireCurrent();
+   if(selected===null)return null;
+   if(selected!=='duardin_proteger'&&selected!=='pass')throw Error('Escolha inválida contra o veneno.');
+   choices[targetSlot]=selected;
+   if(selected==='duardin_proteger')tokens--;
+  }
+ }
+ return rpc('chaotic_pass_turn_with_duardin_106',{...args,p_choices:choices});
+}
+export function showDuardin105Choice(doc,{options,tokens,damage,targetSlot,reflected=false,die,poison=false}){
  return new Promise(resolve=>{
   const overlay=doc.createElement('div');overlay.className='modal-overlay';
   overlay.style.cssText='position:fixed;inset:0;z-index:10000001;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.88)';
@@ -134,7 +160,7 @@ export function showDuardin105Choice(doc,{options,tokens,damage,targetSlot,refle
   panel.setAttribute('aria-label','Escolher habilidade de Duardin');
   panel.style.cssText='display:flex;flex-direction:column;gap:12px;background:#18212b;color:white;padding:18px;border-radius:12px;width:min(90vw,360px);max-height:85vh;overflow:auto';
   const title=doc.createElement('h3');
-  title.textContent=reflected?'Duardin — dano refletido':'Duardin — reação ao dano';
+  title.textContent=poison?'Duardin — dano de veneno':reflected?'Duardin — dano refletido':'Duardin — reação ao dano';
   panel.append(title);
   const details=doc.createElement('p');
   details.textContent=(die?'Dado: '+die+' · ':'')+'Dano: '+damage+' · Alvo c'+targetSlot+' · Fichas: '+tokens;
