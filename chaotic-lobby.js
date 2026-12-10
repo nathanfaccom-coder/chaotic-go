@@ -1472,19 +1472,31 @@
     const side=id=>id===room.host_id?"ANFITRIÃO":id===room.guest_id?"CONVIDADO":"DESCONHECIDO";
     const winner=side(outcome.winner_id),defeated=side(outcome.defeated_id);
     const decidedTurn=Number(outcome.decided_turn);
-    const bySlot=new Set(normal.filter(x=>x.defender_id===outcome.defeated_id
-      &&x.attacker_id===outcome.winner_id
-      &&x.turn_no<=decidedTurn).map(x=>Number(x.defender_slot)));
-    const slots=[4,5,6].map(slot=>"c"+slot+":"+(bySlot.has(slot)?"KO":"PENDENTE")).join(" · ");
-    const consistent=winner!=="DESCONHECIDO"&&defeated!=="DESCONHECIDO"
-      &&winner!==defeated && Number.isInteger(decidedTurn) && decidedTurn>=1
+    const verifiedScope=Number.isInteger(decidedTurn) && decidedTurn>=1
       &&outcome.defeated_team_size===3
       &&outcome.outcome_scope==="training_only_no_official_victory"
       &&outcome.official_match_ended===false
       &&outcome.official_match_modified===false
       &&outcome.experience_awarded===false
-      &&outcome.currency_awarded===false
-      &&bySlot.size===3;
+      &&outcome.currency_awarded===false;
+    if(outcome.winner_id===null&&outcome.defeated_id===null){
+      const koSlots=(victim,opponent)=>new Set(normal.filter(x=>
+        x.defender_id===victim&&x.attacker_id===opponent&&x.turn_no<=decidedTurn)
+        .map(x=>Number(x.defender_slot)));
+      const host=koSlots(room.host_id,room.guest_id),guest=koSlots(room.guest_id,room.host_id);
+      const complete=verifiedScope&&host.size===3&&guest.size===3;
+      return "Sala "+code+" · treino 3×3 · "+
+        (complete?"EMPATE DE TREINO CONSISTENTE NO SERVIDOR":"ATENÇÃO: RESULTADO NÃO CONFERIDO NO SERVIDOR")+
+        " · turno decisivo T"+(Number.isInteger(decidedTurn)?decidedTurn:"?")+
+        " · nocautes anfitrião "+host.size+"/3 e convidado "+guest.size+"/3. "+
+        "Não é certificado de partida em dois aparelhos; XP, moedas e combate oficial não são alterados.";
+    }
+    const bySlot=new Set(normal.filter(x=>x.defender_id===outcome.defeated_id
+      &&x.attacker_id===outcome.winner_id
+      &&x.turn_no<=decidedTurn).map(x=>Number(x.defender_slot)));
+    const slots=[4,5,6].map(slot=>"c"+slot+":"+(bySlot.has(slot)?"KO":"PENDENTE")).join(" · ");
+    const consistent=winner!=="DESCONHECIDO"&&defeated!=="DESCONHECIDO"
+      &&winner!==defeated&&verifiedScope&&bySlot.size===3;
     return "Sala "+code+" · treino 3×3 · "+
       (consistent?"RESULTADO DE TREINO CONSISTENTE NO SERVIDOR"
         :"ATENÇÃO: RESULTADO NÃO CONFERIDO NO SERVIDOR")+
@@ -1498,6 +1510,10 @@
   // as independent proof of two physical devices or authenticated sessions.
   function parse3x3Receipt(text){
     const normalized=String(text||"").replace(/\s+/g," ").trim();
+    const draw=normalized.match(
+      /^Sala ([^·]{1,64}) · treino 3×3 · EMPATE DE TREINO CONSISTENTE NO SERVIDOR · turno decisivo T([1-9][0-9]*) · nocautes anfitrião 3\/3 e convidado 3\/3\. Não é certificado de partida em dois aparelhos; XP, moedas e combate oficial não são alterados\.$/
+    );
+    if(draw)return {sala:draw[1].trim(),vencedor:"EMPATE",derrotado:"EMPATE",turno:draw[2],nocautes:"c4/c5/c6 de cada equipe"};
     const result=normalized.match(
       /^Sala ([^·]{1,64}) · treino 3×3 · RESULTADO DE TREINO CONSISTENTE NO SERVIDOR · vencedor (ANFITRIÃO|CONVIDADO) · derrotado (ANFITRIÃO|CONVIDADO) · turno decisivo T([1-9][0-9]*) · nocautes 3\/3 \(c4:KO · c5:KO · c6:KO\)\. Compare este mesmo resumo no outro celular após Atualizar conexão e turno\. Não é certificado de partida em dois aparelhos; XP, moedas e combate oficial não são alterados\.$/
     );
@@ -1516,7 +1532,8 @@
     if(mismatch.length)
       return "DIVERGÊNCIA entre resumos: "+mismatch.map(key=>names[key]).join(", ")+
         ". Atualize ambos os celulares e copie novamente; não considere o resultado homologado.";
-    return "RESUMOS COINCIDEM: sala, vencedor, derrotado, turno decisivo e c4/c5/c6. "+
+    const compared=local.vencedor==="EMPATE"?"sala, empate, turno e nocautes das duas equipes":"sala, vencedor, derrotado, turno decisivo e c4/c5/c6";
+    return "RESUMOS COINCIDEM: "+compared+". "+
       "Isso NÃO comprova dois celulares físicos nem substitui o teste de desconexão e defesa.";
   }
   function update3x3UI(){
@@ -2039,16 +2056,18 @@
         "T"+x.turn_no+" · "+(x.defender_id===userId?"Sua":"Adversária")+
         " criatura "+x.defender_creature_name+" (c"+x.defender_slot+
         ") chegou a 0 HP DE TREINO após "+
-        ({101:"Ácido Gástrico",104:"Fogo Primordial 2.0",105:"Vento Forte",107:"Armadilha de Vinha",108:"SPEED",109:"TORNADO",110:"SONAR",111:"MÃO ELETRÔNICA",112:"MÃO MÃO",
-          113:"PURGATÓRIO",114:"ESQUELETO",115:"SOPRO"}[x.catalog_attack_id]||"um ataque")+
+        (x.duardin_reflection?"a reflexão de Duardin":({101:"Ácido Gástrico",104:"Fogo Primordial 2.0",105:"Vento Forte",107:"Armadilha de Vinha",108:"SPEED",109:"TORNADO",110:"SONAR",111:"MÃO ELETRÔNICA",112:"MÃO MÃO",
+          113:"PURGATÓRIO",114:"ESQUELETO",115:"SOPRO"}[x.catalog_attack_id]||"um ataque"))+
         ". Nocaute experimental"+(x.borrowed_attack?
           " com ataque EMPRESTADO (Mão Negra); carta original devolvida.":"")+
         "; sem exclusão de carta.").join("\n")
       :"Nenhuma criatura nocauteada no treino.";
     $("lobby-3x3-training-outcome").textContent=trainingOutcomes3x3.length
       ?trainingOutcomes3x3.map(x=>
-        (x.winner_id===userId?"Sua equipe":"Equipe adversária")+
-        " deixou as 3 criaturas rivais com 0 HP DE TREINO no turno "+x.decided_turn+
+        (x.winner_id===null&&x.defeated_id===null
+          ?"Empate. As duas equipes ficaram com 0 HP DE TREINO"
+          :(x.winner_id===userId?"Sua equipe":"Equipe adversária")+
+            " deixou as 3 criaturas rivais com 0 HP DE TREINO")+" no turno "+x.decided_turn+
         ". RESULTADO SOMENTE EXPERIMENTAL: não encerra o combate oficial, nem dá XP ou moedas.").join("\n")
       :"Nenhum resultado de equipe no treino ainda: são necessários 3 nocautes confirmados.";
     const verificationReport=$("lobby-3x3-verification-report");
@@ -2190,7 +2209,7 @@
   async function refreshFinished3x3Receipt(roomId,isCurrent3x3Request){
     const isFinalRequest=()=>isCurrent3x3Request() && match?.status==="finished";
     if(!isFinalRequest())return;
-    const [knockouts,borrowedKnockouts,outcome]=await Promise.all([
+    const [knockouts,borrowedKnockouts,outcome,reflectedKnockouts]=await Promise.all([
       api.from("chaotic_preview_3x3_training_knockouts")
         .select("turn_no,attacker_id,defender_id,defender_slot,defender_creature_name,catalog_attack_id,hp_before,hp_after,training_only,official_hp_changed,official_match_modified")
         .eq("lobby_id",roomId).order("turn_no",{ascending:false}).limit(10),
@@ -2199,7 +2218,9 @@
         .eq("lobby_id",roomId).order("turn_no",{ascending:false}).limit(10),
       api.from("chaotic_preview_3x3_training_outcomes")
         .select("decided_turn,winner_id,defeated_id,defeated_team_size,outcome_scope,official_match_ended,official_match_modified,experience_awarded,currency_awarded")
-        .eq("lobby_id",roomId).limit(1)
+        .eq("lobby_id",roomId).limit(1),
+      globalThis.CHAOTIC_DUARDIN_105_STAGING===true
+        ?rpc("chaotic_preview_duardin_105_knockouts",{p_lobby_id:roomId}):[]
     ]);
     if(!isFinalRequest())return;
     if(knockouts.error)throw new Error(knockouts.error.message);
@@ -2207,7 +2228,7 @@
     if(outcome.error)throw new Error(outcome.error.message);
     trainingKnockouts3x3=(knockouts.data||[]).concat(
       (borrowedKnockouts.data||[]).map(x=>({...x,
-        attacker_id:x.borrower_id,borrowed_attack:true})));
+        attacker_id:x.borrower_id,borrowed_attack:true})),reflectedKnockouts||[]);
     trainingOutcomes3x3=outcome.data||[];
     // The server rejects presence pings for finished turns. Do not use a
     // stale "both online" status as final-result evidence.
@@ -2398,9 +2419,12 @@
       .eq("lobby_id",requestedRoomId).order("turn_no",{ascending:false}).limit(10);
     if(!isCurrent3x3Request())return;
     if(borrowedKnockouts.error)throw new Error(borrowedKnockouts.error.message);
+    const reflectedKnockouts=globalThis.CHAOTIC_DUARDIN_105_STAGING===true
+      ?await rpc("chaotic_preview_duardin_105_knockouts",{p_lobby_id:requestedRoomId}):[];
+    if(!isCurrent3x3Request())return;
     trainingKnockouts3x3=(knockouts.data||[]).concat(
       (borrowedKnockouts.data||[]).map(x=>({...x,
-        attacker_id:x.borrower_id,borrowed_attack:true})));
+        attacker_id:x.borrower_id,borrowed_attack:true})),reflectedKnockouts||[]);
     const outcome=await api.from("chaotic_preview_3x3_training_outcomes")
       .select("decided_turn,winner_id,defeated_id,defeated_team_size,outcome_scope,official_match_ended,official_match_modified,experience_awarded,currency_awarded")
       .eq("lobby_id",requestedRoomId).limit(1);
@@ -4283,7 +4307,11 @@
           :"SPEED: não houve carta adicional disponível ou sua mão estava cheia. Custo zero, sem dano. "):
          attackId==="104"?"🎲 Fogo Primordial: dado do servidor "+settled.fire_die_roll+
           " × 5 = "+settled.base_damage+" de dano calculado; resultado único do turno. ":
-         attackId==="105"?(settled.duardin_prevented_damage===5?"Duardin anulou o dano; revelação opcional não ativada. ":"Revelação opcional liberada: escolha um campeão virado para baixo ou dispense. "):
+         attackId==="105"?(settled.duardin_prevented_damage===5
+          ?"Duardin anulou o dano; revelação opcional não ativada. "
+          :settled.optional_reveal_pending===false
+          ?"Treino encerrado sem revelação opcional. Consulte o comprovante. "
+          :"Revelação opcional liberada: escolha um campeão virado para baixo ou dispense. "):
          attackId==="101"?"Bônus elemental NATURAL de Fogo/Água confirmado no servidor: "+
            (settled.elemental_bonus_damage||0)+". ":
          attackId==="107"?"Terra natural +"+(settled.elemental_bonus_damage||0)+

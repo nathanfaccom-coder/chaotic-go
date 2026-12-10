@@ -112,3 +112,26 @@ test("v0.1.122: paste and compare uses textContent/value; never writes DB or HTM
  assert.match(source,/id="lobby-3x3-other-receipt"/);
  assert.match(source,/id="lobby-3x3-compare-status"/);
 });
+
+test("Duardin simultaneous elimination compares verified knockout receipts for both teams",()=>{
+ const drawn={...outcome,winner_id:null,defeated_id:null};
+ const knockouts=[4,5,6].flatMap(slot=>[
+  ko(slot),{...ko(slot),attacker_id:"guest",defender_id:"host",duardin_reflection:slot===6}
+ ]);
+ const result=report({outcomes:[drawn],knockouts});
+ assert.match(result,/EMPATE DE TREINO CONSISTENTE NO SERVIDOR/);
+ assert.match(compare(result,result),/RESUMOS COINCIDEM.*empate/);
+ assert.match(compare(result,report()),/DIVERGÊNCIA/);
+ assert.equal(parse(report({outcomes:[drawn],knockouts:knockouts.slice(0,-1)})),null);
+ assert.equal(parse(report({outcomes:[{...drawn,experience_awarded:true}],knockouts})),null);
+});
+
+test("Duardin reflected last knockout verifies the winner on the defending side",()=>{
+ const reversed={...outcome,winner_id:"guest",defeated_id:"host"};
+ const knockouts=[4,5,6].map(slot=>({
+  ...ko(slot),attacker_id:"guest",defender_id:"host",duardin_reflection:slot===6
+ }));
+ const parsed=parse(report({outcomes:[reversed],knockouts}));
+ assert.equal(parsed.vencedor,"CONVIDADO");
+ assert.equal(parsed.derrotado,"ANFITRIÃO");
+});

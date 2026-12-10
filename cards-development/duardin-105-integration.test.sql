@@ -14,6 +14,8 @@ declare
  expected_tokens integer; leader_visible boolean; leader_tokens integer;
  dmg public.chaotic_preview_3x3_training_damage_events;
  replay public.chaotic_preview_3x3_training_damage_events;
+ outcome public.chaotic_preview_3x3_training_outcomes;
+ terminal boolean;
  receipt jsonb;
 begin
  if pg_catalog.to_regprocedure('chaotic_internal.settle_duardin_105(uuid,integer,integer)') is null then
@@ -21,15 +23,16 @@ begin
  insert into auth.users(id,instance_id,role,aud,email,created_at,updated_at)
  values(host,'00000000-0000-0000-0000-000000000000','authenticated','authenticated',host::text||'@example.invalid',now(),now()),
  (guest,'00000000-0000-0000-0000-000000000000','authenticated','authenticated',guest::text||'@example.invalid',now(),now());
- for scenario in 1..14 loop
+ for scenario in 1..15 loop
   room:=gen_random_uuid();i:=1;instance:='duardin-test-'||scenario;
   slot:=case when scenario in (1,4,5) then 5 else 4 end;
-  target_hp:=case when scenario in (4,7,9,10,12,13,14) then 5 else 40 end;
+  target_hp:=case when scenario in (4,7,9,10,12,13,14,15) then 5 else 40 end;
   source_hp:=case when scenario in (6,10,11,13,14) then 10 else 30 end;
   leader_visible:=scenario<>5;
   leader_tokens:=case when scenario=8 then 0 else 2 end;
-  choice:=case when scenario in (1,2,4,7,11,12,13) then 'duardin_proteger'
-     when scenario in (3,6,9,10,14) then 'duardin_refletir' else null end;
+  choice:=case when scenario in (1,2,4,7) then 'duardin_proteger'
+     when scenario in (3,6,9,10,11,12,13,14) then 'duardin_refletir' else null end;
+  terminal:=scenario in (11,12,13);
   expected_hp:=case when choice='duardin_proteger' then target_hp else greatest(0,target_hp-5) end;
   expected_source:=case when choice='duardin_refletir' then greatest(0,source_hp-10) else source_hp end;
   expected_tokens:=leader_tokens-case when choice='duardin_proteger' then 1 when choice='duardin_refletir' then 2 else 0 end;
@@ -51,7 +54,7 @@ begin
    from (select a.*,case when actor_id=host and position=4 then source_hp
     when actor_id=guest and position=slot then target_hp else 40 end as hp,
     position<>4 and ((actor_id=host and scenario in (11,13)) or
-                     (actor_id=guest and scenario in (12,13))) as eliminated
+                     (actor_id=guest and scenario in (12,13,15))) as eliminated
     from public.chaotic_preview_3x3_allies a where lobby_id=room) h;
   insert into public.chaotic_preview_3x3_board_positions
    (lobby_id,actor_id,formation_slot,creature_instance_id,hex_position)
@@ -120,6 +123,16 @@ begin
    defender_creature_instance_id,source_deck_slot,equipment_status)
   values(room,t,host,guest,slot,'G'||slot,1,'no_equipment_in_slot');
 
+  if scenario=13 then
+   insert into public.chaotic_preview_3x3_attack_hand
+    (lobby_id,actor_id,card_slot,attack_instance_id,draw_position,card_state)
+   values(room,host,2,'duardin-draw-loan',2,'loaned');
+   insert into public.chaotic_preview_3x3_temporary_card_custody
+    (lobby_id,source_actor_id,borrower_id,source_card_slot,source_attack_instance_id,
+     catalog_attack_id,granted_turn,custody_state)
+   values(room,host,guest,2,'duardin-draw-loan','105',t,'held');
+  end if;
+
   -- Attacker must not query or reserve the defender's choice.
   err:=null;
   begin perform public.chaotic_preview_duardin_105_options(room,t);
@@ -130,7 +143,7 @@ begin
   opts:=public.chaotic_preview_duardin_105_options(room,t);
   if (scenario in (5,8)) is distinct from (opts->>'supported'='false') then
     raise exception 'Availability mismatch scenario %: %',scenario,opts;end if;
-  if scenario in (1,4,11,12,13) and coalesce(opts->'options','[]') @> '[{"id":"duardin_refletir"}]'::jsonb then
+  if scenario in (1,4) and coalesce(opts->'options','[]') @> '[{"id":"duardin_refletir"}]'::jsonb then
     raise exception 'Unsupported reflection offered scenario %',scenario;end if;
   if choice is not null then
    if not (opts->'options' @> jsonb_build_array(jsonb_build_object('id',choice))) then
@@ -170,7 +183,7 @@ begin
   if dmg.hp_before is distinct from target_hp or dmg.hp_after is distinct from expected_hp
    or dmg.damage_dealt is distinct from target_hp-expected_hp
    or dmg.duardin_prevented_damage is distinct from (case when choice='duardin_proteger' then 5 else 0 end)
-   or dmg.optional_reveal_pending is distinct from (expected_hp<target_hp)
+   or dmg.optional_reveal_pending is distinct from (expected_hp<target_hp and not terminal)
   then raise exception 'Damage receipt mismatch scenario %',scenario;end if;
   if (select hp_remaining from public.chaotic_preview_3x3_hp_wallets
     where lobby_id=room and actor_id=host and position=4) is distinct from expected_source
@@ -219,11 +232,44 @@ begin
      and r.damage_events_before=0 and intent.state='settled'
      and intent.attacker_instance='H4' and intent.leader_instance='G4')
    then raise exception 'Missing or divergent reflection evidence scenario %',scenario;end if;
+   if expected_source=0 then
+    perform set_config('request.jwt.claim.sub',guest::text,true);
+    if (select count(*) from public.chaotic_preview_duardin_105_knockouts(room)
+        where turn_no=t and attacker_id=guest and defender_id=host and defender_slot=4
+         and hp_before=source_hp and hp_after=0 and training_only and duardin_reflection)<>1
+    then raise exception 'Member could not read reflected knockout scenario %',scenario;end if;
+    perform set_config('request.jwt.claim.sub',gen_random_uuid()::text,true);
+    if exists(select 1 from public.chaotic_preview_duardin_105_knockouts(room))
+    then raise exception 'Reflected knockout disclosed outside the room';end if;
+   end if;
   elsif exists(select 1 from chaotic_internal.duardin_105_reflections where lobby_id=room) then
    raise exception 'Unexpected reflection evidence scenario %',scenario;
   end if;
-  if exists(select 1 from public.chaotic_preview_3x3_training_outcomes where lobby_id=room)
-  then raise exception 'Premature team outcome scenario %',scenario;end if;
+  select * into outcome from public.chaotic_preview_3x3_training_outcomes where lobby_id=room;
+  if terminal or scenario=15 then
+   if not found or outcome.decided_turn is distinct from t
+    or outcome.winner_id is distinct from (case when scenario=11 then guest when scenario in (12,15) then host end)
+    or outcome.defeated_id is distinct from (case when scenario=11 then host when scenario in (12,15) then guest end)
+    or outcome.official_match_modified or outcome.official_match_ended
+    or outcome.experience_awarded or outcome.currency_awarded
+   then raise exception 'Invalid team outcome scenario %: %',scenario,outcome;end if;
+   if terminal and (not dmg.effects_fully_resolved
+    or (select status from public.chaotic_match_turns where lobby_id=room) is distinct from 'finished'
+    or (select resolution_status from public.chaotic_preview_3x3_attack_spends where lobby_id=room and turn_no=t)
+        is distinct from 'training_base_damage_105_reveal_resolved')
+   then raise exception 'Terminal settlement remained open scenario %',scenario;end if;
+   if (select count(*) from public.chaotic_training_match_history where lobby_id=room)
+    is distinct from (case when scenario=13 then 0::bigint else 1::bigint end)
+   then raise exception 'Wrong decisive archive count scenario %',scenario;end if;
+   if scenario=13 and (not exists(select 1 from public.chaotic_preview_3x3_temporary_card_custody
+       where lobby_id=room and source_attack_instance_id='duardin-draw-loan'
+        and custody_state='released' and released_turn=t)
+    or not exists(select 1 from public.chaotic_preview_3x3_attack_hand
+       where lobby_id=room and actor_id=host and attack_instance_id='duardin-draw-loan' and card_state='deck'))
+   then raise exception 'Draw did not restore the outstanding loan';end if;
+  elsif found then
+   raise exception 'Premature team outcome scenario %',scenario;
+  end if;
   if (select count(*) from public.chaotic_preview_3x3_training_knockouts where lobby_id=room)
    is distinct from (case when expected_hp=0 then 1::bigint else 0::bigint end)
   then raise exception 'Wrong knockout count scenario %',scenario;end if;
@@ -234,4 +280,4 @@ begin
  end loop;
 end $verify$;
 rollback;
-select 'PASS: fourteen Duardin 105 pilot scenarios, fixtures rolled back' as result;
+select 'PASS: fifteen Duardin 105 pilot scenarios, fixtures rolled back' as result;

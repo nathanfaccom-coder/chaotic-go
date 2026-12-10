@@ -31,22 +31,12 @@ create table if not exists chaotic_internal.duardin_105_intents (
 alter table chaotic_internal.duardin_105_intents enable row level security;
 revoke all on chaotic_internal.duardin_105_intents from public,anon,authenticated;
 
--- Both teams must survive this pilot's reflection. Team outcomes and the
--- attacker's own protection window require the shared settlement flow.
+-- The attacker's optional protection window is outside this pilot.
 create or replace function chaotic_internal.duardin_105_reflection_supported(
- p_attacker public.chaotic_preview_3x3_hp_wallets,
- p_defender public.chaotic_preview_3x3_hp_wallets
+ p_attacker public.chaotic_preview_3x3_hp_wallets
 ) returns boolean language sql stable security invoker set search_path=''
 as $fn$
- select (p_attacker.hp_remaining>10 or exists(
-  select 1 from public.chaotic_preview_3x3_hp_wallets h
-  where h.lobby_id=p_attacker.lobby_id and h.actor_id=p_attacker.actor_id
-   and h.position<>p_attacker.position and h.hp_remaining>0))
- and (p_defender.hp_remaining>5 or exists(
-  select 1 from public.chaotic_preview_3x3_hp_wallets h
-  where h.lobby_id=p_defender.lobby_id and h.actor_id=p_defender.actor_id
-   and h.position<>p_defender.position and h.hp_remaining>0))
- and not exists(
+ select not exists(
   select 1 from public.chaotic_preview_3x3_allies a
   join public.chaotic_preview_3x3_hp_wallets h
    on h.lobby_id=a.lobby_id and h.actor_id=a.actor_id and h.position=a.position
@@ -57,7 +47,7 @@ as $fn$
    and a.creature_name='Duardin' and a.remaining_tokens>0 and h.hp_remaining>0 and f.face_up)
 $fn$;
 revoke all on function chaotic_internal.duardin_105_reflection_supported(
- public.chaotic_preview_3x3_hp_wallets,public.chaotic_preview_3x3_hp_wallets
+ public.chaotic_preview_3x3_hp_wallets
 ) from public,anon,authenticated;
 
 -- Called only by the defender-scoped wrappers. The match lock serializes
@@ -183,7 +173,7 @@ begin
  leader.position=w.defender_slot,false,true,null);
  if (plan->>'valid_input') is distinct from 'true' then raise exception 'Estado inválido';end if;
  if exists(select 1 from public.chaotic_preview_3x3_training_attack_locks k where k.lobby_id=p_lobby_id and k.defender_id=w.defender_id and k.catalog_attack_id='107' and k.last_blocked_turn>=p_expected_turn) then return null;end if;
- if chaotic_internal.duardin_105_reflection_supported(hp_att,hp_def) is not true
+ if chaotic_internal.duardin_105_reflection_supported(hp_att) is not true
  then plan:=jsonb_set(plan,'{reflect_available}','false'::jsonb);end if;
  return jsonb_build_object('defender_id',actor,'attacker_id',w.attacker_id,
  'leader_slot',leader.position,'target_slot',w.defender_slot,'attacker_slot',w.attacker_slot,
