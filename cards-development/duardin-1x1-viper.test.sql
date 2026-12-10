@@ -66,6 +66,11 @@ begin
   perform set_config('request.jwt.claim.sub',g::text,true);
   perform public.chaotic_pass_preview_burst(r,t);
   perform set_config('request.jwt.claim.sub',h::text,true);
+  perform public.chaotic_open_preview_burst_priority(r,t);
+  perform public.chaotic_pass_preview_burst_priority(r,t);
+  perform set_config('request.jwt.claim.sub',g::text,true);
+  perform public.chaotic_pass_preview_burst_priority(r,t);
+  perform set_config('request.jwt.claim.sub',h::text,true);
   perform public.chaotic_prepare_preview_burst_order(r,t);
  end if;
  hit:=public.chaotic_calculate_individual_preview(r,t);
@@ -75,6 +80,8 @@ begin
 end;
 $setup$;
 
+\if :{?viper_1x1_seed_only}
+\else
 \if :{?viper_1x1_red}
 do $red$
 declare
@@ -253,23 +260,30 @@ declare
  r uuid:=gen_random_uuid();
  h uuid:=gen_random_uuid();
  g uuid:=gen_random_uuid();
+ ticks_enabled boolean:=to_regprocedure('public.chaotic_preview_duardin_1x1_viper_turn(uuid,integer)') is not null;
 begin
  perform pg_temp.seed_viper_1x1(r,h,g);
- perform pg_temp.prepare_viper_1x1_hit(r,h,g,p_ready=>false);
- perform pg_temp.expect_viper_1x1_error(
-  format('select public.chaotic_apply_preview_hp_projection(%L,3)',r),'inspeção Burst incompleta');
- if exists(select 1 from public.chaotic_preview_1x1_viper_statuses where lobby_id=r)
- then raise exception 'An unresolved Burst registered poison';end if;
- perform set_config('request.jwt.claim.sub',g::text,true);
- perform public.chaotic_pass_preview_burst(r,3);
- perform set_config('request.jwt.claim.sub',h::text,true);
- perform public.chaotic_prepare_preview_burst_order(r,3);
+ begin
+  perform pg_temp.prepare_viper_1x1_hit(r,h,g,p_ready=>false);
+  perform pg_temp.expect_viper_1x1_error(
+   format('select public.chaotic_apply_preview_hp_projection(%L,3)',r),'inspeção Burst incompleta');
+  if exists(select 1 from public.chaotic_preview_1x1_viper_statuses where lobby_id=r)
+  then raise exception 'An unresolved Burst registered poison';end if;
+  raise exception using errcode='ZV106';
+ exception when sqlstate 'ZV106' then
+  null; -- Roll back the intentionally incomplete Burst and the test payment.
+ end;
+ perform pg_temp.prepare_viper_1x1_hit(r,h,g);
  perform public.chaotic_apply_preview_hp_projection(r,3);
  perform set_config('request.jwt.claim.sub',g::text,true);
  perform public.chaotic_respond_preview_duardin_1x1(r,3,'pass');
  for i in 3..8 loop
   perform set_config('request.jwt.claim.sub',case when i%2=1 then h::text else g::text end,true);
-  perform public.chaotic_pass_turn(r,i);
+  if ticks_enabled and i%2=0 then
+   perform public.chaotic_pass_turn_with_duardin_106(r,i,'{"6":"pass"}');
+  else
+   perform public.chaotic_pass_turn(r,i);
+  end if;
  end loop;
  perform pg_temp.prepare_viper_1x1_hit(r,h,g,t=>9,p_slot=>2);
  perform public.chaotic_apply_preview_hp_projection(r,9);
@@ -278,7 +292,7 @@ begin
  if (select count(*) from public.chaotic_preview_1x1_viper_statuses where lobby_id=r)<>1
   or not exists(select 1 from public.chaotic_preview_1x1_viper_statuses where lobby_id=r
    and source_turn=3 and source_attack_instance_id='viper-one')
-  or (select hp_remaining from public.chaotic_preview_hp_wallets where lobby_id=r and actor_id=g)<>40
+  or (select hp_remaining from public.chaotic_preview_hp_wallets where lobby_id=r and actor_id=g)<>(case when ticks_enabled then 25 else 40 end)
  then raise exception 'Second confirmed Viper hit did not preserve the first poison origin';end if;
  delete from public.chaotic_lobbies where id=r;
  if exists(select 1 from public.chaotic_preview_1x1_viper_statuses where lobby_id=r)
@@ -292,4 +306,5 @@ select 'PASS: 11 Viper 1x1 cases with native payment, reactions, verified source
 \if :{?viper_1x1_concurrency}
 \else
 rollback;
+\endif
 \endif

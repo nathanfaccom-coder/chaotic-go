@@ -132,14 +132,15 @@ export async function runDuardinBorrowed105Reflection(args){
  const result=await runOptionalPriority(args,'chaotic_preview_duardin_borrowed_105_reflection',[10],true);
  return !result.cancelled;
 }
-export async function runDuardin106PoisonTurn({rpc,choose,requireCurrent,lobbyId,turnNo}){
+export async function runDuardin106PoisonTurn({rpc,choose,requireCurrent,lobbyId,turnNo,mode="3x3"}){
  const args={p_lobby_id:lobbyId,p_expected_turn:turnNo};
  requireCurrent();
- const quote=await rpc('chaotic_preview_duardin_106_poison',args);
+ const duel=mode==="1x1";
+ const quote=await rpc(duel?'chaotic_preview_duardin_1x1_viper_turn':'chaotic_preview_duardin_106_poison',args);
  requireCurrent();
- const slots=quote?.target_slots;
+ const slots=quote?.target_slots,allowedSlots=duel?[6]:[4,5,6];
  if(quote?.turn_no!==turnNo||quote.damage!==5||!Array.isArray(slots)
- ||slots.some(slot=>![4,5,6].includes(slot))||new Set(slots).size!==slots.length
+ ||slots.some(slot=>!allowedSlots.includes(slot))||new Set(slots).size!==slots.length
  ||!Number.isInteger(quote.tokens)||quote.tokens<0||quote.tokens>20)
   throw Error('Dados do dano de veneno inválidos.');
  const choices={};

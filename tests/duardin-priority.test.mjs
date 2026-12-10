@@ -375,3 +375,16 @@ test('borrowed reflection offers only protection before settlement',async()=>{
   p_lobby_id:'room',p_expected_turn:3,p_choice:'duardin_proteger'
  }]);
 });
+
+test('Viper 1x1 quotes only the duel slot and reserves an explicit protection',async()=>{
+ const f=poisonTurnFixture('duardin_proteger',{turn_no:3,damage:5,tokens:1,target_slots:[6]});
+ await runDuardin106PoisonTurn({...f.args,mode:'1x1'});
+ assert.equal(f.calls[0][0],'chaotic_preview_duardin_1x1_viper_turn');
+ assert.equal(f.windows[0].targetSlot,6);
+ assert.deepEqual(f.calls[1],['chaotic_pass_turn_with_duardin_106',{
+  p_lobby_id:'room',p_expected_turn:3,p_choices:{6:'duardin_proteger'}
+ }]);
+ const forged=poisonTurnFixture('pass',{turn_no:3,damage:5,tokens:1,target_slots:[4]});
+ await assert.rejects(runDuardin106PoisonTurn({...forged.args,mode:'1x1'}),/Dados do dano/);
+ assert.equal(forged.calls.length,1);
+});

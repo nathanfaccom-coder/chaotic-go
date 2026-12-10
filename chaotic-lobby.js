@@ -965,7 +965,18 @@
       if(error)throw new Error(error.message);
       duardin1x1Reaction=data?.[0]??null;
     }
-    if(poison&&globalThis.CHAOTIC_DUARDIN_1X1_VIPER_STAGING===true&&match.status==="active"){
+    const viperTurns=globalThis.CHAOTIC_DUARDIN_1X1_VIPER_TURN_STAGING===true;
+    if(poison&&viperTurns&&match.status==="finished"){
+      const result=await rpc("chaotic_get_preview_1x1_viper_result",{p_lobby_id:lobbyId});
+      if(!isActionContextCurrent(lobbyId,turn,view))return;
+      if(result?.winner_id){
+        poison.textContent=result.winner_id===userId
+          ?"Você venceu o treino por nocaute pelo veneno da Víbora."
+          :"Seu campeão foi nocauteado pelo veneno da Víbora. O adversário venceu o treino.";
+        poison.hidden=false;
+      }
+    }
+    if(poison&&(viperTurns||globalThis.CHAOTIC_DUARDIN_1X1_VIPER_STAGING===true)&&match.status==="active"){
       const ownHP=hpWallets.find(x=>x.actor_id===userId);
       if(ownHP?.hp_remaining>0){
         const {data,error}=await api.from("chaotic_preview_1x1_viper_statuses")
@@ -975,7 +986,8 @@
         if(error)throw new Error(error.message);
         if(data?.length){
           poison.textContent="Veneno incurável da Víbora registrado no turno "+data[0].source_turn+
-            ". O dano por turno está desativado no treino 1x1.";
+            (viperTurns?". Seu campeão sofre 5 de dano no fim do próprio turno."
+              :". O dano por turno está desativado no treino 1x1.");
           poison.hidden=false;
         }
       }
@@ -4757,12 +4769,14 @@
       // Server rechecks expected turn under FOR UPDATE. A preflight
       // cannot bypass the server's contact/payment/defense guards.
       let nextTurn;
-      if(room.mode==="3x3"&&globalThis.CHAOTIC_DUARDIN_106_TURN_STAGING===true){
+      const mode=room.mode;
+      if((mode==="3x3"&&globalThis.CHAOTIC_DUARDIN_106_TURN_STAGING===true)
+        ||(mode==="1x1"&&globalThis.CHAOTIC_DUARDIN_1X1_VIPER_TURN_STAGING===true)){
         const reactions=await import("./cards-development/duardin-priority.mjs");
         nextTurn=await reactions.runDuardin106PoisonTurn({rpc,
           choose:data=>reactions.showDuardin105Choice(document,data),
           requireCurrent:()=>requireActionContext(expectedRoomId,expectedTurn,expectedView),
-          lobbyId:expectedRoomId,turnNo:expectedTurn});
+          lobbyId:expectedRoomId,turnNo:expectedTurn,mode});
       }else{
         nextTurn=await rpc("chaotic_pass_turn", { p_lobby_id: expectedRoomId, p_expected_turn: expectedTurn });
       }
