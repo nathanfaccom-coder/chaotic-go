@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {normalizeDuardinOptions,runDuardin105Priority,runDuardin105Reflection,runDuardin101Protection} from '../cards-development/duardin-priority.mjs';
+import {normalizeDuardinOptions,runDuardin105Priority,runDuardin105Reflection,runDuardin101Priority,runDuardin101Reflection} from '../cards-development/duardin-priority.mjs';
 const data={supported:true,raw_damage:5,target_slot:4,tokens:2,options:[
 {id:'duardin_proteger',cost:1},{id:'duardin_refletir',cost:2}]};
 function fixture(selection='duardin_refletir',response=data){
@@ -79,7 +79,7 @@ test('Acid 101 offers only protection for the quoted native elemental total',asy
   const f=reflectionFixture('duardin_proteger');
   const rpc=f.args.rpc;
   f.args.rpc=async(method,args)=>({...await rpc(method,args),raw_damage:amount});
-  const result=await runDuardin101Protection(f.args);
+  const result=await runDuardin101Priority(f.args);
   assert.equal(result.receipt.choice,'duardin_proteger');
   assert.equal(f.choices[0].damage,amount);
   assert.equal(f.choices[0].reflected,false);
@@ -91,19 +91,46 @@ test('Acid 101 offers only protection for the quoted native elemental total',asy
 });
 test('Acid 101 sends explicit passes and leaves a closed dialog pending',async()=>{
  const pass=reflectionFixture('pass');
- assert.equal((await runDuardin101Protection(pass.args)).receipt.choice,'pass');
+ assert.equal((await runDuardin101Priority(pass.args)).receipt.choice,'pass');
  assert.equal(pass.calls[1][1].p_choice,'pass');
  const cancel=reflectionFixture(null);
- assert.deepEqual(await runDuardin101Protection(cancel.args),{handled:true,cancelled:true});
+ assert.deepEqual(await runDuardin101Priority(cancel.args),{handled:true,cancelled:true});
  assert.equal(cancel.calls.length,1);
 });
 test('Acid 101 rejects invalid server damage and unauthorized client choices',async()=>{
  const tampered=reflectionFixture('duardin_proteger');
  const rpc=tampered.args.rpc;
  tampered.args.rpc=async(method,args)=>({...await rpc(method,args),raw_damage:35});
- await assert.rejects(()=>runDuardin101Protection(tampered.args),/Dados da proteção/);
+ await assert.rejects(()=>runDuardin101Priority(tampered.args),/Dados da proteção/);
  assert.equal(tampered.choices.length,0);
  const reflect=reflectionFixture('duardin_refletir');
- await assert.rejects(()=>runDuardin101Protection(reflect.args),/Escolha inválida/);
+ await assert.rejects(()=>runDuardin101Priority(reflect.args),/Escolha inválida/);
  assert.equal(reflect.calls.length,1);
+});
+
+
+test('Acid 101 includes reflection only when the server offers it and verifies the receipt',async()=>{
+ const f=reflectionFixture('duardin_refletir');
+ const rpc=f.args.rpc;
+ f.args.rpc=async(method,args)=>({...await rpc(method,args),raw_damage:15,tokens:2,reflect_available:true});
+ const result=await runDuardin101Priority(f.args);
+ assert.equal(result.receipt.choice,'duardin_refletir');
+ assert.deepEqual(f.choices[0].options.map(option=>[option.id,option.cost]),
+  [['duardin_proteger',1],['duardin_refletir',2]]);
+ assert.equal(f.calls[1][1].p_choice,'duardin_refletir');
+});
+test('Acid 101 reflected elemental damage can only be protected or taken',async()=>{
+ const f=reflectionFixture('duardin_proteger');
+ const rpc=f.args.rpc;
+ f.args.rpc=async(method,args)=>({...await rpc(method,args),raw_damage:30});
+ assert.equal(await runDuardin101Reflection(f.args),true);
+ assert.equal(f.choices[0].damage,30);
+ assert.equal(f.choices[0].reflected,true);
+ assert.deepEqual(f.choices[0].options.map(option=>[option.id,option.cost]),[['duardin_proteger',1]]);
+ assert.equal(f.calls[1][0],'chaotic_preview_duardin_101_reflection');
+ const invalid=reflectionFixture('duardin_refletir');
+ const invalidRpc=invalid.args.rpc;
+ invalid.args.rpc=async(method,args)=>({...await invalidRpc(method,args),raw_damage:30,reflect_available:true,tokens:2});
+ await assert.rejects(()=>runDuardin101Reflection(invalid.args),/contra-ataque/);
+ assert.equal(invalid.choices.length,0);
 });

@@ -29,6 +29,19 @@ create table chaotic_internal.duardin_105_reflections (
 alter table chaotic_internal.duardin_105_reflections enable row level security;
 revoke all on chaotic_internal.duardin_105_reflections from public,anon,authenticated;
 
+-- One shape for the knockout trigger, outcome audit and both-player receipt.
+-- Other staged attacks extend this private view after their ledgers exist.
+create view chaotic_internal.duardin_3x3_reflection_events as
+ select r.lobby_id,r.turn_no,'105'::text as catalog_attack_id,
+  i.attacker_id,i.defender_id,i.attacker_slot,i.target_slot as defender_slot,
+  i.attacker_instance,i.target_instance as defender_instance,i.attack_instance,i.raw_damage,
+  r.hp_before,r.hp_after,r.damage_events_before,r.prevented_damage,(i.state='settled') as settled
+ from chaotic_internal.duardin_105_reflections r
+ join chaotic_internal.duardin_105_intents i using(lobby_id,turn_no)
+ where i.choice='duardin_refletir' and i.state in ('pending','settled');
+revoke all on chaotic_internal.duardin_3x3_reflection_events from public,anon,authenticated;
+
+
 -- Keep the owned and borrowed KO branches intact. An active attacker can
 -- reach zero HP here only through the pending, server-written reflection
 -- for that exact turn, wallet, creature and transition.
@@ -40,12 +53,10 @@ declare
  then raise exception 'Nocaute de treino exige atacante autenticado na partida';end if;
  if actor=new.actor_id then
   if exists(
-   select 1 from chaotic_internal.duardin_105_reflections r
-   join chaotic_internal.duardin_105_intents i using(lobby_id,turn_no)
-   where r.lobby_id=new.lobby_id and r.turn_no=m.turn_no
-    and i.state='pending' and i.choice='duardin_refletir'
-    and i.attacker_id=actor and i.attacker_slot=new.position
-    and i.attacker_instance=new.creature_instance_id
+   select 1 from chaotic_internal.duardin_3x3_reflection_events r
+   where r.lobby_id=new.lobby_id and r.turn_no=m.turn_no and not r.settled
+    and r.attacker_id=actor and r.attacker_slot=new.position
+    and r.attacker_instance=new.creature_instance_id
     and r.hp_before=old.hp_remaining and r.hp_after=new.hp_remaining
     and r.damage_events_before=old.damage_events
   )
@@ -58,13 +69,12 @@ declare
  end if;$guard$;
  old_outcome constant text:=' if n=3 and dead_count=3 then';
  new_outcome constant text:=$outcome$ if n=3 and dead_count=3 and not exists(
-  select 1 from chaotic_internal.duardin_105_reflections r
-  join chaotic_internal.duardin_105_intents i using(lobby_id,turn_no)
+  select 1 from chaotic_internal.duardin_3x3_reflection_events r
   where r.lobby_id=new.lobby_id and r.turn_no=m.turn_no
-   and i.state='settled' and i.choice='duardin_refletir'
-   and i.attacker_id=actor and i.defender_id=new.actor_id
-   and i.target_slot=new.position and i.target_instance=new.creature_instance_id
-   and i.attack_instance=w.attack_instance_id
+   and r.catalog_attack_id=paid.catalog_attack_id and r.settled
+   and r.attacker_id=actor and r.defender_id=new.actor_id
+   and r.defender_slot=new.position and r.defender_instance=new.creature_instance_id
+   and r.attack_instance=w.attack_instance_id
  ) then$outcome$;
 begin
  if md5(definition) is distinct from 'e299e8de8ee8457183da7b0f0a941bfa'
@@ -121,32 +131,32 @@ begin
  then raise exception 'Resultado Duardin requer partida de treino autenticada';end if;
 
  if not exists(
-  select 1 from chaotic_internal.duardin_105_reflections r
-  join chaotic_internal.duardin_105_intents i using(lobby_id,turn_no)
+  select 1 from chaotic_internal.duardin_3x3_reflection_events r
   join public.chaotic_preview_3x3_training_damage_events e using(lobby_id,turn_no)
   join public.chaotic_preview_3x3_attack_spends p using(lobby_id,turn_no)
   join public.chaotic_preview_3x3_hp_wallets src
-   on src.lobby_id=i.lobby_id and src.actor_id=i.attacker_id and src.position=i.attacker_slot
+   on src.lobby_id=r.lobby_id and src.actor_id=r.attacker_id and src.position=r.attacker_slot
   join public.chaotic_preview_3x3_hp_wallets dst
-   on dst.lobby_id=i.lobby_id and dst.actor_id=i.defender_id and dst.position=i.target_slot
-  where i.lobby_id=p_outcome.lobby_id and i.turn_no=p_outcome.decided_turn
-   and i.choice='duardin_refletir' and i.state='settled'
-   and i.attacker_id=actor and i.defender_id=(case when actor=m.host_id then m.guest_id else m.host_id end)
-   and p.actor_id=actor and p.catalog_attack_id='105' and p.attack_instance_id=i.attack_instance
+   on dst.lobby_id=r.lobby_id and dst.actor_id=r.defender_id and dst.position=r.defender_slot
+  where r.lobby_id=p_outcome.lobby_id and r.turn_no=p_outcome.decided_turn and r.settled
+   and r.attacker_id=actor and r.defender_id=(case when actor=m.host_id then m.guest_id else m.host_id end)
+   and p.actor_id=actor and p.catalog_attack_id=r.catalog_attack_id and p.attack_instance_id=r.attack_instance
    and p.training_points_paid and p.training_card_spent and p.training_damage_applied
-   and e.catalog_attack_id='105' and e.attack_instance_id=i.attack_instance
-   and e.attacker_id=i.attacker_id and e.defender_id=i.defender_id
-   and e.attacker_slot=i.attacker_slot and e.defender_slot=i.target_slot
-   and e.base_damage=5 and e.duardin_prevented_damage=0
+   and e.catalog_attack_id=r.catalog_attack_id and e.attack_instance_id=r.attack_instance
+   and e.attacker_id=r.attacker_id and e.defender_id=r.defender_id
+   and e.attacker_slot=r.attacker_slot and e.defender_slot=r.defender_slot
+   and e.base_damage+e.elemental_bonus_damage=r.raw_damage and e.bonus_damage=0
+   and e.duardin_prevented_damage=0 and e.immunity_prevented_damage=0
    and e.effects_fully_resolved and not e.optional_reveal_pending
-   and src.creature_instance_id=i.attacker_instance and src.hp_remaining=r.hp_after
-   and src.damage_events=r.damage_events_before+case when r.prevented_damage=10 then 0 else 1 end
-   and dst.creature_instance_id=i.target_instance and dst.hp_remaining=e.hp_after
+   and src.creature_instance_id=r.attacker_instance and src.hp_remaining=r.hp_after
+   and src.damage_events=r.damage_events_before+case when r.prevented_damage>0 then 0 else 1 end
+   and dst.creature_instance_id=r.defender_instance and dst.hp_remaining=e.hp_after
    and (e.hp_after>0 or exists(
     select 1 from public.chaotic_preview_3x3_training_knockouts ko
     where ko.lobby_id=e.lobby_id and ko.turn_no=e.turn_no and ko.attacker_id=e.attacker_id
      and ko.defender_id=e.defender_id and ko.defender_slot=e.defender_slot
-     and ko.defender_creature_instance_id=i.target_instance and ko.attack_instance_id=e.attack_instance_id
+     and ko.defender_creature_instance_id=r.defender_instance and ko.attack_instance_id=e.attack_instance_id
+     and ko.catalog_attack_id=r.catalog_attack_id
    ))
  ) then raise exception 'Resultado Duardin sem evidência dos dois danos';end if;
 
@@ -477,15 +487,14 @@ returns table(turn_no integer,attacker_id uuid,defender_id uuid,defender_slot sm
  training_only boolean,official_hp_changed boolean,official_match_modified boolean,duardin_reflection boolean)
 language sql stable security definer set search_path=''
 as $fn$
- select r.turn_no,i.defender_id,i.attacker_id,i.attacker_slot,h.creature_name,'105'::text,
+ select r.turn_no,r.defender_id,r.attacker_id,r.attacker_slot,h.creature_name,r.catalog_attack_id,
   r.hp_before,r.hp_after,true,false,false,true
- from chaotic_internal.duardin_105_reflections r
- join chaotic_internal.duardin_105_intents i using(lobby_id,turn_no)
+ from chaotic_internal.duardin_3x3_reflection_events r
  join public.chaotic_match_turns m using(lobby_id)
  join public.chaotic_preview_3x3_hp_wallets h
-  on h.lobby_id=r.lobby_id and h.actor_id=i.attacker_id and h.position=i.attacker_slot
-  and h.creature_instance_id=i.attacker_instance
- where r.lobby_id=p_lobby_id and r.hp_after=0 and i.state='settled'
+  on h.lobby_id=r.lobby_id and h.actor_id=r.attacker_id and h.position=r.attacker_slot
+  and h.creature_instance_id=r.attacker_instance
+ where r.lobby_id=p_lobby_id and r.hp_after=0 and r.settled
   and (select auth.uid()) in(m.host_id,m.guest_id)
  order by r.turn_no desc
  limit 10

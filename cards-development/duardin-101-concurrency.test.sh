@@ -87,13 +87,16 @@ state=$("${pg[@]}" <<'SQL'
 select
  (select count(*) from public.chaotic_preview_3x3_training_damage_events where lobby_id=f.lobby_id),
  (select count(*) from public.chaotic_preview_3x3_training_knockouts where lobby_id=f.lobby_id and catalog_attack_id='101'),
- (select count(*) from public.chaotic_preview_3x3_training_outcomes where lobby_id=f.lobby_id and winner_id=f.host_id),
- (select count(*) from public.chaotic_training_match_history where lobby_id=f.lobby_id and winner_id=f.host_id),
+ (select count(*) from chaotic_internal.duardin_101_reflections where lobby_id=f.lobby_id and hp_after=0),
+ (select count(*) from public.chaotic_preview_3x3_training_outcomes
+   where lobby_id=f.lobby_id and winner_id is null and defeated_id is null and duardin_reflection),
+ (select count(*) from public.chaotic_training_match_history where lobby_id=f.lobby_id),
  (select status from public.chaotic_match_turns where lobby_id=f.lobby_id),
  (select hp_remaining from public.chaotic_preview_3x3_hp_wallets where lobby_id=f.lobby_id and actor_id=f.guest_id and position=4),
+ (select hp_remaining from public.chaotic_preview_3x3_hp_wallets where lobby_id=f.lobby_id and actor_id=f.host_id and position=4),
  (select remaining_tokens from public.chaotic_preview_3x3_allies where lobby_id=f.lobby_id and actor_id=f.guest_id and position=4)
 from chaotic_internal.duardin_101_concurrency_fixture f;
 SQL
 )
-test "$state" = '1|1|1|1|finished|0|2'
-echo "PASS: concurrent 101 settlement returned identical receipts and recorded one knockout and outcome."
+test "$state" = '1|1|1|1|0|finished|0|0|0'
+echo "PASS: concurrent 101 settlement returned identical receipts and recorded two knockouts and one draw."

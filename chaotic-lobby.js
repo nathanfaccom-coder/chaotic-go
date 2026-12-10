@@ -4272,9 +4272,10 @@
         &&x.actor_id===userId)?.catalog_attack_id;
       if(!resolvableTrainingAttacks3x3.has(attackId))
         throw new Error("Este ataque ainda não tem resolução de dano experimental.");
-      if(attackId==="105"&&globalThis.CHAOTIC_DUARDIN_105_STAGING===true){
-        const {runDuardin105Reflection,showDuardin105Choice}=await import("./cards-development/duardin-priority.mjs");
-        const ready=await runDuardin105Reflection({rpc,
+      if((attackId==="105"||attackId==="101")&&globalThis.CHAOTIC_DUARDIN_105_STAGING===true){
+        const {runDuardin101Reflection,runDuardin105Reflection,showDuardin105Choice}=await import("./cards-development/duardin-priority.mjs");
+        const runReflection=attackId==="101"?runDuardin101Reflection:runDuardin105Reflection;
+        const ready=await runReflection({rpc,
           choose:data=>showDuardin105Choice(document,data),
           requireCurrent:()=>requireActionContext(expectedRoomId,expectedTurn,expectedView),
           lobbyId:expectedRoomId,turnNo:expectedTurn});
@@ -4343,10 +4344,10 @@
       // are installed and tested. Ordinary defense behavior is unchanged.
       if(globalThis.CHAOTIC_DUARDIN_105_STAGING===true&&allies3x3.some(x=>
         x.actor_id===userId&&x.creature_name==="Duardin"&&x.remaining_tokens>0)){
-        const {runDuardin101Protection,runDuardin105Priority,showDuardin105Choice}=await import("./cards-development/duardin-priority.mjs");
+        const {runDuardin101Priority,runDuardin105Priority,showDuardin105Choice}=await import("./cards-development/duardin-priority.mjs");
         const attackId=attackProjections3x3.find(x=>x.turn_no===expectedTurn
           &&x.actor_id===match.current_player)?.catalog_attack_id;
-        const runPriority=attackId==="101"?runDuardin101Protection:runDuardin105Priority;
+        const runPriority=attackId==="101"?runDuardin101Priority:runDuardin105Priority;
         const result=await runPriority({rpc,
           choose:data=>showDuardin105Choice(document,data),
           requireCurrent:()=>requireActionContext(expectedRoomId,expectedTurn,expectedView),
