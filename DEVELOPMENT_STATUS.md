@@ -1,6 +1,6 @@
 # Chaotic GO — Development status
 
-Updated: 2026-12-09 22:37 America/Sao_Paulo.
+Updated: 2026-12-09 22:39 America/Sao_Paulo.
 
 ## Verified baseline
 - main: `595d6ebdd83ed1d32287cc7f0c924fe52b351518`.
@@ -10,16 +10,20 @@ Updated: 2026-12-09 22:37 America/Sao_Paulo.
 - Development PR #28 opened for validation: https://github.com/nathanfaccom-coder/chaotic-go/pull/28. Do not duplicate it.
 
 ## Latest delivery
-No new functional delivery or deployment in this session. PR opening and this checkpoint are infrastructure/documentation only. This file's commit can be identified with `git log -1 -- DEVELOPMENT_STATUS.md` or GitHub history.
+- Checkpoint created in commit ddb6dd79a43a66122ed90badb7c1803f7448da26.
+- CI infrastructure fixed: commit 23163194a7d8ed506a651b0f0be60e392a6480b2 changes .github/workflows/test-chaotic.yml to validate pushes to active branch and PRs targeting main. No test command weakened.
+- Regression test correction: commit 2853787b12938934d037652c17c7ee60e7b58371 changes tests/progression-ledger-v01130.test.mjs to use unique descending UUIDs, exercise rejection of each malformed receipt independently (including valid row alongside invalid one), and verify the explicit zero recent-receipts summary. Production reward code untouched. This is test maintenance, not a new gameplay feature. Validation pending.
+- No new gameplay delivery, merge or deployment in this session.
 
 ## Tests and blockers
-- No test executed in this session. Previously reported 632/638 is unverified.
-- GitHub Actions lookup for baseline HEAD returned no push or pull_request runs; repeat lookup after PR creation returned none. Inspect current PR head and workflow triggers before trying again.
-- Terminal `git ls-remote` failed: could not resolve github.com. Direct GitHub integration succeeded. Do not repeatedly try the same failing terminal route.
-- No Supabase writes or deployment performed; no user intervention established yet.
+- GitHub Actions run 48450052038, commit 23163194, completed 2026-12-09 22:38 BRT: 635 passed, 3 failed, 638 total. Syntax checks skipped after failure. https://github.com/nathanfaccom-coder/chaotic-go/actions/runs/48450052038
+- All 3 failures in tests/progression-ledger-v01130.test.mjs: positive receipts lacked cursor IDs; invalid receipt test expected empty instead of fail-closed error; empty ledger expected blank instead of explicit zero recent records. Patch 2853787 addresses these without relaxing security.
+- Push-run lookup immediately after patch returned no run yet. Recheck latest HEAD after this checkpoint, then jobs/logs.
+- Terminal git ls-remote failed DNS; direct connector plus Actions works. Initial PR-only attempt did not trigger workflow; branch trigger fixed this. Do not repeat failing terminal or PR-only strategy.
+- No Supabase changes or publication; no user intervention needed currently.
 
 ## Next concrete action
-Inspect PR #28 current head and Actions runs. If absent, identify the existing workflow and its trigger configuration; safely enable PR validation if required (without relaxing tests). Read failing logs, patch one concrete defect, run validation and commit. Do not merge until relevant tests and review pass. If CI remains blocked, work on an independent functional defect and record the alternative.
+Check latest branch HEAD and GitHub Actions push run (and PR #28), read actual logs. If green, review exact diffs and concurrent main/Duardin changes before integration; if red, patch remaining defect and retest. Verify syntax step. Then browser mobile/PWA alignment and next priority. Do not merge before required validation.
 
 ## Priority queue
 1. Remaining automated failures. 2. Mobile/PWA card attribute alignment. 3. Official 1x1 combat. 4. Card rules/effects. 5. Multiple-effect selection. 6. Server-authoritative victory/defeat. 7. 3x3. 8. 6x6. 9. Transactional idempotent XP/currency. 10. Trading. 11. Auth/RLS/security. 12. E2E. 13. UI/performance/cache/mobile. 14. Version bump, publish and verify.
