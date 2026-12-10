@@ -90,6 +90,13 @@ export async function runDuardin104Reflection(args){
  const result=await runOptionalPriority(args,'chaotic_preview_duardin_104_reflection',[10,20,30,40,50,60],true,10);
  return !result.cancelled;
 }
+export function runDuardin107Priority(args){
+ return runOptionalPriority(args,'chaotic_preview_duardin_107_protection',[5,10],false);
+}
+export async function runDuardin107Reflection(args){
+ const result=await runOptionalPriority(args,'chaotic_preview_duardin_107_reflection',[10,20],true);
+ return !result.cancelled;
+}
 export function showDuardin105Choice(doc,{options,tokens,damage,targetSlot,reflected=false,die}){
  return new Promise(resolve=>{
   const overlay=doc.createElement('div');overlay.className='modal-overlay';

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {normalizeDuardinOptions,runDuardin105Priority,runDuardin105Reflection,runDuardin101Priority,runDuardin101Reflection,runDuardin104Priority,runDuardin104Reflection} from '../cards-development/duardin-priority.mjs';
+import {normalizeDuardinOptions,runDuardin105Priority,runDuardin105Reflection,runDuardin101Priority,runDuardin101Reflection,runDuardin104Priority,runDuardin104Reflection,runDuardin107Priority,runDuardin107Reflection} from '../cards-development/duardin-priority.mjs';
 const data={supported:true,raw_damage:5,target_slot:4,tokens:2,options:[
 {id:'duardin_proteger',cost:1},{id:'duardin_refletir',cost:2}]};
 function fixture(selection='duardin_refletir',response=data){
@@ -169,4 +169,32 @@ test('Fire 104 checks reflected damage against the same die and prevents a secon
  inconsistent.args.rpc=async(method,args)=>({...await reply(method,args),raw_damage:60,fire_die_roll:5});
  await assert.rejects(()=>runDuardin104Reflection(inconsistent.args),/Dados da proteção/);
  assert.equal(inconsistent.choices.length,0);
+});
+
+
+test('Vine 107 offers protection or reflection for the native Earth total',async()=>{
+ const f=reflectionFixture('duardin_refletir');
+ const rpc=f.args.rpc;
+ f.args.rpc=async(method,args)=>({...await rpc(method,args),raw_damage:10,tokens:2,reflect_available:true});
+ assert.equal((await runDuardin107Priority(f.args)).receipt.choice,'duardin_refletir');
+ assert.equal(f.choices[0].damage,10);
+ assert.deepEqual(f.calls[1],['chaotic_preview_duardin_107_protection',{
+  p_lobby_id:'room',p_expected_turn:3,p_choice:'duardin_refletir'
+ }]);
+});
+
+test('Reflected Vine 107 damage offers protection only and keeps an explicit pass',async()=>{
+ const f=reflectionFixture('pass');
+ const rpc=f.args.rpc;
+ f.args.rpc=async(method,args)=>({...await rpc(method,args),raw_damage:20});
+ assert.equal(await runDuardin107Reflection(f.args),true);
+ assert.deepEqual(f.choices[0].options.map(o=>o.id),['duardin_proteger']);
+ assert.deepEqual(f.calls[1],['chaotic_preview_duardin_107_reflection',{
+  p_lobby_id:'room',p_expected_turn:3,p_choice:'pass'
+ }]);
+ const invalid=reflectionFixture('duardin_proteger');
+ const reply=invalid.args.rpc;
+ invalid.args.rpc=async(method,args)=>({...await reply(method,args),raw_damage:15});
+ await assert.rejects(()=>runDuardin107Reflection(invalid.args),/Dados da proteção/);
+ assert.equal(invalid.choices.length,0);
 });

@@ -4317,12 +4317,14 @@
       if(!resolvableTrainingAttacks3x3.has(attackId))
         throw new Error("Este ataque ainda não tem resolução de dano experimental.");
       const fireReaction=attackId==="104"&&globalThis.CHAOTIC_DUARDIN_104_STAGING===true;
+      const vineReaction=attackId==="107"&&globalThis.CHAOTIC_DUARDIN_107_STAGING===true;
       const existingReaction=(attackId==="105"||attackId==="101")&&globalThis.CHAOTIC_DUARDIN_105_STAGING===true;
-      if(fireReaction||existingReaction){
-        const {runDuardin101Reflection,runDuardin104Reflection,runDuardin105Reflection,showDuardin105Choice}=await import("./cards-development/duardin-priority.mjs");
-        const runReflection=fireReaction?runDuardin104Reflection:attackId==="101"?runDuardin101Reflection:runDuardin105Reflection;
+      if(fireReaction||vineReaction||existingReaction){
+        const reactions=await import("./cards-development/duardin-priority.mjs");
+        const runReflection={101:reactions.runDuardin101Reflection,104:reactions.runDuardin104Reflection,
+          105:reactions.runDuardin105Reflection,107:reactions.runDuardin107Reflection}[attackId];
         const ready=await runReflection({rpc,
-          choose:data=>showDuardin105Choice(document,data),
+          choose:data=>reactions.showDuardin105Choice(document,data),
           requireCurrent:()=>requireActionContext(expectedRoomId,expectedTurn,expectedView),
           lobbyId:expectedRoomId,turnNo:expectedTurn});
         if(!ready)return;
@@ -4372,8 +4374,10 @@
           ?"Duardin preveniu "+settled.duardin_prevented_damage+" de dano base e elemental. "
           :"Bônus elemental NATURAL de Fogo/Água confirmado no servidor: "+
            (settled.elemental_bonus_damage||0)+". "):
-         attackId==="107"?"Terra natural +"+(settled.elemental_bonus_damage||0)+
-           "; bloqueio de ataque/compra no próximo turno. Habilidades/Mugics ainda pendentes. ":
+         attackId==="107"?(settled.duardin_prevented_damage>0
+           ?"Duardin protegeu contra a Vinha e evitou seu bloqueio. "
+           :"Terra natural +"+(settled.elemental_bonus_damage||0)+
+             "; bloqueio de ataque/compra no próximo turno. Habilidades/Mugics ainda pendentes. "):
          attackId==="110"?"SONAR: bônus Terra/Ar aplicado "+(settled.elemental_bonus_damage||0)+
            "; Rex impediu "+(settled.immunity_prevented_damage||0)+
            " ponto(s) por imunidade total ao ataque com Ar. "+
@@ -4390,13 +4394,15 @@
       const attackId=attackProjections3x3.find(x=>x.turn_no===expectedTurn
         &&x.actor_id===match.current_player)?.catalog_attack_id;
       const fireReaction=attackId==="104"&&globalThis.CHAOTIC_DUARDIN_104_STAGING===true;
+      const vineReaction=attackId==="107"&&globalThis.CHAOTIC_DUARDIN_107_STAGING===true;
       const existingReaction=globalThis.CHAOTIC_DUARDIN_105_STAGING===true&&allies3x3.some(x=>
         x.actor_id===userId&&x.creature_name==="Duardin"&&x.remaining_tokens>0);
-      if(fireReaction||existingReaction){
-        const {runDuardin101Priority,runDuardin104Priority,runDuardin105Priority,showDuardin105Choice}=await import("./cards-development/duardin-priority.mjs");
-        const runPriority=fireReaction?runDuardin104Priority:attackId==="101"?runDuardin101Priority:runDuardin105Priority;
+      if(fireReaction||vineReaction||existingReaction){
+        const reactions=await import("./cards-development/duardin-priority.mjs");
+        const runPriority=vineReaction?reactions.runDuardin107Priority:fireReaction?reactions.runDuardin104Priority
+          :attackId==="101"?reactions.runDuardin101Priority:reactions.runDuardin105Priority;
         const result=await runPriority({rpc,
-          choose:data=>showDuardin105Choice(document,data),
+          choose:data=>reactions.showDuardin105Choice(document,data),
           requireCurrent:()=>requireActionContext(expectedRoomId,expectedTurn,expectedView),
           lobbyId:expectedRoomId,turnNo:expectedTurn});
         if(result.handled){
