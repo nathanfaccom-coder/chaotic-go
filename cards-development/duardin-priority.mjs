@@ -37,7 +37,33 @@ export async function runDuardin105Priority({rpc,choose,requireCurrent,lobbyId,t
  ||receipt.reserved_cost!==abilities[selected].cost)throw Error('Recibo Duardin inválido.');
  return {handled:true,receipt};
 }
-export function showDuardin105Choice(doc,{options,tokens,damage,targetSlot}){
+// Returns false only when the player closes a pending dialog. Cancel must
+// leave the attack unresolved so the same choice is available on retry.
+export async function runDuardin105Reflection({rpc,choose,requireCurrent,lobbyId,turnNo}){
+ const method='chaotic_preview_duardin_105_reflection';
+ const args={p_lobby_id:lobbyId,p_expected_turn:turnNo};
+ requireCurrent();
+ const data=await rpc(method,args);
+ requireCurrent();
+ if(data?.turn_no!==turnNo)throw Error('Resposta à reflexão fora do turno.');
+ if(data.status==='unavailable')return true;
+ if(data.status==='chosen'&&['duardin_proteger','pass'].includes(data.choice))return true;
+ if(data.status!=='awaiting_choice'||data.raw_damage!==10||![4,5,6].includes(data.target_slot)
+  ||!Number.isInteger(data.tokens)||data.tokens<1||data.tokens>20)
+  throw Error('Dados da proteção contra reflexão inválidos.');
+ const selected=await choose({options:[{
+  id:'duardin_proteger',cost:1,label:'Proteção',description:'Anula apenas o dano refletido.'
+ }],tokens:data.tokens,damage:data.raw_damage,targetSlot:data.target_slot,reflected:true});
+ requireCurrent();
+ if(selected===null)return false;
+ if(!['duardin_proteger','pass'].includes(selected))throw Error('Escolha inválida para dano refletido.');
+ const receipt=await rpc(method,{...args,p_choice:selected});
+ requireCurrent();
+ if(receipt?.status!=='chosen'||receipt.turn_no!==turnNo||receipt.choice!==selected)
+  throw Error('Recibo de proteção contra reflexão inválido.');
+ return true;
+}
+export function showDuardin105Choice(doc,{options,tokens,damage,targetSlot,reflected=false}){
  return new Promise(resolve=>{
   const overlay=doc.createElement('div');overlay.className='modal-overlay';
   overlay.style.cssText='position:fixed;inset:0;z-index:10000001;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.88)';
@@ -45,7 +71,9 @@ export function showDuardin105Choice(doc,{options,tokens,damage,targetSlot}){
   panel.setAttribute('role','dialog');panel.setAttribute('aria-modal','true');
   panel.setAttribute('aria-label','Escolher habilidade de Duardin');
   panel.style.cssText='display:flex;flex-direction:column;gap:12px;background:#18212b;color:white;padding:18px;border-radius:12px;width:min(90vw,360px);max-height:85vh;overflow:auto';
-  const title=doc.createElement('h3');title.textContent='Duardin — reação ao dano';panel.append(title);
+  const title=doc.createElement('h3');
+  title.textContent=reflected?'Duardin — dano refletido':'Duardin — reação ao dano';
+  panel.append(title);
   const details=doc.createElement('p');details.textContent='Dano: '+damage+' · Alvo c'+targetSlot+' · Fichas: '+tokens;panel.append(details);
   let finished=false;
   const finish=value=>{if(finished)return;finished=true;overlay.remove();resolve(value);};

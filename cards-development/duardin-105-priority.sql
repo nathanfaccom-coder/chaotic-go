@@ -21,34 +21,57 @@ create table if not exists chaotic_internal.duardin_105_intents (
  token_cost smallint not null check(token_cost in (1,2)),
  tokens_at_choice smallint not null check(tokens_at_choice between 1 and 20),
  state text not null default 'pending' check(state in ('pending','settled','cancelled')),
+ reflection_response text check(reflection_response in ('duardin_proteger','pass')),
+ reflection_protector_slot smallint check(reflection_protector_slot between 4 and 6),
+ reflection_protector_instance text,
+ reflection_protector_tokens smallint check(reflection_protector_tokens between 1 and 20),
  created_at timestamptz not null default now(),
  primary key(lobby_id,turn_no),
  check(attacker_id<>defender_id),
  check(tokens_at_choice>=token_cost),
  check((choice='duardin_proteger' and token_cost=1)
- or (choice='duardin_refletir' and token_cost=2 and leader_slot=target_slot))
+ or (choice='duardin_refletir' and token_cost=2 and leader_slot=target_slot)),
+ check(reflection_response is null or choice='duardin_refletir'),
+ check((reflection_response is not distinct from 'duardin_proteger'
+   and reflection_protector_slot is not null and reflection_protector_instance is not null
+   and reflection_protector_tokens is not null)
+  or (reflection_response is distinct from 'duardin_proteger'
+   and reflection_protector_slot is null and reflection_protector_instance is null
+   and reflection_protector_tokens is null))
 );
 alter table chaotic_internal.duardin_105_intents enable row level security;
 revoke all on chaotic_internal.duardin_105_intents from public,anon,authenticated;
 
--- The attacker's optional protection window is outside this pilot.
-create or replace function chaotic_internal.duardin_105_reflection_supported(
- p_attacker public.chaotic_preview_3x3_hp_wallets
-) returns boolean language sql stable security invoker set search_path=''
+-- Resolving callers hold the match lock before looking up this own-side
+-- protector. A reflected hit cannot offer any counterattack.
+create or replace function chaotic_internal.duardin_105_reflection_protector(
+ p_attacker public.chaotic_preview_3x3_hp_wallets,p_turn integer
+) returns public.chaotic_preview_3x3_allies
+language plpgsql security invoker set search_path=''
 as $fn$
- select not exists(
-  select 1 from public.chaotic_preview_3x3_allies a
-  join public.chaotic_preview_3x3_hp_wallets h
-   on h.lobby_id=a.lobby_id and h.actor_id=a.actor_id and h.position=a.position
-   and h.creature_instance_id=a.creature_instance_id and h.creature_name=a.creature_name
-  join public.chaotic_preview_3x3_face_states f
-   on f.lobby_id=a.lobby_id and f.actor_id=a.actor_id and f.position=a.position
-  where a.lobby_id=p_attacker.lobby_id and a.actor_id=p_attacker.actor_id
-   and a.creature_name='Duardin' and a.remaining_tokens>0 and h.hp_remaining>0 and f.face_up)
+declare protector public.chaotic_preview_3x3_allies;
+begin
+ if exists(select 1 from public.chaotic_preview_3x3_training_attack_locks k
+  where k.lobby_id=p_attacker.lobby_id and k.defender_id=p_attacker.actor_id
+   and k.catalog_attack_id='107' and k.last_blocked_turn>=p_turn)
+ then return null;end if;
+ if (select count(*) from public.chaotic_preview_3x3_allies a
+  where a.lobby_id=p_attacker.lobby_id and a.actor_id=p_attacker.actor_id and a.creature_name='Duardin')>1
+ then raise exception 'Formação contém mais de um Duardin';end if;
+ select a.* into protector from public.chaotic_preview_3x3_allies a
+ join public.chaotic_preview_3x3_hp_wallets h
+  on h.lobby_id=a.lobby_id and h.actor_id=a.actor_id and h.position=a.position
+  and h.creature_instance_id=a.creature_instance_id and h.creature_name=a.creature_name
+ join public.chaotic_preview_3x3_face_states f
+  on f.lobby_id=a.lobby_id and f.actor_id=a.actor_id and f.position=a.position
+ where a.lobby_id=p_attacker.lobby_id and a.actor_id=p_attacker.actor_id
+  and a.creature_name='Duardin' and a.remaining_tokens>0 and h.hp_remaining>0 and f.face_up
+ for update of a,h,f;
+ return protector;
+end;
 $fn$;
-revoke all on function chaotic_internal.duardin_105_reflection_supported(
- public.chaotic_preview_3x3_hp_wallets
-) from public,anon,authenticated;
+revoke all on function chaotic_internal.duardin_105_reflection_protector(public.chaotic_preview_3x3_hp_wallets,integer)
+ from public,anon,authenticated;
 
 -- Called only by the defender-scoped wrappers. The match lock serializes
 -- changes with the existing pass/attack/transfer RPCs.
@@ -173,8 +196,6 @@ begin
  leader.position=w.defender_slot,false,true,null);
  if (plan->>'valid_input') is distinct from 'true' then raise exception 'Estado inválido';end if;
  if exists(select 1 from public.chaotic_preview_3x3_training_attack_locks k where k.lobby_id=p_lobby_id and k.defender_id=w.defender_id and k.catalog_attack_id='107' and k.last_blocked_turn>=p_expected_turn) then return null;end if;
- if chaotic_internal.duardin_105_reflection_supported(hp_att) is not true
- then plan:=jsonb_set(plan,'{reflect_available}','false'::jsonb);end if;
  return jsonb_build_object('defender_id',actor,'attacker_id',w.attacker_id,
  'leader_slot',leader.position,'target_slot',w.defender_slot,'attacker_slot',w.attacker_slot,
  'leader_instance',leader.creature_instance_id,'target_instance',hp_def.creature_instance_id,
@@ -236,4 +257,82 @@ end;
 $fn$;
 revoke all on function public.chaotic_preview_duardin_105_choose(uuid,integer,text) from public,anon,authenticated;
 grant execute on function public.chaotic_preview_duardin_105_choose(uuid,integer,text) to authenticated;
+
+-- Null reads the attacker's current window. A selected response is a
+-- reservation and can be retrieved again even after the damage RPC commits.
+create or replace function public.chaotic_preview_duardin_105_reflection(
+ p_lobby_id uuid,p_expected_turn integer,p_choice text default null
+) returns jsonb language plpgsql security definer set search_path=''
+as $fn$
+declare
+ actor uuid:=auth.uid();
+ m public.chaotic_match_turns;
+ l public.chaotic_lobbies;
+ i chaotic_internal.duardin_105_intents;
+ src public.chaotic_preview_3x3_hp_wallets;
+ protector public.chaotic_preview_3x3_allies;
+begin
+ if p_choice is not null and p_choice not in('duardin_proteger','pass')
+ then raise exception 'Escolha inválida para dano refletido';end if;
+ if actor is null or p_lobby_id is null or p_expected_turn is null or p_expected_turn not between 1 and 120
+ then raise exception 'Reação à reflexão inválida';end if;
+ select * into m from public.chaotic_match_turns where lobby_id=p_lobby_id for update;
+ if not found or (actor is distinct from m.host_id and actor is distinct from m.guest_id)
+ then raise exception 'Somente o atacante pode responder à reflexão';end if;
+ select * into i from chaotic_internal.duardin_105_intents
+  where lobby_id=p_lobby_id and turn_no=p_expected_turn for update;
+ if i.attacker_id=actor and i.state in('pending','settled') and i.reflection_response is not null then
+  if p_choice is not null and p_choice is distinct from i.reflection_response
+  then raise exception 'A resposta à reflexão já foi reservada';end if;
+  return jsonb_build_object('status','chosen','turn_no',i.turn_no,'choice',i.reflection_response);
+ end if;
+ if m.current_player is distinct from actor
+ then raise exception 'Somente o atacante pode responder à reflexão';end if;
+ if m.status is distinct from 'active' or m.turn_no is distinct from p_expected_turn
+ then raise exception 'O turno da reflexão não está ativo';end if;
+ select * into l from public.chaotic_lobbies where id=p_lobby_id;
+ if not found or l.mode is distinct from '3x3' or l.status is distinct from 'ready'
+  or l.expires_at<=statement_timestamp() or l.host_id is distinct from m.host_id
+  or l.guest_id is distinct from m.guest_id then raise exception 'Sala indisponível';end if;
+ if i.state='pending' and i.choice='duardin_refletir' then
+  if i.attacker_id is distinct from actor or i.defender_id is distinct from
+   (case when actor=m.host_id then m.guest_id else m.host_id end)
+   or not exists(
+    select 1 from public.chaotic_preview_3x3_defense_windows w
+    join public.chaotic_preview_3x3_attack_spends p using(lobby_id,turn_no)
+    where w.lobby_id=p_lobby_id and w.turn_no=p_expected_turn
+     and w.status='defender_passed_preview' and w.defender_passed_at is not null
+     and w.attacker_id=actor and w.defender_id=i.defender_id
+     and w.attacker_slot=i.attacker_slot and w.defender_slot=i.target_slot
+     and w.attack_instance_id=i.attack_instance and p.actor_id=actor
+     and p.attack_instance_id=i.attack_instance and p.catalog_attack_id='105'
+     and p.training_points_paid and p.training_card_spent and not p.training_damage_applied
+   ) then raise exception 'Janela de reflexão divergente';end if;
+  if pg_catalog.to_regprocedure('chaotic_internal.settle_duardin_105(uuid,integer,integer)') is null
+  then raise exception 'Resolução Duardin ainda não habilitada';end if;
+  select * into src from public.chaotic_preview_3x3_hp_wallets
+   where lobby_id=p_lobby_id and actor_id=actor and position=i.attacker_slot for update;
+  if not found or src.creature_instance_id is distinct from i.attacker_instance or src.hp_remaining<1
+  then raise exception 'Alvo do dano refletido mudou';end if;
+  protector:=chaotic_internal.duardin_105_reflection_protector(src,p_expected_turn);
+ end if;
+ if protector.lobby_id is null then
+  if p_choice is not null then raise exception 'Proteção contra reflexão indisponível';end if;
+  return jsonb_build_object('status','unavailable','turn_no',p_expected_turn);
+ end if;
+ if p_choice is null then
+  return jsonb_build_object('status','awaiting_choice','turn_no',p_expected_turn,
+   'target_slot',src.position,'raw_damage',10,'tokens',protector.remaining_tokens);
+ end if;
+ update chaotic_internal.duardin_105_intents
+ set reflection_response=p_choice,
+  reflection_protector_slot=case when p_choice='duardin_proteger' then protector.position end,
+  reflection_protector_instance=case when p_choice='duardin_proteger' then protector.creature_instance_id end,
+  reflection_protector_tokens=case when p_choice='duardin_proteger' then protector.remaining_tokens end
+ where lobby_id=p_lobby_id and turn_no=p_expected_turn;
+ return jsonb_build_object('status','chosen','turn_no',p_expected_turn,'choice',p_choice);
+end;
+$fn$;
+revoke all on function public.chaotic_preview_duardin_105_reflection(uuid,integer,text) from public,anon,authenticated;
+grant execute on function public.chaotic_preview_duardin_105_reflection(uuid,integer,text) to authenticated;
 commit;

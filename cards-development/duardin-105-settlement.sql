@@ -19,7 +19,8 @@ create table chaotic_internal.duardin_105_reflections (
  lobby_id uuid not null,
  turn_no integer not null,
  hp_before integer not null check(hp_before between 1 and 500),
- hp_after integer generated always as (greatest(0,hp_before-10)) stored,
+ prevented_damage integer not null default 0 check(prevented_damage in (0,10)),
+ hp_after integer generated always as (greatest(0,hp_before-10+prevented_damage)) stored,
  damage_events_before integer not null check(damage_events_before between 0 and 119),
  primary key(lobby_id,turn_no),
  foreign key(lobby_id,turn_no)
@@ -139,7 +140,7 @@ begin
    and e.base_damage=5 and e.duardin_prevented_damage=0
    and e.effects_fully_resolved and not e.optional_reveal_pending
    and src.creature_instance_id=i.attacker_instance and src.hp_remaining=r.hp_after
-   and src.damage_events=r.damage_events_before+1
+   and src.damage_events=r.damage_events_before+case when r.prevented_damage=10 then 0 else 1 end
    and dst.creature_instance_id=i.target_instance and dst.hp_remaining=e.hp_after
    and (e.hp_after>0 or exists(
     select 1 from public.chaotic_preview_3x3_training_knockouts ko
@@ -202,6 +203,8 @@ declare
  i chaotic_internal.duardin_105_intents; a public.chaotic_preview_3x3_allies;
  h public.chaotic_preview_3x3_hp_wallets; dst public.chaotic_preview_3x3_hp_wallets; src public.chaotic_preview_3x3_hp_wallets;
  plan jsonb;
+ protector public.chaotic_preview_3x3_allies;
+ prevented integer:=0;
 begin
  if actor is null or p_damage is distinct from 5 then raise exception 'Reação inválida';end if;
  select * into m from public.chaotic_match_turns where lobby_id=p_lobby_id for update;
@@ -234,8 +237,20 @@ begin
  and f.actor_id=i.defender_id and f.position=i.leader_slot and f.face_up=true)
  then raise exception 'Identidade, energia ou fichas mudaram';end if;
  if exists(select 1 from public.chaotic_preview_3x3_training_attack_locks k where k.lobby_id=p_lobby_id and k.defender_id=w.defender_id and k.catalog_attack_id='107' and k.last_blocked_turn>=p_expected_turn) then raise exception 'Reação bloqueada no piloto por Vinha';end if;
- if i.choice='duardin_refletir' and chaotic_internal.duardin_105_reflection_supported(src) is not true
- then raise exception 'Proteção contra reflexão fora do piloto';end if;
+ if i.choice='duardin_refletir' and i.reflection_response is distinct from 'pass' then
+  protector:=chaotic_internal.duardin_105_reflection_protector(src,p_expected_turn);
+  if i.reflection_response='duardin_proteger' then
+   if protector.lobby_id is null or protector.position is distinct from i.reflection_protector_slot
+    or protector.creature_instance_id is distinct from i.reflection_protector_instance
+    or protector.remaining_tokens is distinct from i.reflection_protector_tokens
+   then raise exception 'Proteção contra reflexão mudou';end if;
+   update public.chaotic_preview_3x3_allies set remaining_tokens=remaining_tokens-1,updated_at=now()
+    where lobby_id=p_lobby_id and actor_id=actor and position=protector.position;
+   prevented:=10;
+  elsif protector.lobby_id is not null then
+   raise exception 'Escolha a reação ao dano refletido antes de liquidar o ataque';
+  end if;
+ end if;
  plan:=chaotic_internal.plan_duardin_reaction(5,dst.hp_remaining,src.hp_remaining,a.remaining_tokens::integer,
  'combat',true,true,true,false,i.leader_slot=i.target_slot,false,true,i.choice);
  if plan->>'valid_input' is distinct from 'true' or plan->>'choice_accepted' is distinct from 'true'
@@ -243,10 +258,15 @@ begin
  update public.chaotic_preview_3x3_allies set remaining_tokens=(plan->>'tokens_after')::smallint,updated_at=now()
  where lobby_id=p_lobby_id and actor_id=i.defender_id and position=i.leader_slot;
  if (plan->>'reflected_damage')::integer>0 then
-  insert into chaotic_internal.duardin_105_reflections(lobby_id,turn_no,hp_before,damage_events_before)
-  values(p_lobby_id,p_expected_turn,src.hp_remaining,src.damage_events);
-  update public.chaotic_preview_3x3_hp_wallets set hp_remaining=(plan->>'source_hp_after')::integer,damage_events=damage_events+1
-  where lobby_id=p_lobby_id and actor_id=actor and position=i.attacker_slot;
+  insert into chaotic_internal.duardin_105_reflections(lobby_id,turn_no,hp_before,damage_events_before,prevented_damage)
+  values(p_lobby_id,p_expected_turn,src.hp_remaining,src.damage_events,prevented);
+  if prevented=0 then
+   update public.chaotic_preview_3x3_hp_wallets set hp_remaining=(plan->>'source_hp_after')::integer,damage_events=damage_events+1
+    where lobby_id=p_lobby_id and actor_id=actor and position=i.attacker_slot;
+  else
+   plan:=jsonb_set(plan,'{source_hp_after}',to_jsonb(src.hp_remaining));
+   plan:=jsonb_set(plan,'{source_ko}','false'::jsonb);
+  end if;
  end if;
  update chaotic_internal.duardin_105_intents set state='settled' where lobby_id=p_lobby_id and turn_no=p_expected_turn;
  return plan;

@@ -4272,6 +4272,14 @@
         &&x.actor_id===userId)?.catalog_attack_id;
       if(!resolvableTrainingAttacks3x3.has(attackId))
         throw new Error("Este ataque ainda não tem resolução de dano experimental.");
+      if(attackId==="105"&&globalThis.CHAOTIC_DUARDIN_105_STAGING===true){
+        const {runDuardin105Reflection,showDuardin105Choice}=await import("./cards-development/duardin-priority.mjs");
+        const ready=await runDuardin105Reflection({rpc,
+          choose:data=>showDuardin105Choice(document,data),
+          requireCurrent:()=>requireActionContext(expectedRoomId,expectedTurn,expectedView),
+          lobbyId:expectedRoomId,turnNo:expectedTurn});
+        if(!ready)return;
+      }
       const rpcName=attackId==="109"
         ?"chaotic_apply_preview_3x3_training_tornado_109"
         :attackId==="115"
