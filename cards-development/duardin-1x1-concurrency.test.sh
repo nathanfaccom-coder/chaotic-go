@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Run against an empty training database in a disposable --network none container.
 set -euo pipefail
-if [[ $# -lt 2 || $# -gt 3 || ( $# -eq 3 && ${3:-} != reflection ) ]]; then
-  echo "Usage: bash $0 CONTAINER TEST_DATABASE [reflection]" >&2
+if [[ $# -lt 2 || $# -gt 3 || ( $# -eq 3 && ${3:-} != reflection && ${3:-} != viper ) ]]; then
+  echo "Usage: bash $0 CONTAINER TEST_DATABASE [reflection|viper]" >&2
   exit 2
 fi
 container=$1
@@ -39,19 +39,28 @@ SQL
 }
 trap cleanup EXIT
 
+fixture=duardin-1x1-protection.test.sql
 fixture_options=(-v duardin_1x1_concurrency=1)
+raw_damage=75
 if [[ "${3:-}" == reflection ]]; then
   fixture_options+=(-v duardin_1x1_reflection_concurrency=1)
   responder=$host
   settle="select public.chaotic_respond_preview_duardin_1x1_reflection('$lobby',2,'pass');"
   expected='1|1|0|0|1|1|finished'
+elif [[ "${3:-}" == viper ]]; then
+  fixture=duardin-1x1-viper.test.sql
+  fixture_options=(-v viper_1x1_concurrency=1)
+  responder=$guest
+  raw_damage=15
+  settle="select public.chaotic_respond_preview_duardin_1x1('$lobby',3,'pass');"
+  expected='1|1|55|2|0|0|active'
 else
   responder=$guest
   settle="select public.chaotic_respond_preview_duardin_1x1('$lobby',1,'duardin_proteger');"
   expected='1|1|70|1|0|0|active'
 fi
 "${pg[@]}" "${fixture_options[@]}" -v lobby="$lobby" -v host="$host" -v guest="$guest" -f - \
-  < "$fixture_dir/duardin-1x1-protection.test.sql" > /dev/null
+  < "$fixture_dir/$fixture" > /dev/null
 first_session="duardin-1x1-first-$$"
 second_session="duardin-1x1-second-$$"
 authenticate="set request.jwt.claim.sub='$responder';"
@@ -80,11 +89,11 @@ receipt=$(head -n 1 "$receipts/first")
 test -n "$receipt"
 test "$receipt" = "$(cat "$receipts/second")"
 
-state=$("${pg[@]}" -v lobby="$lobby" -v guest="$guest" <<'SQL'
+state=$("${pg[@]}" -v lobby="$lobby" -v guest="$guest" -v raw_damage="$raw_damage" <<'SQL'
 select
  (select count(*) from public.chaotic_preview_hp_events where lobby_id=:'lobby'),
  (select count(*) from public.chaotic_preview_duardin_1x1_reactions
-   where lobby_id=:'lobby' and receipt is not null and raw_damage=75),
+   where lobby_id=:'lobby' and receipt is not null and raw_damage=:'raw_damage'),
  (select hp_remaining from public.chaotic_preview_hp_wallets where lobby_id=:'lobby' and actor_id=:'guest'),
  (select remaining_tokens from public.chaotic_preview_mugic_token_wallets
    where lobby_id=:'lobby' and actor_id=:'guest'),
@@ -96,4 +105,14 @@ select
 SQL
 )
 test "$state" = "$expected"
+if [[ "${3:-}" == viper ]]; then
+  provenance=$("${pg[@]}" -v lobby="$lobby" -v host="$host" -v guest="$guest" <<'SQL'
+select
+ (select count(*) from public.chaotic_preview_1x1_viper_statuses where lobby_id=:'lobby'
+  and victim_id=:'guest' and source_turn=3 and source_attacker_id=:'host' and source_attack_instance_id='viper-one'),
+ (select spent_points from public.chaotic_preview_attack_wallets where lobby_id=:'lobby' and actor_id=:'host');
+SQL
+)
+  test "$provenance" = '1|3'
+fi
 echo "PASS: concurrent 1x1 ${3:-protection} responses returned the same receipt with one settlement."

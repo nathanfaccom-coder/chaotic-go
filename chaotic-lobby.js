@@ -940,18 +940,22 @@
   async function refreshHpLedger(){
     const panel=$("lobby-hp-ledger");
     if(!panel)return;
+    const poison=$("lobby-hp-viper-status");
+    if(poison)poison.hidden=true;
     panel.hidden=!room||!match||room.mode!=="1x1";
     if(panel.hidden){hpWallets=[];hpEvents=[];duardin1x1Reaction=null;return;}
     const lobbyId=room.id,turn=match.turn_no,view=viewGeneration;
     const wallet=await api.from("chaotic_preview_hp_wallets")
       .select("actor_id,creature_instance_id,location_id,hp_max,hp_remaining,projected_hits")
-      .eq("lobby_id",room.id).limit(2);
+      .eq("lobby_id",lobbyId).limit(2);
+    if(!isActionContextCurrent(lobbyId,turn,view))return;
     if(wallet.error)throw new Error(wallet.error.message);
-    hpWallets=wallet.data||[];
     const history=await api.from("chaotic_preview_hp_events")
       .select("turn_no,attacker_id,victim_id,hp_before,hp_after,indicative_damage,hypothetical_applied_damage,official_hp_changed,final_damage_verified")
-      .eq("lobby_id",room.id).order("turn_no",{ascending:false}).limit(15);
+      .eq("lobby_id",lobbyId).order("turn_no",{ascending:false}).limit(15);
+    if(!isActionContextCurrent(lobbyId,turn,view))return;
     if(history.error)throw new Error(history.error.message);
+    hpWallets=wallet.data||[];
     hpEvents=history.data||[];
     if(globalThis.CHAOTIC_DUARDIN_1X1_STAGING===true){
       const {data,error}=await api.from("chaotic_preview_duardin_1x1_reactions")
@@ -960,6 +964,21 @@
       if(!isActionContextCurrent(lobbyId,turn,view))return;
       if(error)throw new Error(error.message);
       duardin1x1Reaction=data?.[0]??null;
+    }
+    if(poison&&globalThis.CHAOTIC_DUARDIN_1X1_VIPER_STAGING===true&&match.status==="active"){
+      const ownHP=hpWallets.find(x=>x.actor_id===userId);
+      if(ownHP?.hp_remaining>0){
+        const {data,error}=await api.from("chaotic_preview_1x1_viper_statuses")
+          .select("source_turn").eq("lobby_id",lobbyId).eq("victim_id",userId)
+          .eq("victim_creature_instance_id",ownHP.creature_instance_id).limit(1);
+        if(!isActionContextCurrent(lobbyId,turn,view))return;
+        if(error)throw new Error(error.message);
+        if(data?.length){
+          poison.textContent="Veneno incurável da Víbora registrado no turno "+data[0].source_turn+
+            ". O dano por turno está desativado no treino 1x1.";
+          poison.hidden=false;
+        }
+      }
     }
     const hpDisplay=id=>{
       const h=hpWallets.find(x=>x.actor_id===id);
@@ -3312,6 +3331,7 @@
       '<p>Saldo de HP de treino salvo no servidor. Exige Local sorteado e os dois DNA preparados.</p>',
       '<button id="lobby-hp-prepare" type="button" hidden>Iniciar HP de teste das duas criaturas</button>',
       '<p id="lobby-hp-summary" class="lobby-events">HP experimental ainda não iniciado.</p>',
+      '<p id="lobby-hp-viper-status" class="lobby-events" aria-live="polite" hidden></p>',
       '<button id="lobby-hp-apply" type="button" hidden>Acumular dano hipotético deste turno</button>',
       '<p id="lobby-duardin-1x1-status" aria-live="polite" hidden></p>',
       '<button id="lobby-duardin-1x1-protect" type="button" hidden>Proteger Duardin (1 ficha)</button>',
