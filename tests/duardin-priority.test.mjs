@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {normalizeDuardinOptions,runDuardin105Priority,runDuardin105Reflection,runDuardin101Priority,runDuardin101Reflection,runDuardin104Priority,runDuardin104Reflection,runDuardin107Priority,runDuardin107Reflection,runDuardin110Priority,runDuardin110Reflection} from '../cards-development/duardin-priority.mjs';
+import {normalizeDuardinOptions,runDuardin105Priority,runDuardin105Reflection,runDuardin101Priority,runDuardin101Reflection,runDuardin104Priority,runDuardin104Reflection,runDuardin107Priority,runDuardin107Reflection,runDuardin110Priority,runDuardin110Reflection,runDuardinAttackLockPriority,runDuardinAttackLockReflection} from '../cards-development/duardin-priority.mjs';
 const data={supported:true,raw_damage:5,target_slot:4,tokens:2,options:[
 {id:'duardin_proteger',cost:1},{id:'duardin_refletir',cost:2}]};
 function fixture(selection='duardin_refletir',response=data){
@@ -227,4 +227,31 @@ test('SONAR reflection exposes only protection and rejects invalid reflected dam
  const invalid=reflectionFixture('duardin_proteger');
  await assert.rejects(()=>runDuardin110Reflection(invalid.args),/Dados da proteção/);
  assert.equal(invalid.choices.length,0);
+});
+
+
+test('the native 111 and 112 damage values share the Duardin defense workflow',async()=>{
+ for(const damage of [10,5]){
+  const f=reflectionFixture('duardin_proteger');
+  const rpc=f.args.rpc;
+  f.args.rpc=async(method,args)=>({...await rpc(method,args),raw_damage:damage});
+  assert.equal((await runDuardinAttackLockPriority(f.args)).receipt.choice,'duardin_proteger');
+  assert.equal(f.choices[0].damage,damage);
+  assert.deepEqual(f.calls[1],['chaotic_preview_duardin_attack_lock_protection',{
+   p_lobby_id:'room',p_expected_turn:3,p_choice:'duardin_proteger'
+  }]);
+ }
+});
+
+test('reflection from 111 and 112 permits protection or an explicit pass',async()=>{
+ for(const damage of [20,10]){
+  const f=reflectionFixture('pass');
+  const rpc=f.args.rpc;
+  f.args.rpc=async(method,args)=>({...await rpc(method,args),raw_damage:damage});
+  assert.equal(await runDuardinAttackLockReflection(f.args),true);
+  assert.deepEqual(f.choices[0].options.map(option=>option.id),['duardin_proteger']);
+  assert.deepEqual(f.calls[1],['chaotic_preview_duardin_attack_lock_reflection',{
+   p_lobby_id:'room',p_expected_turn:3,p_choice:'pass'
+  }]);
+ }
 });

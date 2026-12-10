@@ -2178,7 +2178,8 @@
               :x.effects_fully_resolved?"Busca privada do SONAR concluída. "
                 :"Busca privada de carta custo até 1 aguardando escolha. "):"")+
         (x.optional_reveal_pending?"Revelação opcional pendente. ":"")+
-        (["111","112"].includes(x.catalog_attack_id)?"Impedimento de ataque registrado. ":"")+
+        (["111","112"].includes(x.catalog_attack_id)
+          ?(x.damage_dealt>0?"Impedimento de ataque registrado. ":"Proteção evitou o impedimento de ataque. "):"")+
         "HP oficial não alterado.").join("\n")
       :"Nenhum dano de HP de treinamento 3x3 aplicado.";
     $("lobby-3x3-defense-history").textContent=defenseWindows3x3.length
@@ -4320,12 +4321,14 @@
       const fireReaction=attackId==="104"&&globalThis.CHAOTIC_DUARDIN_104_STAGING===true;
       const vineReaction=attackId==="107"&&globalThis.CHAOTIC_DUARDIN_107_STAGING===true;
       const sonarReaction=attackId==="110"&&globalThis.CHAOTIC_DUARDIN_110_STAGING===true;
+      const attackLockReaction=["111","112"].includes(attackId)&&globalThis.CHAOTIC_DUARDIN_ATTACK_LOCK_STAGING===true;
       const existingReaction=(attackId==="105"||attackId==="101")&&globalThis.CHAOTIC_DUARDIN_105_STAGING===true;
-      if(fireReaction||vineReaction||sonarReaction||existingReaction){
+      if(fireReaction||vineReaction||sonarReaction||attackLockReaction||existingReaction){
         const reactions=await import("./cards-development/duardin-priority.mjs");
         const runReflection={101:reactions.runDuardin101Reflection,104:reactions.runDuardin104Reflection,
           105:reactions.runDuardin105Reflection,107:reactions.runDuardin107Reflection,
-          110:reactions.runDuardin110Reflection}[attackId];
+          110:reactions.runDuardin110Reflection,111:reactions.runDuardinAttackLockReflection,
+          112:reactions.runDuardinAttackLockReflection}[attackId];
         const ready=await runReflection({rpc,
           choose:data=>reactions.showDuardin105Choice(document,data),
           requireCurrent:()=>requireActionContext(expectedRoomId,expectedTurn,expectedView),
@@ -4387,7 +4390,8 @@
            (settled.duardin_prevented_damage>0?"Duardin protegeu contra o dano. ":"")+
            (settled.effects_fully_resolved?"Busca encerrada. "
              :"Use a busca privada do SONAR para escolher uma carta de custo até 1. "):
-         ["111","112"].includes(attackId)?"Bloqueio de ataque registrado. ":
+         ["111","112"].includes(attackId)?(settled.duardin_prevented_damage>0
+           ?"Duardin evitou o dano e o bloqueio. ":"Bloqueio de ataque registrado. "):
          "Bônus por aliado derrotado confirmado no servidor: "+(settled.bonus_damage||0)+". ")+
         "HP oficial, cartas e XP intactos.");
     });
@@ -4401,11 +4405,13 @@
       const fireReaction=attackId==="104"&&globalThis.CHAOTIC_DUARDIN_104_STAGING===true;
       const vineReaction=attackId==="107"&&globalThis.CHAOTIC_DUARDIN_107_STAGING===true;
       const sonarReaction=attackId==="110"&&globalThis.CHAOTIC_DUARDIN_110_STAGING===true;
+      const attackLockReaction=["111","112"].includes(attackId)&&globalThis.CHAOTIC_DUARDIN_ATTACK_LOCK_STAGING===true;
       const existingReaction=globalThis.CHAOTIC_DUARDIN_105_STAGING===true&&allies3x3.some(x=>
         x.actor_id===userId&&x.creature_name==="Duardin"&&x.remaining_tokens>0);
-      if(fireReaction||vineReaction||sonarReaction||existingReaction){
+      if(fireReaction||vineReaction||sonarReaction||attackLockReaction||existingReaction){
         const reactions=await import("./cards-development/duardin-priority.mjs");
-        const runPriority=sonarReaction?reactions.runDuardin110Priority:vineReaction?reactions.runDuardin107Priority:fireReaction?reactions.runDuardin104Priority
+        const runPriority=attackLockReaction?reactions.runDuardinAttackLockPriority
+          :sonarReaction?reactions.runDuardin110Priority:vineReaction?reactions.runDuardin107Priority:fireReaction?reactions.runDuardin104Priority
           :attackId==="101"?reactions.runDuardin101Priority:reactions.runDuardin105Priority;
         const result=await runPriority({rpc,
           choose:data=>reactions.showDuardin105Choice(document,data),
