@@ -1,7 +1,16 @@
 -- Integration with synthetic match data in a disposable database only.
 begin;
+\if :{?acid_101_concurrency_fixture}
+ select set_config('chaotic.test_101_concurrency','on',true);
+ create table chaotic_internal.duardin_101_concurrency_fixture (
+  lobby_id uuid primary key,host_id uuid not null,guest_id uuid not null
+ );
+\else
 alter table public.chaotic_preview_3x3_training_damage_events
  add constraint duardin_test_101_final_write check(attack_instance_id<>'duardin-acid-7');
+alter table public.chaotic_training_match_history
+ add constraint duardin_test_101_terminal_archive check(lobby_id<>'10100000-0000-4000-8000-000000000013'::uuid);
+\endif
 do $verify$
 declare
  host uuid:=gen_random_uuid(); guest uuid:=gen_random_uuid(); room uuid;
@@ -9,6 +18,9 @@ declare
  target_hp integer; source_hp integer:=40; fixture_owner uuid;
  attacker_name text; attacker_elements jsonb; bonus integer;
  choice text; leader_tokens integer; leader_visible boolean:=true;
+ expected_hp integer; terminal boolean;
+ concurrency_fixture boolean:=current_setting('chaotic.test_101_concurrency',true) is not distinct from 'on';
+ outcome public.chaotic_preview_3x3_training_outcomes;
  opts jsonb; receipt jsonb; err text;
  dmg public.chaotic_preview_3x3_training_damage_events;
  replay public.chaotic_preview_3x3_training_damage_events;
@@ -16,16 +28,20 @@ begin
  insert into auth.users(id,instance_id,role,aud,email,created_at,updated_at)
  select id,'00000000-0000-0000-0000-000000000000','authenticated','authenticated',id::text||'@example.invalid',now(),now()
  from unnest(array[host,guest]) u(id);
- for scenario in 1..9 loop
-  room:=gen_random_uuid();instance:='duardin-acid-'||scenario;
+ for scenario in 1..14 loop
+  if concurrency_fixture and scenario<>12 then continue;end if;
+  room:=case when scenario=13 then '10100000-0000-4000-8000-000000000013'::uuid else gen_random_uuid() end;
+  instance:='duardin-acid-'||scenario;
+  terminal:=scenario in (11,12,13);
   slot:=case when scenario=2 then 5 else 4 end;
-  target_hp:=case when scenario=2 then 10 else 40 end;
-  attacker_name:=case when scenario=2 then 'Alfel' when scenario in (4,5,9) then 'Johnes' else 'Lion' end;
+  target_hp:=case when scenario=2 then 10 when scenario>=10 then 15 else 40 end;
+  attacker_name:=case when scenario in (2,11) then 'Alfel' when scenario in (4,5,9) then 'Johnes' else 'Lion' end;
   attacker_elements:=case attacker_name
    when 'Lion' then '["fogo","terra"]'::jsonb when 'Alfel' then '["agua"]'::jsonb else '["terra"]'::jsonb end;
   bonus:=case when attacker_name='Johnes' then 0 else 5 end;
-  choice:=case when scenario=3 then 'pass' when scenario in (1,2,6,7,8,9) then 'duardin_proteger' end;
+  choice:=case when scenario in (3,12,13) then 'pass' when scenario in (1,2,6,7,8,9) then 'duardin_proteger' end;
   leader_tokens:=case when scenario=4 then 0 else 2 end;
+  expected_hp:=case when choice='duardin_proteger' then target_hp else greatest(0,target_hp-10-bonus) end;
   insert into public.chaotic_lobbies(id,code,host_id,guest_id,mode,status)
    values(room,upper(left(replace(room::text,'-',''),12)),host,guest,'3x3','ready');
   insert into public.chaotic_match_turns(lobby_id,host_id,guest_id,current_player,turn_no)
@@ -33,7 +49,7 @@ begin
   insert into public.chaotic_preview_3x3_allies
    (lobby_id,actor_id,position,deck_slot,creature_instance_id,creature_name,starting_tokens,remaining_tokens)
    select room,actor,pos,1,(case when actor=host then 'H' else 'G' end)||pos::text,
-    case when actor=guest and pos=4 and scenario<>5 then 'Duardin' when actor=host and pos=4 then attacker_name when pos=4 then 'Johnes' when pos=5 then 'Promos' else 'Alakazaz' end,
+    case when actor=guest and pos=4 and scenario not in (5,10,11,14) then 'Duardin' when actor=host and pos=4 then attacker_name when pos=4 then 'Johnes' when pos=5 then 'Promos' else 'Alakazaz' end,
     case when actor=host and pos=4 and attacker_name='Lion' then 1 else case pos when 4 then 2 when 5 then 3 else 5 end end,
     case when actor=guest and pos=4 then leader_tokens when actor=host and pos=4 and attacker_name='Lion' then 1 when pos=4 then 2 when pos=5 then 3 else 5 end
    from (select x.actor,y.pos from (values(host),(guest)) x(actor) cross join (values(4),(5),(6)) y(pos)) q;
@@ -65,9 +81,11 @@ begin
    select room,actor_id,position,creature_instance_id,creature_name,
      case when creature_name='Duardin' then greatest(hp,15) else hp end,
      case when creature_name='Duardin' then greatest(hp,15) else hp end,
-     hp,1,case when creature_name='Duardin' and hp<15 then 1 else 0 end
+     case when fallen then 0 else hp end,1,
+     case when fallen or (creature_name='Duardin' and hp<15) then 1 else 0 end
    from (select a.*,case when actor_id=host and position=4 then source_hp
-     when actor_id=guest and position=slot then target_hp else 40 end as hp
+     when actor_id=guest and position=slot then target_hp else 40 end as hp,
+     terminal and actor_id=guest and position<>slot as fallen
      from public.chaotic_preview_3x3_allies a where lobby_id=room and actor_id=fixture_owner) h;
   end loop;
   update public.chaotic_match_turns set current_player=host where lobby_id=room;
@@ -128,8 +146,8 @@ begin
    attacker_base_elements,defender_base_elements,
    fire_base_match,water_base_match,earth_base_match,air_base_match)
   values(room,t,host,guest,4,slot,'H4','G'||slot,attacker_name,
-   case when slot=5 then 'Promos' when scenario=5 then 'Johnes' else 'Duardin' end,
-   attacker_elements,case when slot=5 then '[]'::jsonb when scenario=5 then '["terra"]'::jsonb
+   case when slot=5 then 'Promos' when scenario in (5,10,11,14) then 'Johnes' else 'Duardin' end,
+   attacker_elements,case when slot=5 then '[]'::jsonb when scenario in (5,10,11,14) then '["terra"]'::jsonb
     else '["fogo","terra"]'::jsonb end,attacker_elements?'fogo',attacker_elements?'agua',false,false);
   insert into public.chaotic_preview_3x3_private_equipment_checks
   (lobby_id,turn_no,attacker_id,defender_id,defender_slot,
@@ -175,17 +193,41 @@ begin
    exception when others then get stacked diagnostics err=message_text;end;
    if err is null then raise exception 'Reservation could be overwritten';end if;
   end if;
+  if concurrency_fixture then
+   insert into chaotic_internal.duardin_101_concurrency_fixture values(room,host,guest);
+   continue;
+  end if;
   perform set_config('request.jwt.claim.sub',host::text,true);
+  if scenario=14 then
+   -- Exercise the trigger with a synthetic transition before the settlement
+   -- RPC has written its evidence. The ordinary RPC must still work after it.
+   err:=null;
+   begin
+    update public.chaotic_preview_3x3_hp_wallets
+     set hp_remaining=0,damage_events=damage_events+1
+     where lobby_id=room and actor_id=guest and position=slot;
+   exception when others then get stacked diagnostics err=message_text;end;
+   if err is null or err not like '%sem recibo de dano validado%'
+    or exists(select 1 from public.chaotic_preview_3x3_training_knockouts where lobby_id=room)
+   then raise exception 'Missing evidence reached knockout: %',err;end if;
+  end if;
   if scenario=8 then
    update public.chaotic_preview_3x3_creature_element_checks set fire_base_match=false
     where lobby_id=room and turn_no=t;
   end if;
-  if scenario in (7,8) then
+  if scenario in (7,8,13) then
    err:=null;
    begin perform public.chaotic_apply_preview_3x3_training_acid_101(room,t);
    exception when others then get stacked diagnostics err=message_text;end;
    if err is null or (scenario=7 and err not like '%duardin_test_101_final_write%')
     or (scenario=8 and err not like '%componentes elementais inconsistente%')
+    or (scenario=13 and err not like '%duardin_test_101_terminal_archive%')
+    or exists(select 1 from public.chaotic_preview_3x3_training_knockouts where lobby_id=room)
+    or exists(select 1 from public.chaotic_preview_3x3_training_outcomes where lobby_id=room)
+    or exists(select 1 from public.chaotic_preview_3x3_attack_spends where lobby_id=room and training_damage_applied)
+    or (select status from public.chaotic_match_turns where lobby_id=room) is distinct from 'active'
+    or (select hp_remaining from public.chaotic_preview_3x3_hp_wallets
+        where lobby_id=room and actor_id=guest and position=slot) is distinct from target_hp
     or exists(select 1 from public.chaotic_preview_3x3_training_damage_events where lobby_id=room)
     or exists(select 1 from chaotic_internal.duardin_101_intents where lobby_id=room and settled)
     or (select remaining_tokens from public.chaotic_preview_3x3_allies
@@ -195,7 +237,7 @@ begin
   end if;
   dmg:=public.chaotic_apply_preview_3x3_training_acid_101(room,t);
   if dmg.catalog_attack_id is distinct from '101' or dmg.elemental_bonus_damage is distinct from bonus
-   or dmg.hp_after is distinct from (case when choice='duardin_proteger' then target_hp else target_hp-10-bonus end)
+   or dmg.hp_after is distinct from expected_hp
    or dmg.duardin_prevented_damage is distinct from (case when choice='duardin_proteger' then 10+bonus else 0 end)
    or not dmg.effects_fully_resolved or dmg.optional_reveal_pending
    or (select hp_remaining from public.chaotic_preview_3x3_hp_wallets
@@ -205,8 +247,25 @@ begin
    or (select remaining_tokens from public.chaotic_preview_3x3_allies
        where lobby_id=room and actor_id=guest and position=4)
       is distinct from (leader_tokens-case when choice='duardin_proteger' then 1 else 0 end)
-   or exists(select 1 from public.chaotic_preview_3x3_training_knockouts where lobby_id=room)
   then raise exception 'Wrong damage or debit scenario %: %',scenario,dmg;end if;
+  if (select count(*) from public.chaotic_preview_3x3_training_knockouts where lobby_id=room)
+     is distinct from (case when expected_hp=0 then 1::bigint else 0::bigint end)
+   or (expected_hp=0 and not exists(select 1 from public.chaotic_preview_3x3_training_knockouts
+       where lobby_id=room and turn_no=t and attacker_id=host and defender_id=guest
+        and defender_slot=slot and attack_instance_id=instance and catalog_attack_id='101'
+        and hp_before=target_hp and hp_after=0 and training_only))
+  then raise exception 'Wrong 101 knockout scenario %',scenario;end if;
+  select * into outcome from public.chaotic_preview_3x3_training_outcomes where lobby_id=room;
+  if terminal then
+   if not found or outcome.winner_id is distinct from host or outcome.defeated_id is distinct from guest
+    or outcome.decided_turn is distinct from t or outcome.official_match_ended
+    or outcome.official_match_modified or outcome.experience_awarded or outcome.currency_awarded
+    or not exists(select 1 from public.chaotic_training_match_history
+      where lobby_id=room and winner_id=host and defeated_id=guest)
+    or (select status from public.chaotic_match_turns where lobby_id=room) is distinct from 'finished'
+   then raise exception 'Invalid terminal 101 result scenario %',scenario;end if;
+  elsif found then raise exception 'Unexpected terminal result scenario %',scenario;
+  end if;
   if choice is not null then
    replay:=public.chaotic_apply_preview_3x3_training_acid_101(room,t);
    if replay is distinct from dmg
@@ -221,10 +280,15 @@ begin
    err:=null;
    begin perform public.chaotic_apply_preview_3x3_training_acid_101(room,t);
    exception when others then get stacked diagnostics err=message_text;end;
-   if err is null or err not like '%antirreplay%'
+   if err is null or (not terminal and err not like '%antirreplay%')
+    or (terminal and err not like '%Apenas o atacante%')
    then raise exception 'Ordinary 101 replay behavior changed';end if;
   end if;
  end loop;
 end $verify$;
+\if :{?acid_101_concurrency_fixture}
+commit;
+\else
 rollback;
-select 'PASS: nine Duardin Acid 101 protection scenarios, fixtures rolled back' as result;
+select 'PASS: fourteen Duardin Acid 101 protection and knockout scenarios, fixtures rolled back' as result;
+\endif

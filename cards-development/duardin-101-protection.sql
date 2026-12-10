@@ -305,6 +305,92 @@ $fn$;
 revoke all on function public.chaotic_preview_duardin_101_protection(uuid,integer,text) from public,anon,authenticated;
 grant execute on function public.chaotic_preview_duardin_101_protection(uuid,integer,text) to authenticated;
 
+-- The owned 101 resolver writes its verified damage receipt before the HP
+-- transition. A knockout must match that receipt and the frozen contact.
+create function chaotic_internal.duardin_101_knockout_matches(
+ p_old public.chaotic_preview_3x3_hp_wallets,
+ p_new public.chaotic_preview_3x3_hp_wallets,
+ p_window public.chaotic_preview_3x3_defense_windows
+) returns boolean language sql stable security invoker set search_path=''
+as $fn$
+ select exists(
+  select 1 from public.chaotic_preview_3x3_training_damage_events e
+  join public.chaotic_preview_3x3_contact_intents c using(lobby_id,turn_no)
+  where e.lobby_id=p_window.lobby_id and e.turn_no=p_window.turn_no
+   and e.attack_instance_id=p_window.attack_instance_id and e.catalog_attack_id='101'
+   and e.attacker_id=p_window.attacker_id and e.defender_id=p_window.defender_id
+   and e.attacker_slot=p_window.attacker_slot and e.defender_slot=p_window.defender_slot
+   and c.attacker_id=e.attacker_id and c.defender_id=e.defender_id
+   and c.attacker_slot=e.attacker_slot and c.defender_slot=e.defender_slot
+   and c.defender_creature_instance_id=p_old.creature_instance_id
+   and c.defender_hp_at_contact=p_old.hp_remaining
+   and e.lobby_id=p_new.lobby_id and e.defender_id=p_new.actor_id and e.defender_slot=p_new.position
+   and e.hp_before=p_old.hp_remaining and e.hp_after=p_new.hp_remaining and e.hp_after=0
+   and e.damage_dealt=p_old.hp_remaining and e.duardin_prevented_damage=0
+   and e.base_damage=10 and p_old.hp_remaining between 1 and 10+e.elemental_bonus_damage
+   and e.training_only and not e.official_hp_changed and not e.official_match_modified
+   and e.effects_fully_resolved and not e.optional_reveal_pending
+ )
+$fn$;
+revoke all on function chaotic_internal.duardin_101_knockout_matches(
+ public.chaotic_preview_3x3_hp_wallets,public.chaotic_preview_3x3_hp_wallets,
+ public.chaotic_preview_3x3_defense_windows
+) from public,anon,authenticated;
+
+-- Extend the installed owned-card branch. Both staged functions are
+-- fingerprinted after the 105 pilot so borrowed and reflection guards stay intact.
+do $acid_knockout$
+declare
+ ko text:=pg_get_functiondef('public.chaotic_record_preview_3x3_training_knockout()'::regprocedure);
+ audit text:=pg_get_functiondef('public.chaotic_validate_3x3_training_outcome_source()'::regprocedure);
+ old_ko_catalog constant text:=$patch$or paid.catalog_attack_id<>'105'$patch$;
+ old_ko_damage constant text:='or new.hp_remaining is distinct from greatest(0,old.hp_remaining-5)';
+ old_ko_insert constant text:=' insert into public.chaotic_preview_3x3_training_knockouts(';
+ old_ko_columns constant text:='defender_creature_instance_id,defender_creature_name,attack_instance_id,hp_before';
+ old_ko_values constant text:='new.creature_instance_id,new.creature_name,w.attack_instance_id,old.hp_remaining';
+ old_ko_terminal constant text:='if n=3 and dead_count=3 and not exists(';
+ old_audit_ko constant text:=$patch$and ko.catalog_attack_id='105'$patch$;
+ old_audit_paid constant text:=$patch$and paid.actor_id=actor and paid.catalog_attack_id='105'$patch$;
+ old_audit_proof constant text:=E'    and paid.training_points_paid and paid.training_card_spent\n ) into owned_ok;';
+ audit_proof constant text:=$patch$    and paid.training_points_paid and paid.training_card_spent
+    and (ko.catalog_attack_id='105' or (
+     paid.training_damage_applied and paid.resolution_status='training_elemental_acid_101_native_only'
+     and exists(
+      select 1 from public.chaotic_preview_3x3_training_damage_events e
+      where e.lobby_id=ko.lobby_id and e.turn_no=ko.turn_no
+       and e.catalog_attack_id=ko.catalog_attack_id and e.attack_instance_id=ko.attack_instance_id
+       and e.attack_instance_id=w.attack_instance_id and e.attacker_id=ko.attacker_id and e.defender_id=ko.defender_id
+       and e.attacker_slot=w.attacker_slot and e.defender_slot=ko.defender_slot
+       and e.hp_before=ko.hp_before and e.hp_after=0 and e.damage_dealt=ko.hp_before
+       and e.duardin_prevented_damage=0 and e.training_only
+       and not e.official_hp_changed and not e.official_match_modified
+       and e.effects_fully_resolved and not e.optional_reveal_pending
+     )
+    ))
+ ) into owned_ok;$patch$;
+begin
+ if md5(ko) is distinct from '062a5f98ddcd118797e900203d705648'
+  or md5(audit) is distinct from '00e200353ccc5a1e07b81d860ac29c6d'
+  or strpos(ko,old_ko_catalog)=0 or strpos(ko,old_ko_damage)=0
+  or strpos(ko,old_ko_insert)=0 or strpos(ko,old_ko_columns)=0 or strpos(ko,old_ko_values)=0 or strpos(ko,old_ko_terminal)=0
+  or strpos(audit,old_audit_ko)=0 or strpos(audit,old_audit_paid)=0 or strpos(audit,old_audit_proof)=0
+ then raise exception 'Os triggers 3x3 mudaram; revise os nocautes do ataque 101';end if;
+ ko:=replace(ko,old_ko_catalog,$patch$or paid.catalog_attack_id not in('101','105')$patch$);
+ ko:=replace(ko,old_ko_damage,$patch$or (paid.catalog_attack_id='105'
+  and new.hp_remaining is distinct from greatest(0,old.hp_remaining-5))$patch$);
+ ko:=replace(ko,old_ko_insert,$patch$ if paid.catalog_attack_id='101'
+  and not chaotic_internal.duardin_101_knockout_matches(old,new,w)
+ then raise exception 'Nocaute de Ácido Gástrico sem recibo de dano validado';end if;
+ insert into public.chaotic_preview_3x3_training_knockouts($patch$);
+ ko:=replace(ko,old_ko_columns,'defender_creature_instance_id,defender_creature_name,attack_instance_id,catalog_attack_id,hp_before');
+ ko:=replace(ko,old_ko_values,'new.creature_instance_id,new.creature_name,w.attack_instance_id,paid.catalog_attack_id,old.hp_remaining');
+ ko:=replace(ko,old_ko_terminal,$patch$if paid.catalog_attack_id='105' and n=3 and dead_count=3 and not exists($patch$);
+ execute ko;
+ audit:=replace(audit,old_audit_ko,$patch$and ko.catalog_attack_id in('101','105')$patch$);
+ audit:=replace(audit,old_audit_paid,'and paid.actor_id=actor and paid.catalog_attack_id=ko.catalog_attack_id');
+ execute replace(audit,old_audit_proof,audit_proof);
+end $acid_knockout$;
+
 create or replace function public.chaotic_apply_preview_3x3_training_acid_101(
  p_lobby_id uuid,p_expected_turn integer
 ) returns public.chaotic_preview_3x3_training_damage_events
@@ -366,6 +452,13 @@ begin
   end if;
  end if;
  after_hp:=greatest(0,dst.hp_remaining-10-attack.native_bonus+prevented);
+ insert into public.chaotic_preview_3x3_training_damage_events(
+  lobby_id,turn_no,attacker_id,defender_id,attacker_slot,defender_slot,
+  attack_instance_id,catalog_attack_id,base_damage,elemental_bonus_damage,
+  hp_before,hp_after,damage_dealt,duardin_prevented_damage,optional_reveal_pending,effects_fully_resolved
+ ) values(p_lobby_id,p_expected_turn,actor,dst.actor_id,src.position,dst.position,
+  attack.attack_instance,'101',10,attack.native_bonus,dst.hp_remaining,after_hp,dst.hp_remaining-after_hp,prevented,false,true)
+ returning * into event_row;
  if prevented=0 then
   update public.chaotic_preview_3x3_hp_wallets
    set hp_remaining=after_hp,damage_events=damage_events+1
@@ -374,16 +467,15 @@ begin
  update public.chaotic_preview_3x3_attack_spends
   set training_damage_applied=true,resolution_status='training_elemental_acid_101_native_only'
   where lobby_id=p_lobby_id and turn_no=p_expected_turn;
- insert into public.chaotic_preview_3x3_training_damage_events(
-  lobby_id,turn_no,attacker_id,defender_id,attacker_slot,defender_slot,
-  attack_instance_id,catalog_attack_id,base_damage,elemental_bonus_damage,
-  hp_before,hp_after,damage_dealt,duardin_prevented_damage,optional_reveal_pending,effects_fully_resolved
- ) values(p_lobby_id,p_expected_turn,actor,dst.actor_id,src.position,dst.position,
-  attack.attack_instance,'101',10,attack.native_bonus,dst.hp_remaining,after_hp,dst.hp_remaining-after_hp,prevented,false,true)
- returning * into event_row;
  if i.lobby_id is not null then
   update chaotic_internal.duardin_101_intents set settled=true
    where lobby_id=p_lobby_id and turn_no=p_expected_turn;
+ end if;
+ if after_hp=0 and dst.actor_id=any(chaotic_internal.duardin_3x3_defeated_teams(p_lobby_id)) then
+  insert into public.chaotic_preview_3x3_training_outcomes(lobby_id,decided_turn,winner_id,defeated_id)
+   values(p_lobby_id,p_expected_turn,actor,dst.actor_id);
+  update public.chaotic_match_turns set status='finished',updated_at=now()
+   where lobby_id=p_lobby_id;
  end if;
  return event_row;
 end;

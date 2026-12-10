@@ -84,7 +84,7 @@ alter table public.chaotic_preview_3x3_training_outcomes
   (winner_id is not null and defeated_id is not null)
   or (duardin_reflection and winner_id is null and defeated_id is null));
 
-create or replace function chaotic_internal.duardin_105_defeated_teams(p_lobby_id uuid)
+create or replace function chaotic_internal.duardin_3x3_defeated_teams(p_lobby_id uuid)
 returns uuid[] language sql stable security invoker set search_path=''
 as $fn$
  select array(
@@ -94,7 +94,7 @@ as $fn$
   group by h.actor_id having count(*)=3 and bool_and(h.hp_remaining=0)
  )
 $fn$;
-revoke all on function chaotic_internal.duardin_105_defeated_teams(uuid) from public,anon,authenticated;
+revoke all on function chaotic_internal.duardin_3x3_defeated_teams(uuid) from public,anon,authenticated;
 
 create or replace function chaotic_internal.validate_duardin_105_outcome(
  p_outcome public.chaotic_preview_3x3_training_outcomes
@@ -150,7 +150,7 @@ begin
    ))
  ) then raise exception 'Resultado Duardin sem evidência dos dois danos';end if;
 
- defeated_teams:=chaotic_internal.duardin_105_defeated_teams(p_outcome.lobby_id);
+ defeated_teams:=chaotic_internal.duardin_3x3_defeated_teams(p_outcome.lobby_id);
  if cardinality(defeated_teams)=0 then raise exception 'Nenhuma equipe foi eliminada';end if;
  if cardinality(defeated_teams)=1 then
   defeated:=defeated_teams[1];
@@ -421,7 +421,7 @@ begin
     where lobby_id=p_lobby_id and actor_id=w.defender_id and position=w.defender_slot;
   end if;
   if (reaction->>'reflected_damage')::integer>0 then
-   defeated_teams:=chaotic_internal.duardin_105_defeated_teams(p_lobby_id);
+   defeated_teams:=chaotic_internal.duardin_3x3_defeated_teams(p_lobby_id);
   end if;
   reveal_pending:=after_hp<before_hp and coalesce(cardinality(defeated_teams),0)=0;
   update public.chaotic_preview_3x3_attack_spends
