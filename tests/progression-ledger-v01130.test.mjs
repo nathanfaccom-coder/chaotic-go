@@ -32,7 +32,8 @@ function createHarness(rows=[],failure=null){
  vm.runInNewContext(rewardSource,{window,document:doc,Date});
  return {ids,calls:()=>calls,refresh:()=>window.ChaoticOfficialRewards.refresh()};
 }
-const item=(id=who,kind="official_victory",xp=200,coins=50)=>({
+const item=(id=who,kind="official_victory",xp=200,coins=50,receipt=2)=>({
+ id:"00000000-0000-4000-8000-"+String(receipt).padStart(12,"0"),
  player_id:id,award_kind:kind,xp_awarded:xp,coins_awarded:coins,
  awarded_at:"2026-11-06T18:00:00Z",reward_scope:"official_verified_only"
 });
@@ -42,23 +43,32 @@ test("v0.1.130: rewards controls and client module load with DROME",()=>{
  assert.match(boot,/official-rewards\.js\?v=release-133/);
 });
 test("v0.1.130: player sees signed receipts, NOT legacy wallet totals",async()=>{
- const h=createHarness([item(),item(who,"official_participation",70,0)]);
+ const h=createHarness([item(),item(who,"official_participation",70,0,1)]);
  await h.refresh();
  assert.match(h.ids.get("lobby-rewards-summary").textContent,/270 XP e 50 moedas/);
  assert.equal(h.ids.get("lobby-rewards-list").children.length,2);
  assert.match(h.ids.get("lobby-rewards-status").textContent,/não representam o saldo total legado/);
 });
-test("v0.1.130: unknown player, wrong scope or invalid reward is ignored",async()=>{
- const h=createHarness([item("other"),{...item(),reward_scope:"training_only_no_official_victory"},
-  {...item(),xp_awarded:-1},{...item(),award_kind:"forged"}]);
- await h.refresh();
- assert.equal(h.ids.get("lobby-rewards-list").children.length,0);
- assert.match(h.ids.get("lobby-rewards-status").textContent,/Nenhuma recompensa oficial/);
+test("v0.1.130: unknown player, wrong scope or invalid reward fails closed",async()=>{
+ for(const [invalid,expected] of [
+  [item("other","official_victory",200,50,1),/extrato fora de ordem ou inválido/],
+  [{...item(who,"official_victory",200,50,1),reward_scope:"training_only_no_official_victory"},/Não foi possível acessar/],
+  [{...item(who,"official_victory",200,50,1),xp_awarded:-1},/Não foi possível acessar/],
+  [{...item(who,"official_victory",200,50,1),award_kind:"forged"},/Não foi possível acessar/]
+ ]){
+  const h=createHarness([item(),invalid]);
+  await h.refresh();
+  assert.equal(h.ids.get("lobby-rewards-list").children.length,0);
+  assert.equal(h.ids.get("lobby-rewards-summary").textContent,"");
+  assert.match(h.ids.get("lobby-rewards-status").textContent,expected);
+  assert.doesNotMatch(h.ids.get("lobby-rewards-status").textContent,/Nenhuma recompensa oficial/);
+ }
 });
 test("v0.1.130: empty reward ledger never invents XP or coins",async()=>{
  const h=createHarness([]);
  await h.refresh();
- assert.equal(h.ids.get("lobby-rewards-summary").textContent,"");
+ assert.equal(h.ids.get("lobby-rewards-summary").textContent,"Somente os últimos 0 lançamentos: 0 XP e 0 moedas. Limite: 20 lançamentos.");
+ assert.equal(h.ids.get("lobby-rewards-list").children.length,0);
  assert.match(h.ids.get("lobby-rewards-status").textContent,/Treinos 3×3 não geram XP/);
 });
 test("v0.1.130: connection error does not report no rewards",async()=>{

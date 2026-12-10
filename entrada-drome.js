@@ -115,19 +115,33 @@ function carregarDecksParaEscolha(modo) {
     const lista = document.getElementById("lista-decks-drome");
     if (!lista) return;
     const uid = localStorage.getItem("chaoticUID");
-    if (!uid || uid === "null" || uid === "undefined") {
+    // Invalidate pending responses even when authentication is missing.
+    const requestId = (window._dromeDeckRequestId || 0) + 1;
+    window._dromeDeckRequestId = requestId;
+    lista.textContent = "Carregando decks...";
+    // Uma recarga invalida imediatamente o Deck selecionado anteriormente.
+    // Nunca permitir entrada enquanto a nova lista ainda está em trânsito.
+    window.estadoDrome.deckSelecionado = null;
+    window.estadoDrome.deckSelecionadoUid = null;
+    window.estadoDrome.deckSelecionadoModo = null;
+    const enterButton = document.getElementById("btn-jogar-drome");
+    if (enterButton) enterButton.style.display = "none";
+    const warning = document.getElementById("aviso-deck-irregular");
+    if (warning) warning.style.display = "none";
+    if (!uid || uid === "null" || uid === "undefined" ||
+        (window.ChaoticAuthUser?.id && window.ChaoticAuthUser.id !== uid)) {
         lista.textContent = "Entre na sua conta para carregar os Decks.";
         return;
     }
 
     // A request can become stale even when the same list DOM node is reused.
     // Bind its result to the current user, mode and request generation.
-    const requestId = (window._dromeDeckRequestId || 0) + 1;
-    window._dromeDeckRequestId = requestId;
+
     const isCurrent = () => window._dromeDeckRequestId === requestId &&
         document.getElementById("lista-decks-drome") === lista &&
         window.estadoDrome.modo === modo &&
-        localStorage.getItem("chaoticUID") === uid;
+        localStorage.getItem("chaoticUID") === uid &&
+        (!window.ChaoticAuthUser?.id || window.ChaoticAuthUser.id === uid);
 
     _dbGet('jogadores/' + uid + '/decks').then(snapshot => {
         // A delayed request from an older mode must NEVER overwrite the
@@ -167,7 +181,25 @@ function carregarDecksParaEscolha(modo) {
                 div.setAttribute("tabindex", "0");
                 div.setAttribute("aria-label", "Selecionar " + String(deckData.nome || "Deck Sem Nome") + ", slot " + numSlot + (irreg ? ", irregular" : ", pronto"));
                 div.setAttribute("aria-pressed", "false");
-                const ativarDeck = () => selecionarDeckDrome(deckData, numSlot, irreg, div);
+                const ativarDeck = () => {
+                    // Uma lista renderizada para a conta anterior não pode ser
+                    // selecionada após logout/troca de usuário ou modo.
+                    if (!isCurrent() ||
+                        (window.ChaoticAuthUser?.id && window.ChaoticAuthUser.id !== uid)) {
+                        window.estadoDrome.deckSelecionado = null;
+                        const btn = document.getElementById("btn-jogar-drome");
+                        if (btn) btn.style.display = "none";
+                        lista.textContent = "A conta ou o modo mudou. Recarregue seus Decks.";
+                        const retry = document.createElement("button");
+                        retry.type = "button";
+                        retry.textContent = "↻ Recarregar Decks";
+                        retry.style.cssText = "display:block;min-height:44px;width:100%;margin-top:12px;";
+                        retry.onclick = () => carregarDecksParaEscolha(window.estadoDrome.modo);
+                        lista.appendChild(retry);
+                        return;
+                    }
+                    selecionarDeckDrome(deckData, numSlot, irreg, div);
+                };
                 div.onclick = ativarDeck;
                 div.onkeydown = event => {
                     if (event.key === "Enter" || event.key === " ") {
@@ -227,6 +259,43 @@ function verificarIrregularidadeDeck(deck, modo) {
             (typeof item !== "object" || Object.keys(item).length > 0)
         );
     }
+    // Firebase objects may contain sparse numeric indices, but arbitrary keys
+    // must never be counted as legal battle slots. Reject malformed loadouts
+    // instead of silently accepting them as complete.
+    function validSlots(value, limit, physicalLimit = limit) {
+        // Legacy 3x3 creature formations can contain empty slots within the six-position board.
+        // Occupied-card count is checked separately; preserve those saved formations.
+        if (!value || typeof value !== "object" || Array.isArray(value) && value.length > physicalLimit) return false;
+        const keys = Object.keys(value);
+        return keys.every(key => /^(0|[1-9][0-9]*)$/.test(key) &&
+            Number.isSafeInteger(Number(key)) && Number(key) < physicalLimit);
+    }
+    const collections = [
+        ["Criaturas", deck.criaturas, required],
+        ["Ataques", deck.ataques, 20],
+        ["Locais", deck.locais, 10],
+        ["Equipamentos", deck.equipamentos ?? deck.equips, required],
+        ["Mugics", deck.mugics ?? deck.mugic, required]
+    ];
+    for (const [label, slots, limit] of collections) {
+        if (slots != null && !validSlots(slots, limit, label === "Criaturas" ? 6 : limit)) {
+            problems.push(label + ": posições inválidas");
+            continue;
+        }
+        // Keep complete legacy card objects readable; reject only values
+        // that cannot represent any card reference (booleans, arrays,
+        // non-finite numbers, empty objects or blank identifiers).
+        if (slots && typeof slots === "object") {
+            const malformed = Object.values(slots).some(ref => {
+                if (ref === null || ref === undefined || ref === "") return false;
+                if (typeof ref === "string") return !ref.trim();
+                if (typeof ref === "number") return !Number.isSafeInteger(ref) || ref < 0;
+                if (typeof ref === "object") return Array.isArray(ref) || Object.keys(ref).length === 0;
+                return true;
+            });
+            if (malformed) problems.push(label + ": referência de carta inválida");
+        }
+    }
     const attacks = occupied(deck.ataques).length;
     const locations = occupied(deck.locais).length;
     const creatures = occupied(deck.criaturas).length;
@@ -274,11 +343,42 @@ function selecionarDeckDrome(deckData, numSlot, irreg, divEl) {
     }
 }
 
+// Firebase can serialize identical saved objects with different key insertion order.
+// Compare their contents, not their JSON property order. Arrays remain ordered
+// because creature/attack positions are meaningful for the selected Deck.
+function _dromeSameSavedDeck(left, right) {
+    function equal(a, b, depth) {
+        if (Object.is(a, b)) return true;
+        if (depth > 32 || !a || !b || typeof a !== 'object' ||
+            typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b)) return false;
+        const keysA = Object.keys(a);
+        const keysB = Object.keys(b);
+        if (keysA.length !== keysB.length) return false;
+        if (Array.isArray(a)) {
+            if (a.length !== b.length) return false;
+            // Saved Firebase arrays can carry additional enumerable properties.
+            // Compare ALL keys as well as their values: otherwise a changed
+            // loadout could pass the pre-entry revalidation unnoticed.
+            for (const key of keysA) {
+                if (!Object.prototype.hasOwnProperty.call(b, key) ||
+                    !equal(a[key], b[key], depth + 1)) return false;
+            }
+            return true;
+        }
+        for (const key of keysA) {
+            if (!Object.prototype.hasOwnProperty.call(b, key) || !equal(a[key], b[key], depth + 1)) return false;
+        }
+        return true;
+    }
+    return equal(left, right, 0);
+}
+
 window.confirmarEntradaDrome = async function() {
     const selected = window.estadoDrome.deckSelecionado;
     if (!selected) return;
     const currentUid = localStorage.getItem('chaoticUID');
     if (!currentUid || currentUid === 'null' || currentUid === 'undefined' ||
+        (window.ChaoticAuthUser?.id && window.ChaoticAuthUser.id !== currentUid) ||
         currentUid !== window.estadoDrome.deckSelecionadoUid ||
         window.estadoDrome.modo !== window.estadoDrome.deckSelecionadoModo) {
         window.estadoDrome.deckSelecionado = null;
@@ -305,21 +405,8 @@ window.confirmarEntradaDrome = async function() {
         if (btn) btn.style.display = "none";
         return;
     }
-    // Não iniciar matchmaking Firebase nesta prévia: o backend online
-    // ainda não foi portado. Preservamos a lógica abaixo para reativá-la
-    // quando salas, transações e presença estiverem protegidas no servidor.
-    if (window.CHAOTIC_MULTIPLAYER_ENABLED !== true) {
-        const aviso = document.getElementById("aviso-deck-irregular");
-        const texto = document.getElementById("texto-irregularidade");
-        if (aviso && texto) {
-            aviso.style.display = "block";
-            texto.textContent = "Seu deck está salvo. As batalhas online serão ativadas após a migração segura do multiplayer.";
-        }
-        if (typeof window.mostrarMensagemScanner === "function") {
-            window.mostrarMensagemScanner("DECK PRONTO! BATALHAS ONLINE AINDA EM MIGRAÇÃO.");
-        }
-        return;
-    }
+    // Even in preview mode, verify the saved Deck before claiming it is ready.
+    // No matchmaking or rewards are enabled by this check.
     // Cached Deck selection is not proof of an active login.
     // The server must still authenticate every multiplayer action.
     const activeUid = localStorage.getItem("chaoticUID");
@@ -356,10 +443,22 @@ window.confirmarEntradaDrome = async function() {
             window.estadoDrome.modo === entryMode &&
             window.estadoDrome.tipoJogo === entryType &&
             window.estadoDrome.deckSelecionado === selected &&
-            window.CHAOTIC_MULTIPLAYER_ENABLED === true;
-        if (!stillCurrent || !stored || JSON.stringify(stored) !== JSON.stringify(original) ||
+            (!window.ChaoticAuthUser?.id || window.ChaoticAuthUser.id === entryUid);
+        if (!stillCurrent || !stored || !_dromeSameSavedDeck(stored, original) ||
             verificarIrregularidadeDeck(stored, entryMode)) {
             throw new Error('O Deck foi alterado, removido ou a sessão mudou. Selecione novamente.');
+        }
+        if (window.CHAOTIC_MULTIPLAYER_ENABLED !== true) {
+            const aviso = document.getElementById('aviso-deck-irregular');
+            const texto = document.getElementById('texto-irregularidade');
+            if (aviso && texto) {
+                aviso.style.display = 'block';
+                texto.textContent = 'Deck salvo e conferido. Batalhas online ainda em migração; nenhuma recompensa será concedida.';
+            }
+            if (typeof window.mostrarMensagemScanner === 'function') {
+                window.mostrarMensagemScanner('DECK CONFERIDO! BATALHAS ONLINE AINDA EM MIGRAÇÃO.');
+            }
+            return;
         }
         if (entryType === 'online') {
             window.mostrarMensagemScanner("Conectando aos servidores do Drome...");
@@ -371,6 +470,12 @@ window.confirmarEntradaDrome = async function() {
         }
     } catch (error) {
         console.warn('Entrada no Drome interrompida:', error);
+        // A failed asynchronous read may belong to a previous account, mode or
+        // selection. Never clear a newer Deck or overwrite its feedback.
+        if (window.estadoDrome.deckSelecionado !== selected ||
+            localStorage.getItem('chaoticUID') !== entryUid ||
+            window.estadoDrome.modo !== entryMode ||
+            window.estadoDrome.tipoJogo !== entryType) return;
         window.estadoDrome.deckSelecionado = null;
         const aviso = document.getElementById('aviso-deck-irregular');
         const texto = document.getElementById('texto-irregularidade');
@@ -386,6 +491,9 @@ window.confirmarEntradaDrome = async function() {
 };
 
 window.ajustarTabuleiroBatalha = function(modo) {
+    // Avoid hiding or rearranging slots while the battle mode is still loading.
+    // A malformed mode must not crash the mobile battle screen.
+    if (!["1x1", "3x3", "6x6"].includes(modo)) return;
     let opZona = document.querySelector('.lado-oponente .zona-central');
     let jogZona = document.querySelector('.lado-jogador .zona-central');
     // Some mobile/legacy layouts omit slots while their view is mounting.
@@ -418,7 +526,7 @@ window.ajustarTabuleiroBatalha = function(modo) {
         if(jogLinha2) jogLinha2.style.marginTop = "10px"; if(opLinha2) opLinha2.style.marginTop = "10px";
         opMugics.forEach((m, i) => m.style.display = i >= 3 ? "none" : "block");
         jogMugics.forEach((m, i) => m.style.display = i >= 3 ? "none" : "block");
-    } else if (modo.includes("1x1")) {
+    } else if (modo === "1x1") {
         if (opLinha3) opLinha3.style.display = "none"; if (opLinha2) opLinha2.style.display = "none"; if (opLinha1) opLinha1.style.display = "flex";
         if (jogLinha3) jogLinha3.style.display = "none"; if (jogLinha2) jogLinha2.style.display = "none"; if (jogLinha1) jogLinha1.style.display = "flex";
         if(jogLinha1) jogLinha1.style.marginTop = "2px"; if(opLinha1) opLinha1.style.marginTop = "2px";
@@ -432,17 +540,51 @@ window.expandirDeckParaOnline = function(deckIds) {
     
     // 🔥 TRADUTOR FLEXÍVEL: Ele não descarta o array se encontrar um null, ele mantém a posição!
     let expandirArray = (arr) => {
-        if (!arr) return [];
-        // Converte o objeto/array do Firebase em um array real mantendo os índices
-        let lista = Array.isArray(arr) ? arr : Object.values(arr);
-        return lista.map(id => id ? window.inventario.find(c => String(c.id) === String(id)) || null : null);
+        if (!arr || (typeof arr !== "object" && !Array.isArray(arr))) return [];
+        // Firebase may serialize sparse arrays as objects. Rebuild numeric slots
+        // explicitly: Object.values() collapses gaps and can shift battle positions.
+        let lista;
+        if (Array.isArray(arr)) {
+            // Arrays can also arrive from untrusted Firebase data. Do not
+            // expand a pathological array into the battle view.
+            if (arr.length > 256) return [];
+            lista = arr;
+        } else {
+            const keys = Object.keys(arr);
+            if (!keys.every(key => /^(0|[1-9][0-9]*)$/.test(key))) return [];
+            const indices = keys.map(Number);
+            const max = indices.length ? Math.max(...indices) : -1;
+            // Reject pathological/malformed payloads before allocating memory.
+            if (!Number.isSafeInteger(max) || max > 255) return [];
+            lista = Array.from({ length: max + 1 }, (_, i) =>
+                Object.prototype.hasOwnProperty.call(arr, String(i)) ? arr[String(i)] : null
+            );
+        }
+        const inventario = Array.isArray(window.inventario) ? window.inventario : [];
+        return lista.map(saved => {
+            if (saved === null || saved === undefined || saved === "") return null;
+            // Legacy Decks can persist either a card ID or an object holding
+            // its ID. Never trust an embedded card object as authoritative:
+            // resolve the actual owned card from the current inventory.
+            const id = saved && typeof saved === "object" && !Array.isArray(saved)
+                ? saved.id
+                : saved;
+            if ((typeof id !== "string" && typeof id !== "number") ||
+                String(id).trim() === "") return null;
+            const carta = inventario.find(c => c && c.id !== null &&
+                c.id !== undefined && String(c.id) === String(id));
+            // Missing cards stay empty; never shift subsequent creature positions.
+            return carta || null;
+        });
     };
-    
+
     deckExpandido.criaturas_objs = expandirArray(deckIds.criaturas);
-    deckExpandido.equipamentos_objs = expandirArray(deckIds.equipamentos);
+    // Older saved Decks use 'equips'/'mugic'; keep them playable in the
+    // preview without rewriting the player's persisted Deck.
+    deckExpandido.equipamentos_objs = expandirArray(deckIds.equipamentos ?? deckIds.equips);
     deckExpandido.ataques_objs = expandirArray(deckIds.ataques);
     deckExpandido.locais_objs = expandirArray(deckIds.locais);
-    deckExpandido.mugics_objs = expandirArray(deckIds.mugics);
+    deckExpandido.mugics_objs = expandirArray(deckIds.mugics ?? deckIds.mugic);
     
     return deckExpandido;
 };
@@ -849,18 +991,35 @@ window.responderDesafioDrome = async function(resposta, salaId, modo) {
 };
 
 window.voltarMenuDrome = function() {
+    // Leaving Drome invalidates any in-flight Deck lookup. A delayed Firebase
+    // response must not restore a selection after the player exits the lobby.
+    window._dromeDeckRequestId = (window._dromeDeckRequestId || 0) + 1;
     document.getElementById("tela-entrada-drome").style.display = "none";
     document.getElementById("tela-menu").style.display = "flex";
     window.modoMenu = true;
     window.estadoDrome = { tipoJogo:null, modo:null, deckSelecionado:null, amigoDesafiado:null, naFila:false };
 };
 
-window.selecionarTipoJogo = function(tipo) { 
-    window.estadoDrome.tipoJogo = tipo; 
-    renderizarPassoModo(); 
+window.selecionarTipoJogo = function(tipo) {
+    // Reject unexpected routes instead of treating every unknown value as "amigo".
+    if (tipo !== 'online' && tipo !== 'amigo') return;
+    // Switching the matchmaking route invalidates a previously selected Deck.
+    window._dromeDeckRequestId = (window._dromeDeckRequestId || 0) + 1;
+    window.estadoDrome.tipoJogo = tipo;
+    window.estadoDrome.modo = null;
+    window.estadoDrome.deckSelecionado = null;
+    window.estadoDrome.deckSelecionadoUid = null;
+    window.estadoDrome.deckSelecionadoModo = null;
+    renderizarPassoModo();
 };
 
-window.selecionarModo = function(modo) { window.estadoDrome.modo = modo; window.renderizarPassoEscolhaDeck(); };
+window.selecionarModo = function(modo) {
+    // Keep the legacy UI, but never launch a deck fetch for an unsupported mode.
+    if (!['1x1', '3x3', '6x6'].includes(modo) ||
+        !['online', 'amigo'].includes(window.estadoDrome.tipoJogo)) return;
+    window.estadoDrome.modo = modo;
+    window.renderizarPassoEscolhaDeck();
+};
 
 setTimeout(function() {
     if (window._dbOn && window.escutarDesafiosDrome) window.escutarDesafiosDrome();

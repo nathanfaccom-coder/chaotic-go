@@ -52,13 +52,37 @@
         .order("awarded_at",{ascending:false}).order("id",{ascending:false}).limit(20);
       if(request!==serial||$("lobby-rewards-list")!==list||(currentIdentity().playerId!==playerId||currentIdentity().api!==api))return;
       if(error)throw error;
-      const records=(Array.isArray(data)?data:[]).filter(entry=>
-        entry&&entry.player_id===playerId
+      // Reject a malformed or out-of-order first page before displaying official receipts.
+      // Otherwise the initial cursor can skip or duplicate older receipts.
+      // A malformed response is not evidence that the player has no rewards.
+      // Fail closed instead of showing a fictitious empty official ledger.
+      if(!Array.isArray(data))throw new Error("Invalid official ledger response");
+      const rawPage=data;
+      const validCursorRow=entry=>entry && typeof entry.id==="string" &&
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(entry.id) &&
+        typeof entry.awarded_at==="string" &&
+        Number.isFinite(Date.parse(entry.awarded_at)) && entry.player_id===playerId;
+      const orderedFirstPage=rawPage.every((entry,index)=>
+        validCursorRow(entry) && (index===0 ||
+          entry.awarded_at < rawPage[index-1].awarded_at ||
+          (entry.awarded_at===rawPage[index-1].awarded_at && entry.id < rawPage[index-1].id)));
+      if(!orderedFirstPage){
+        status.textContent="O servidor retornou um extrato fora de ordem ou inválido. Atualize para tentar novamente.";
+        return;
+      }
+      // A ledger row outside the authenticated, official-only scope is a
+      // protocol failure, not a receipt to quietly omit from the history.
+      // Fail closed before rendering totals or paginating.
+      const validOfficialReceipt=entry=>entry&&entry.player_id===playerId
         &&entry.reward_scope==="official_verified_only"
         &&["official_victory","official_participation"].includes(entry.award_kind)
         &&[entry.xp_awarded,entry.coins_awarded].every(n=>
-           Number.isSafeInteger(n)&&n>=0&&n<=10000)
-        &&(entry.xp_awarded>0||entry.coins_awarded>0));
+          Number.isSafeInteger(n)&&n>=0&&n<=10000)
+        &&(entry.xp_awarded>0||entry.coins_awarded>0);
+      if(!rawPage.every(validOfficialReceipt)){
+        throw new Error("Invalid official receipt payload");
+      }
+      const records=rawPage;
       // Read the authoritative ALL-TIME balance independently of the last
       // 20 receipts. A stale RPC can never repaint a newer DROME screen.
       if(typeof api.rpc==="function"){
@@ -144,16 +168,25 @@
           provenance.remove();return;
         }
         if(matchesError)throw matchesError;
-        const safe=(Array.isArray(matches)?matches:[]).filter(m=>
-          m&&(m.host_id===playerId||m.guest_id===playerId)
-          &&["1x1","3x3","6x6"].includes(m.mode));
+        // Do not interpret a malformed server response as an empty official history.
+        // In particular, never display another player's results if a client
+        // adapter or server filter returns unexpected records.
+        if(!Array.isArray(matches))throw new Error("Invalid official match response");
+        if(matches.some(m=>!m || typeof m.id!=="string" ||
+          !(m.host_id===playerId||m.guest_id===playerId) ||
+          !["1x1","3x3","6x6"].includes(m.mode))) {
+          throw new Error("Official match response outside authenticated scope");
+        }
+        const safe=matches;
         provenanceStatus.textContent=safe.length
           ?"Últimos "+safe.length+" registro(s); pendentes não contam como vitórias."
           :"Nenhuma partida oficial registrada pelo motor.";
         for(const m of safe){
           const verified=m.result_state==="verified"
             &&m.verification_source==="official_engine_v1"
-            &&m.verified_at&&[m.host_id,m.guest_id].includes(m.winner_id);
+            &&typeof m.verified_at==="string"
+            &&Number.isFinite(Date.parse(m.verified_at))
+            &&[m.host_id,m.guest_id].includes(m.winner_id);
           const label=verified?(m.winner_id===playerId?"Vitória verificada":"Derrota verificada")
             :"Pendente de verificação oficial";
           const p=document.createElement("p");
@@ -168,10 +201,10 @@
       }
       }
       if(!records.length){
-        status.textContent="Nenhuma recompensa oficial lançada neste extrato. Treinos 3×3 não geram XP nem moedas oficiais.";
-        return;
+        status.textContent="Nenhuma recompensa oficial válida nesta página. Consulte lançamentos anteriores, se disponíveis. Treinos 3×3 não geram XP nem moedas oficiais.";
+      }else{
+        status.textContent="Lançamentos oficiais registrados no servidor (não representam o saldo total legado).";
       }
-      status.textContent="Lançamentos oficiais registrados no servidor (não representam o saldo total legado).";
       const xp=records.reduce((sum,x)=>sum+x.xp_awarded,0);
       const coins=records.reduce((sum,x)=>sum+x.coins_awarded,0);
       recentSummary="Somente os últimos "+records.length+" lançamentos: "+
@@ -212,33 +245,38 @@
           if(request!==serial||(currentIdentity().playerId!==playerId||currentIdentity().api!==api)
             ||currentIdentity().api!==api||$("lobby-rewards-list")!==list)return;
           if(response.error)throw response.error;
-          const page=Array.isArray(response.data)?response.data:[];
-          const valid=page.filter(entry=>entry&&entry.player_id===playerId
-            &&entry.reward_scope==="official_verified_only"
-            &&["official_victory","official_participation"].includes(entry.award_kind)
-            &&[entry.xp_awarded,entry.coins_awarded].every(n=>
-              Number.isSafeInteger(n)&&n>=0&&n<=10000)
-            &&(entry.xp_awarded>0||entry.coins_awarded>0));
-          // A repeated row must never be rendered twice, even when the server
-          // returns an overlapping page during a mobile reconnect.
-          for(const entry of valid){
-            if(!entry.id||seenReceiptIds.has(entry.id))continue;
-            seenReceiptIds.add(entry.id);
-            appendReceipt(entry);
-          }
-          if(page.length){
-            const next=page[page.length-1];
-            if(typeof next.id==="string" && next.id.length>0 &&
-              typeof next.awarded_at==="string" && next.awarded_at.length>0){
-              cursor=next;
+          // Never silently treat a malformed server response as an empty page.
+          // Preserve the current cursor and let the player retry safely.
+          if(!Array.isArray(response.data))throw new Error("Invalid ledger page");
+          const page=response.data;
+          if(!page.every(validOfficialReceipt))throw new Error("Invalid official ledger page payload");
+          const valid=page;
+          // Validate the entire raw page before displaying any receipts.
+          // A stale adapter can ignore the cursor and return a mixed page;
+          // never present those records as older verified history.
+          const isOlder=(entry,previous)=>validCursorRow(entry) && validCursorRow(previous) &&
+            (entry.awarded_at < previous.awarded_at ||
+              (entry.awarded_at === previous.awarded_at && entry.id < previous.id));
+          const ordered=page.every((entry,index)=>
+            isOlder(entry,index===0?cursor:page[index-1]));
+          if(page.length && !ordered){
+            more.remove();
+            status.textContent="Histórico interrompido: o servidor retornou lançamentos repetidos ou fora de ordem. Atualize o extrato para tentar novamente.";
+          }else{
+            // Deduplicate even if the same receipt was already shown in a prior page.
+            for(const entry of valid){
+              if(!entry.id||seenReceiptIds.has(entry.id))continue;
+              seenReceiptIds.add(entry.id);
+              appendReceipt(entry);
+            }
+            if(page.length){
+              cursor=page[page.length-1];
               if(page.length===20){
                 more.textContent="Carregar lançamentos anteriores";
                 if(!more.isConnected)list.appendChild(more);
               }else more.remove();
-            }else{
-              more.textContent="Cursor inválido — tentar novamente";
-            }
-          }else more.remove();
+            }else more.remove();
+          }
         }catch(_error){
           if(request===serial&&currentIdentity().playerId===playerId&&currentIdentity().api===api){
             more.textContent="Falha na consulta — tentar novamente";
@@ -255,7 +293,8 @@
           " · +"+format(entry.xp_awarded)+" XP · +"+format(entry.coins_awarded)+" moedas · "+when;
         list.appendChild(div);
       }
-      if(records.length===20)list.appendChild(more);
+      // Page availability depends on raw server rows, not only display-valid rows.
+      if(Array.isArray(data)&&data.length===20&&cursor?.id&&cursor?.awarded_at)list.appendChild(more);
     }catch(_error){
       if(request!==serial||$("lobby-rewards-list")!==list||(currentIdentity().playerId!==playerId||currentIdentity().api!==api))return;
       status.textContent="Não foi possível acessar o extrato. Confira sua conexão e tente novamente.";

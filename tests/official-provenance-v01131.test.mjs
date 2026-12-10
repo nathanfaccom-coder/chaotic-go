@@ -13,7 +13,7 @@ function element(id){
   appendChild(el){this.children.push(el);}
  };
 }
-const entry=(id=me)=>({player_id:id,award_kind:"official_victory",
+const entry=(id=me)=>({id:"00000000-0000-4000-8000-000000000001",player_id:id,award_kind:"official_victory",
  xp_awarded:120,coins_awarded:30,
  awarded_at:"2026-11-11T13:00:00Z",reward_scope:"official_verified_only"});
 function deferred(){
@@ -36,7 +36,8 @@ function fixture({receipts=[],totals=null,totalsError=null,defer=false}={}){
     insert(){writes++;throw Error("Unexpected mutation");}
    };
   },
-  rpc(name){assert.equal(name,"chaotic_my_official_reward_totals");rpcs++;
+  rpc(name){if(name==="chaotic_my_official_career_by_mode")return Promise.resolve({data:null,error:{message:"not mocked"}});
+   assert.equal(name,"chaotic_my_official_reward_totals");rpcs++;
    return defer?held.promise:Promise.resolve({data:[totals],error:totalsError});
   }
  };
