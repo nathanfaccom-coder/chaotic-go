@@ -90,13 +90,18 @@ create table public.chaotic_preview_duardin_1x1_reactions (
  attack_instance_id text not null,
  defender_instance_id text not null,
  raw_damage integer not null check(raw_damage between 1 and 1500),
- choice text check(choice in ('duardin_proteger','pass','unavailable')),
+ reflect_available boolean not null,
+ awaiting_reflection boolean not null default false,
+ choice text check(choice in ('duardin_proteger','duardin_refletir','pass','unavailable')),
+ reflected_choice text check(reflected_choice in ('duardin_proteger','pass','unavailable')),
  receipt jsonb,
  primary key(lobby_id,turn_no),
  foreign key(lobby_id,turn_no)
   references public.chaotic_preview_individual_damage(lobby_id,turn_no) on delete cascade,
  check(attacker_id<>defender_id),
- check((choice is null)=(receipt is null))
+ check((choice is null)=(receipt is null)),
+ check(not awaiting_reflection or (receipt is null and reflect_available)),
+ check((reflected_choice is not null)=(choice is not distinct from 'duardin_refletir'))
 );
 alter table public.chaotic_preview_duardin_1x1_reactions enable row level security;
 revoke all on public.chaotic_preview_duardin_1x1_reactions from public,anon,authenticated;
@@ -108,6 +113,36 @@ create policy chaotic_duardin_1x1_reaction_members
    and (select auth.uid()) in (m.host_id,m.guest_id))
  );
 
+create table chaotic_internal.duardin_1x1_reflections (
+ lobby_id uuid not null,
+ turn_no integer not null,
+ target_instance_id text not null,
+ raw_damage integer not null check(raw_damage between 2 and 3000),
+ hp_before integer not null check(hp_before between 1 and 550),
+ hp_after integer not null check(hp_after between 0 and 550),
+ prevented boolean not null,
+ primary key(lobby_id,turn_no),
+ foreign key(lobby_id,turn_no)
+  references public.chaotic_preview_duardin_1x1_reactions(lobby_id,turn_no) on delete cascade,
+ check(hp_after=case when prevented then hp_before else greatest(0,hp_before-raw_damage) end)
+);
+
+create table chaotic_internal.duardin_1x1_outcomes (
+ lobby_id uuid primary key,
+ turn_no integer not null,
+ attacker_knocked_out boolean not null,
+ defender_knocked_out boolean not null,
+ winner_id uuid references auth.users(id),
+ foreign key(lobby_id,turn_no)
+  references public.chaotic_preview_duardin_1x1_reactions(lobby_id,turn_no) on delete cascade,
+ check(attacker_knocked_out or defender_knocked_out),
+ check((winner_id is null)=(attacker_knocked_out and defender_knocked_out))
+);
+alter table chaotic_internal.duardin_1x1_reflections enable row level security;
+alter table chaotic_internal.duardin_1x1_outcomes enable row level security;
+revoke all on chaotic_internal.duardin_1x1_reflections,chaotic_internal.duardin_1x1_outcomes
+ from public,anon,authenticated;
+
 create function chaotic_internal.guard_duardin_1x1_pending_turn()
 returns trigger language plpgsql security definer set search_path=''
 as $fn$
@@ -115,7 +150,7 @@ begin
  if new.turn_no is distinct from old.turn_no and exists(
   select 1 from public.chaotic_preview_duardin_1x1_reactions
    where lobby_id=old.lobby_id and turn_no=old.turn_no and receipt is null
- ) then raise exception 'Aguarde a escolha de proteção do Duardin';end if;
+ ) then raise exception 'Aguarde a escolha do Duardin';end if;
  return new;
 end;
 $fn$;
@@ -124,7 +159,51 @@ create trigger chaotic_guard_duardin_1x1_pending_turn
  before update of turn_no on public.chaotic_match_turns
  for each row execute function chaotic_internal.guard_duardin_1x1_pending_turn();
 
--- Both RPCs run the exact same payment, target and Burst checks in the original function.
+create function chaotic_internal.duardin_1x1_wallet(p_unit public.chaotic_preview_hp_wallets)
+returns public.chaotic_preview_mugic_token_wallets language plpgsql security invoker set search_path=''
+as $fn$
+declare
+ loadout public.chaotic_preview_loadouts;
+ tokens public.chaotic_preview_mugic_token_wallets;
+begin
+ select * into strict loadout from public.chaotic_preview_loadouts
+ where lobby_id=p_unit.lobby_id and actor_id=p_unit.actor_id;
+ if loadout.creature_name<>'Duardin' then return null;end if;
+ if loadout.card_instance_id is distinct from p_unit.creature_instance_id
+  or lower(btrim(loadout.tribe)) is distinct from 'azul'
+  or not exists(select 1 from chaotic_internal.duardin_1x1_identity i
+     where i.lobby_id=p_unit.lobby_id and i.actor_id=p_unit.actor_id
+     and i.creature_instance_id=p_unit.creature_instance_id and i.dna=loadout.stats)
+ then raise exception 'Identidade e DNA do Duardin 1x1 indisponíveis';end if;
+ select * into tokens from public.chaotic_preview_mugic_token_wallets
+ where lobby_id=p_unit.lobby_id and actor_id=p_unit.actor_id for update;
+ if not found or tokens.creature_instance_id is distinct from p_unit.creature_instance_id
+  or tokens.creature_name<>'Duardin' or tokens.starting_tokens<>2
+ then raise exception 'Carteira de fichas não corresponde ao Duardin';end if;
+ return tokens;
+end;
+$fn$;
+revoke all on function chaotic_internal.duardin_1x1_wallet(public.chaotic_preview_hp_wallets)
+ from public,anon,authenticated;
+
+-- Reserve affordability without consuming the tokens while the other player chooses.
+create function chaotic_internal.guard_duardin_1x1_reflection_tokens()
+returns trigger language plpgsql security definer set search_path=''
+as $fn$
+begin
+ if exists(select 1 from public.chaotic_preview_duardin_1x1_reactions
+     where lobby_id=old.lobby_id and defender_id=old.actor_id and awaiting_reflection)
+ then raise exception 'Duas fichas estão reservadas para a reflexão de Duardin';end if;
+ return new;
+end;
+$fn$;
+revoke all on function chaotic_internal.guard_duardin_1x1_reflection_tokens() from public,anon,authenticated;
+create trigger chaotic_guard_duardin_1x1_reflection_tokens
+ before update of remaining_tokens on public.chaotic_preview_mugic_token_wallets
+ for each row when (old.creature_name='Duardin' and new.remaining_tokens<2)
+ execute function chaotic_internal.guard_duardin_1x1_reflection_tokens();
+
+-- All RPCs run the exact same payment, target and Burst checks in the original function.
 -- Refuse to install if those checks have changed since this pilot was reviewed.
 do $install$
 declare
@@ -135,13 +214,19 @@ begin
  end if;
  native_sql:=replace(native_sql,
   'public.chaotic_apply_preview_hp_projection(p_lobby_id uuid, p_expected_turn integer)',
-  'chaotic_internal.settle_duardin_1x1(p_lobby_id uuid, p_expected_turn integer, p_choice text)');
+  'chaotic_internal.settle_duardin_1x1(p_lobby_id uuid, p_expected_turn integer, p_choice text, p_reflected boolean)');
  native_sql:=replace(native_sql,' actor uuid:=auth.uid();',$code$
  caller uuid:=auth.uid();
  actor uuid;
  reply jsonb;
  effective_damage integer;
  token_wallet public.chaotic_preview_mugic_token_wallets;
+ reflected_wallet public.chaotic_preview_mugic_token_wallets;
+ reflected_damage integer;
+ attacker_after integer;
+ reflected_prevented boolean;
+ outcome text;
+ winner uuid;
  reaction public.chaotic_preview_duardin_1x1_reactions;$code$);
  native_sql:=replace(native_sql,' if actor is null then',$code$ if caller is null then$code$);
  native_sql:=replace(native_sql,$old$
@@ -153,15 +238,24 @@ begin
  select * into reaction from public.chaotic_preview_duardin_1x1_reactions
   where lobby_id=p_lobby_id and turn_no=p_expected_turn;
  if found then
-  if caller is distinct from (case when p_choice is null then reaction.attacker_id else reaction.defender_id end)
+  if caller is distinct from (case when p_choice is null or p_reflected then reaction.attacker_id else reaction.defender_id end)
   then raise exception 'Jogador sem prioridade para esta reação Duardin';end if;
   if reaction.receipt is not null then
-   if p_choice is not null and p_choice is distinct from reaction.choice
+   if p_choice is not null and p_choice is distinct from
+    (case when p_reflected then reaction.reflected_choice else reaction.choice end)
    then raise exception 'Escolha do Duardin já liquidada';end if;
    return reaction.receipt;
   end if;
  elsif p_choice is not null then
   raise exception 'Nenhuma reação Duardin pendente';
+ end if;
+ if p_reflected and not coalesce(reaction.awaiting_reflection,false) then
+  raise exception 'Nenhuma proteção contra reflexão pendente';
+ end if;
+ if reaction.awaiting_reflection and not p_reflected then
+  if p_choice is not null and p_choice<>'duardin_refletir'
+  then raise exception 'A reflexão do Duardin já foi escolhida';end if;
+  -- Validate the active match, payment, identities and HP again before replying.
  end if;
  actor:=m.current_player;
  if m.status<>'active' or m.turn_no<>p_expected_turn
@@ -177,34 +271,73 @@ begin
     or reaction.defender_instance_id is distinct from dmg.defender_instance_id
     or reaction.raw_damage is distinct from dmg.preview_subtotal)
  then raise exception 'Dano de treino diverge da reação Duardin';end if;
- if effective_damage>0 and (reaction.lobby_id is not null or exists(
-  select 1 from public.chaotic_preview_loadouts u where u.lobby_id=p_lobby_id
-   and u.actor_id=dmg.defender_id and u.creature_name='Duardin'
- )) then
-  if not exists(select 1 from chaotic_internal.duardin_1x1_identity d
-    join public.chaotic_preview_loadouts u using(lobby_id,actor_id)
-    where d.lobby_id=p_lobby_id and d.actor_id=dmg.defender_id
-    and d.creature_instance_id=unit_d.creature_instance_id and d.creature_instance_id=u.card_instance_id
-    and d.dna=u.stats and u.creature_name='Duardin' and lower(btrim(u.tribe))='azul')
-  then raise exception 'Identidade e DNA do Duardin 1x1 indisponíveis';end if;
-  select * into token_wallet from public.chaotic_preview_mugic_token_wallets
-   where lobby_id=p_lobby_id and actor_id=dmg.defender_id for update;
-  if not found or token_wallet.creature_instance_id is distinct from unit_d.creature_instance_id
-   or token_wallet.creature_name<>'Duardin' or token_wallet.starting_tokens<>2
-  then raise exception 'Carteira de fichas não corresponde ao Duardin';end if;
-  -- An open window still needs an explicit response if another effect spends its last token.
-  if p_choice is null and (reaction.lobby_id is not null or token_wallet.remaining_tokens>0) then
-   reply:=pg_catalog.jsonb_build_object('status','awaiting_choice','turn_no',p_expected_turn,
-    'defender_id',dmg.defender_id,'raw_damage',dmg.preview_subtotal);
-  end if;
+ if effective_damage>0 then
+  token_wallet:=chaotic_internal.duardin_1x1_wallet(unit_d);
+ end if;
+ if reaction.lobby_id is not null and token_wallet.lobby_id is null then
+  raise exception 'Defensor não corresponde ao Duardin da reação';
+ end if;
+ if token_wallet.lobby_id is not null then
   if reaction.lobby_id is null then
    insert into public.chaotic_preview_duardin_1x1_reactions
-    (lobby_id,turn_no,attacker_id,defender_id,attack_instance_id,defender_instance_id,raw_damage)
+    (lobby_id,turn_no,attacker_id,defender_id,attack_instance_id,defender_instance_id,raw_damage,reflect_available)
    values(p_lobby_id,p_expected_turn,actor,dmg.defender_id,dmg.attack_instance_id,
-     dmg.defender_instance_id,dmg.preview_subtotal) returning * into reaction;
+     dmg.defender_instance_id,dmg.preview_subtotal,token_wallet.remaining_tokens>=2)
+   returning * into reaction;
+  elsif reaction.awaiting_reflection and not p_reflected then
+   return pg_catalog.jsonb_build_object('status','awaiting_reflection','turn_no',p_expected_turn,
+    'attacker_id',actor,'raw_damage',dmg.preview_subtotal*2);
+  elsif p_choice is null then
+   -- A retransmission cannot decline a previously opened choice.
+   return pg_catalog.jsonb_build_object('status','awaiting_choice','turn_no',p_expected_turn,
+    'defender_id',dmg.defender_id,'raw_damage',dmg.preview_subtotal,
+    'reflect_available',reaction.reflect_available);
   end if;
-  if reply is not null then return reply;end if;
-  if p_choice='duardin_proteger' then
+
+  if p_choice is null and token_wallet.remaining_tokens>0 then
+   return pg_catalog.jsonb_build_object('status','awaiting_choice','turn_no',p_expected_turn,
+    'defender_id',dmg.defender_id,'raw_damage',dmg.preview_subtotal,
+    'reflect_available',reaction.reflect_available);
+  end if;
+
+  if p_reflected or p_choice='duardin_refletir' then
+   if token_wallet.remaining_tokens<2 then raise exception 'Duardin sem fichas para reflexão';end if;
+   reflected_damage:=dmg.preview_subtotal*2;
+   reflected_wallet:=chaotic_internal.duardin_1x1_wallet(unit_a);
+   if not p_reflected and reflected_wallet.remaining_tokens>0 then
+    update public.chaotic_preview_duardin_1x1_reactions
+     set awaiting_reflection=true,reflect_available=true
+     where lobby_id=p_lobby_id and turn_no=p_expected_turn;
+    return pg_catalog.jsonb_build_object('status','awaiting_reflection','turn_no',p_expected_turn,
+     'attacker_id',actor,'raw_damage',reflected_damage);
+   end if;
+
+   reflected_prevented:=p_reflected and p_choice='duardin_proteger';
+   if reflected_prevented and coalesce(reflected_wallet.remaining_tokens,0)<1
+   then raise exception 'Duardin sem fichas para proteção contra reflexão';end if;
+   if reflected_prevented then
+    update public.chaotic_preview_mugic_token_wallets
+     set remaining_tokens=remaining_tokens-1,updated_at=now()
+     where lobby_id=p_lobby_id and actor_id=actor;
+   end if;
+   -- Allow the reserved debit inside this transaction. A failed write restores the reservation.
+   if p_reflected then
+    update public.chaotic_preview_duardin_1x1_reactions set awaiting_reflection=false
+     where lobby_id=p_lobby_id and turn_no=p_expected_turn;
+   end if;
+   update public.chaotic_preview_mugic_token_wallets
+    set remaining_tokens=remaining_tokens-2,updated_at=now()
+    where lobby_id=p_lobby_id and actor_id=dmg.defender_id;
+   attacker_after:=case when reflected_prevented then unit_a.hp_remaining
+                       else greatest(0,unit_a.hp_remaining-reflected_damage) end;
+   update public.chaotic_preview_hp_wallets
+    set hp_remaining=attacker_after,projected_hits=projected_hits+(attacker_after<hp_remaining)::integer
+    where lobby_id=p_lobby_id and actor_id=actor;
+   insert into chaotic_internal.duardin_1x1_reflections
+    (lobby_id,turn_no,target_instance_id,raw_damage,hp_before,hp_after,prevented)
+   values(p_lobby_id,p_expected_turn,unit_a.creature_instance_id,reflected_damage,
+    unit_a.hp_remaining,attacker_after,reflected_prevented);
+  elsif p_choice='duardin_proteger' then
    if token_wallet.remaining_tokens<1 then raise exception 'Duardin sem fichas para proteção';end if;
    update public.chaotic_preview_mugic_token_wallets
     set remaining_tokens=remaining_tokens-1,updated_at=now()
@@ -223,10 +356,26 @@ begin
 end;
 $old$,$new$
  if reaction.lobby_id is not null then
+  if remaining=0 or attacker_after=0 then
+   outcome:=case when remaining=0 and attacker_after=0 then 'draw'
+     when remaining=0 then 'attacker_won' else 'defender_won' end;
+   winner:=case outcome when 'attacker_won' then actor when 'defender_won' then dmg.defender_id end;
+   insert into chaotic_internal.duardin_1x1_outcomes
+    (lobby_id,turn_no,attacker_knocked_out,defender_knocked_out,winner_id)
+   values(p_lobby_id,p_expected_turn,coalesce(attacker_after=0,false),remaining=0,winner);
+   update public.chaotic_match_turns set status='finished',updated_at=now() where lobby_id=p_lobby_id;
+  end if;
   reply:=reply||pg_catalog.jsonb_build_object('status','settled',
-   'duardin_prevented_damage',dmg.preview_subtotal-effective_damage);
+   'duardin_prevented_damage',dmg.preview_subtotal-effective_damage,
+   'reflected_raw_damage',coalesce(reflected_damage,0),
+   'reflected_prevented_damage',case when reflected_prevented then reflected_damage else 0 end,
+   'attacker_hp_before',unit_a.hp_remaining,'attacker_hp_after',coalesce(attacker_after,unit_a.hp_remaining),
+   'attacker_knocked_out',coalesce(attacker_after=0,false),'defender_knocked_out',remaining=0,
+   'training_outcome',outcome,'training_winner_id',winner);
   update public.chaotic_preview_duardin_1x1_reactions
-   set choice=coalesce(p_choice,'unavailable'),receipt=reply
+   set choice=case when reflected_damage is not null then 'duardin_refletir' else coalesce(p_choice,'unavailable') end,
+       reflected_choice=case when reflected_damage is not null then case when p_reflected then p_choice else 'unavailable' end end,
+       receipt=reply
    where lobby_id=p_lobby_id and turn_no=p_expected_turn;
  end if;
  return reply;
@@ -235,12 +384,12 @@ $new$);
  execute native_sql;
 end;
 $install$;
-revoke all on function chaotic_internal.settle_duardin_1x1(uuid,integer,text) from public,anon,authenticated;
+revoke all on function chaotic_internal.settle_duardin_1x1(uuid,integer,text,boolean) from public,anon,authenticated;
 
 create or replace function public.chaotic_apply_preview_hp_projection(p_lobby_id uuid,p_expected_turn integer)
 returns jsonb language sql security definer set search_path=''
 as $fn$
- select chaotic_internal.settle_duardin_1x1(p_lobby_id,p_expected_turn,null)
+ select chaotic_internal.settle_duardin_1x1(p_lobby_id,p_expected_turn,null,false)
 $fn$;
 revoke all on function public.chaotic_apply_preview_hp_projection(uuid,integer) from public,anon,authenticated;
 grant execute on function public.chaotic_apply_preview_hp_projection(uuid,integer) to authenticated;
@@ -249,14 +398,29 @@ create function public.chaotic_respond_preview_duardin_1x1(p_lobby_id uuid,p_exp
 returns jsonb language plpgsql security definer set search_path=''
 as $fn$
 begin
- if p_choice is null or p_choice not in ('duardin_proteger','pass') then
-  raise exception 'Escolha de proteção do Duardin inválida';
+ if p_choice is null or p_choice not in ('duardin_proteger','duardin_refletir','pass') then
+  raise exception 'Escolha do Duardin inválida';
  end if;
- return chaotic_internal.settle_duardin_1x1(p_lobby_id,p_expected_turn,p_choice);
+ return chaotic_internal.settle_duardin_1x1(p_lobby_id,p_expected_turn,p_choice,false);
 end;
 $fn$;
 revoke all on function public.chaotic_respond_preview_duardin_1x1(uuid,integer,text) from public,anon,authenticated;
 grant execute on function public.chaotic_respond_preview_duardin_1x1(uuid,integer,text) to authenticated;
+
+create function public.chaotic_respond_preview_duardin_1x1_reflection(
+ p_lobby_id uuid,p_expected_turn integer,p_choice text
+) returns jsonb language plpgsql security definer set search_path=''
+as $fn$
+begin
+ if p_choice is null or p_choice not in ('duardin_proteger','pass') then
+  raise exception 'Escolha contra reflexão do Duardin inválida';
+ end if;
+ return chaotic_internal.settle_duardin_1x1(p_lobby_id,p_expected_turn,p_choice,true);
+end;
+$fn$;
+revoke all on function public.chaotic_respond_preview_duardin_1x1_reflection(uuid,integer,text)
+ from public,anon,authenticated;
+grant execute on function public.chaotic_respond_preview_duardin_1x1_reflection(uuid,integer,text) to authenticated;
 
 alter publication supabase_realtime add table public.chaotic_preview_duardin_1x1_reactions;
 commit;

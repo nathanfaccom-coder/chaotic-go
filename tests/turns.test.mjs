@@ -1639,23 +1639,37 @@ function browser(actor,client=makeClient(actor),duardin1x1=false) {
   el.crossBoardContact=context.window.chaoticPreviewContact;
   return el;
 }
-test("1x1 Duardin waits for the defender's optional protection and refreshes the HP panel",async()=>{
+test("1x1 Duardin shows each optional reaction to the player with priority",async()=>{
   const hostId="duardin-1x1-host",guestId="duardin-1x1-guest";
-  const client=makeClient(guestId),baseFrom=client.from,baseRpc=client.rpc;
   let reaction=null;
   const responses=[];
-  client.from=table=>table==="chaotic_preview_duardin_1x1_reactions"?{
-    select(){return this;},
-    eq(key,value){if(key==="lobby_id")this.lobbyId=value;else this.turn=value;return this;},
-    async limit(){return {data:reaction?.lobby_id===this.lobbyId&&reaction?.turn_no===this.turn?[{...reaction}]:[],error:null};}
-  }:baseFrom(table);
-  client.rpc=async(method,args)=>{
-    if(method!=="chaotic_respond_preview_duardin_1x1")return baseRpc(method,args);
-    responses.push({...args});
-    reaction={...reaction,choice:args.p_choice};
-    return {data:{hp_before:70,hp_after:70,duardin_prevented_damage:75},error:null};
-  };
-  const host=browser(hostId),guest=browser(guestId,client,true);
+  function stagedClient(actor){
+    const client=makeClient(actor),baseFrom=client.from,baseRpc=client.rpc;
+    client.from=table=>table==="chaotic_preview_duardin_1x1_reactions"?{
+      select(){return this;},
+      eq(key,value){if(key==="lobby_id")this.lobbyId=value;else this.turn=value;return this;},
+      async limit(){return {data:reaction?.lobby_id===this.lobbyId&&reaction?.turn_no===this.turn?[{...reaction}]:[],error:null};}
+    }:baseFrom(table);
+    client.rpc=async(method,args)=>{
+      if(!method.startsWith("chaotic_respond_preview_duardin_1x1"))return baseRpc(method,args);
+      responses.push({actor,method,...args});
+      if(args.p_choice==="duardin_refletir"){
+        reaction={...reaction,awaiting_reflection:true};
+        return {data:{status:"awaiting_reflection"},error:null};
+      }
+      const receipt=method.endsWith("_reflection")
+        ?{hp_before:70,hp_after:0,reflected_raw_damage:150,reflected_prevented_damage:150,
+          training_outcome:"attacker_won",training_winner_id:hostId}
+        :{hp_before:70,hp_after:70,duardin_prevented_damage:75};
+      reaction={...reaction,choice:method.endsWith("_reflection")?"duardin_refletir":args.p_choice,
+        awaiting_reflection:false,receipt};
+      if(receipt.training_outcome)matches.get(reaction.lobby_id).status="finished";
+      return {data:receipt,error:null};
+    };
+    return client;
+  }
+  const host=browser(hostId,stagedClient(hostId),true);
+  const guest=browser(guestId,stagedClient(guestId),true);
   host("lobby-select-mode").value="1x1";
   await host("lobby-create-btn").onclick();
   const code=host("lobby-room-code").textContent;
@@ -1667,16 +1681,45 @@ test("1x1 Duardin waits for the defender's optional protection and refreshes the
   await guest("lobby-turn-refresh").onclick();
   assert.equal(guest("lobby-duardin-1x1-protect").hidden,true);
 
-  reaction={lobby_id:id,turn_no:1,attacker_id:hostId,defender_id:guestId,raw_damage:75,choice:null};
+  reaction={lobby_id:id,turn_no:1,attacker_id:hostId,defender_id:guestId,raw_damage:75,choice:null,
+    reflect_available:false,awaiting_reflection:false};
   await guest("lobby-turn-refresh").onclick();
   assert.match(guest("lobby-duardin-1x1-status").textContent,/75 de dano de treino/);
   assert.equal(guest("lobby-duardin-1x1-protect").hidden,false);
   assert.equal(guest("lobby-duardin-1x1-pass").hidden,false);
+  assert.equal(guest("lobby-duardin-1x1-reflect").hidden,true);
   assert.deepEqual(responses,[]);
   await guest("lobby-duardin-1x1-protect").onclick();
-  assert.deepEqual(responses,[{p_lobby_id:id,p_expected_turn:1,p_choice:"duardin_proteger"}]);
+  assert.deepEqual(responses,[{actor:guestId,method:"chaotic_respond_preview_duardin_1x1",
+    p_lobby_id:id,p_expected_turn:1,p_choice:"duardin_proteger"}]);
   assert.equal(guest("lobby-duardin-1x1-protect").hidden,true);
   assert.match(guest("lobby-notice").textContent,/Duardin protegeu contra 75/);
+
+  await host("lobby-turn-pass").onclick();
+  await guest("lobby-turn-refresh").onclick();
+  await guest("lobby-turn-pass").onclick();
+  reaction={...reaction,turn_no:3,choice:null,receipt:null,reflect_available:true};
+  await host("lobby-turn-refresh").onclick();
+  await guest("lobby-turn-refresh").onclick();
+  assert.equal(host("lobby-duardin-1x1-reflect").hidden,true);
+  assert.equal(guest("lobby-duardin-1x1-reflect").hidden,false);
+  await guest("lobby-duardin-1x1-reflect").onclick();
+  assert.equal(guest("lobby-duardin-1x1-protect").hidden,true);
+  assert.match(guest("lobby-duardin-1x1-status").textContent,/Aguardando a resposta ao reflexo/);
+
+  await host("lobby-turn-refresh").onclick();
+  assert.match(host("lobby-duardin-1x1-status").textContent,/150 de dano refletido/);
+  assert.equal(host("lobby-duardin-1x1-reflect").hidden,true);
+  assert.equal(host("lobby-duardin-1x1-protect").hidden,false);
+  await host("lobby-duardin-1x1-protect").onclick();
+  assert.deepEqual(responses.slice(1),[
+    {actor:guestId,method:"chaotic_respond_preview_duardin_1x1",
+      p_lobby_id:id,p_expected_turn:3,p_choice:"duardin_refletir"},
+    {actor:hostId,method:"chaotic_respond_preview_duardin_1x1_reflection",
+      p_lobby_id:id,p_expected_turn:3,p_choice:"duardin_proteger"},
+  ]);
+  assert.match(host("lobby-duardin-1x1-status").textContent,/Reflexo de 150 prevenido. Você venceu o treino/);
+  assert.equal(host("lobby-duardin-1x1-protect").hidden,true);
 });
 test("ordered turns, replay prevention, unauthorized opponent and stop",async()=>{
   const host=browser("host"),guest=browser("guest");

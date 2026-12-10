@@ -477,17 +477,32 @@
       &&roomLocations.length>0&&!hpWallets.length&&!individualDamage.length);
     const hpAttack=hpWallets.find(x=>x.actor_id===userId);
     const hpDefender=hpWallets.find(x=>x.actor_id===dmg?.defender_id);
-    const duardinPending=room.mode==="1x1"&&globalThis.CHAOTIC_DUARDIN_1X1_STAGING===true
+    const duardinCurrent=room.mode==="1x1"&&globalThis.CHAOTIC_DUARDIN_1X1_STAGING===true
       &&duardin1x1Reaction?.lobby_id===room.id&&duardin1x1Reaction.turn_no===match.turn_no
-      &&duardin1x1Reaction.choice===null&&match.status==="active"&&room.status==="ready"
+      ?duardin1x1Reaction:null;
+    const duardinPending=duardinCurrent?.choice===null&&match.status==="active"&&room.status==="ready"
       &&duardin1x1Reaction.attacker_id===match.current_player&&new Date(room.expires_at).getTime()>Date.now();
-    const canChooseDuardin=duardinPending&&duardin1x1Reaction.defender_id===userId;
-    $("lobby-duardin-1x1-status").hidden=!duardinPending;
-    $("lobby-duardin-1x1-status").textContent=canChooseDuardin
-      ?"Duardin receberá "+duardin1x1Reaction.raw_damage+" de dano de treino."
-      :duardinPending?"Aguardando a escolha do defensor.":"";
+    const againstReflection=duardinPending&&duardinCurrent.awaiting_reflection;
+    const canChooseDuardin=duardinPending&&(againstReflection?duardinCurrent.attacker_id:duardinCurrent.defender_id)===userId;
+    const receipt=duardinCurrent?.receipt;
+    const reactionStatus=$("lobby-duardin-1x1-status");
+    reactionStatus.hidden=!duardinPending&&!receipt?.reflected_raw_damage&&!receipt?.training_outcome;
+    if(duardinPending){
+      reactionStatus.textContent=canChooseDuardin
+        ?againstReflection?"Duardin receberá "+duardinCurrent.raw_damage*2+" de dano refletido."
+          :"Duardin receberá "+duardinCurrent.raw_damage+" de dano de treino."
+        :againstReflection?"Aguardando a resposta ao reflexo.":"Aguardando a escolha do defensor.";
+    }else{
+      const reflection=receipt?.reflected_raw_damage
+        ?"Reflexo de "+receipt.reflected_raw_damage+(receipt.reflected_prevented_damage?" prevenido. ":". "):"";
+      const result=receipt?.training_outcome==="draw"?"Empate no treino por nocaute simultâneo."
+        :receipt?.training_winner_id===userId?"Você venceu o treino."
+          :receipt?.training_winner_id?"O adversário venceu o treino.":"";
+      reactionStatus.textContent=(reflection+result).trim();
+    }
     $("lobby-duardin-1x1-protect").hidden=!canChooseDuardin;
     $("lobby-duardin-1x1-pass").hidden=!canChooseDuardin;
+    $("lobby-duardin-1x1-reflect").hidden=!canChooseDuardin||againstReflection||!duardinCurrent.reflect_available;
     $("lobby-hp-apply").hidden=!(room.mode==="1x1"&&myTurn&&hpReady&&!duardinPending
       &&dmg&&dmg.calculation_status==="partial_estimate"
       &&dmg.cost_status==="test_spent"&&dmg.preview_subtotal!==null
@@ -938,7 +953,7 @@
     hpEvents=history.data||[];
     if(globalThis.CHAOTIC_DUARDIN_1X1_STAGING===true){
       const {data,error}=await api.from("chaotic_preview_duardin_1x1_reactions")
-        .select("lobby_id,turn_no,attacker_id,defender_id,raw_damage,choice")
+        .select("lobby_id,turn_no,attacker_id,defender_id,raw_damage,choice,reflect_available,awaiting_reflection,receipt")
         .eq("lobby_id",lobbyId).eq("turn_no",turn).limit(1);
       if(!isActionContextCurrent(lobbyId,turn,view))return;
       if(error)throw new Error(error.message);
@@ -950,7 +965,7 @@
     };
     $("lobby-hp-summary").textContent="Anfitrião: "+hpDisplay(room.host_id)+
       " | Convidado: "+hpDisplay(room.guest_id)+
-      " · NÃO altera energia oficial nem declara vencedor.";
+      " · Saldo do treino.";
     $("lobby-hp-events").textContent=hpEvents.length
       ?hpEvents.slice().reverse().map(x=>
         "T"+x.turn_no+": "+(x.victim_id===room.host_id?"Anfitrião":"Convidado")+
@@ -3286,12 +3301,13 @@
       '</section>',
       '<section id="lobby-hp-ledger" class="lobby-combat" hidden>',
       '<strong>❤️ ENERGIA ACUMULADA — 1x1 (TESTE)</strong>',
-      '<p>Saldo de HP independente, salvo no servidor. Exige Local sorteado e dois DNA preparados. Cada dano parcial altera APENAS o saldo hipotético; não é dano final, não altera HP real e não declara vitória.</p>',
+      '<p>Saldo de HP de treino salvo no servidor. Exige Local sorteado e os dois DNA preparados.</p>',
       '<button id="lobby-hp-prepare" type="button" hidden>Iniciar HP de teste das duas criaturas</button>',
       '<p id="lobby-hp-summary" class="lobby-events">HP experimental ainda não iniciado.</p>',
       '<button id="lobby-hp-apply" type="button" hidden>Acumular dano hipotético deste turno</button>',
       '<p id="lobby-duardin-1x1-status" aria-live="polite" hidden></p>',
       '<button id="lobby-duardin-1x1-protect" type="button" hidden>Proteger Duardin (1 ficha)</button>',
+      '<button id="lobby-duardin-1x1-reflect" type="button" hidden>Refletir em dobro (2 fichas)</button>',
       '<button id="lobby-duardin-1x1-pass" type="button" hidden>Recusar proteção</button>',
       '<p id="lobby-hp-events" class="lobby-events">Nenhum dano acumulado de teste.</p>',
       '</section>',
@@ -4542,24 +4558,40 @@
         note("Aguardando a escolha do defensor antes de aplicar o dano de treino.");
         return;
       }
+      if(r.status==="awaiting_reflection"){
+        note("Aguardando a resposta ao reflexo do Duardin.");
+        return;
+      }
       note("HP de TESTE atualizado: "+r.hp_before+" → "+r.hp_after+
-        ". Dano final NÃO verificado. HP real e turnos intactos.");
+        ".");
     });
     const respondDuardin1x1=choice=>action(async()=>{
       if(globalThis.CHAOTIC_DUARDIN_1X1_STAGING!==true||!room||!match||room.mode!=="1x1"
         ||duardin1x1Reaction?.lobby_id!==room.id||duardin1x1Reaction.turn_no!==match.turn_no
-        ||duardin1x1Reaction.defender_id!==userId||duardin1x1Reaction.choice!==null)return;
+        ||duardin1x1Reaction.choice!==null)return;
+      const againstReflection=duardin1x1Reaction.awaiting_reflection;
+      const chooser=againstReflection?duardin1x1Reaction.attacker_id:duardin1x1Reaction.defender_id;
+      if(chooser!==userId||(choice==="duardin_refletir"&&(againstReflection||!duardin1x1Reaction.reflect_available)))return;
       const lobbyId=room.id,turn=match.turn_no,view=viewGeneration;
-      const r=await rpc("chaotic_respond_preview_duardin_1x1",{
+      const method=againstReflection?"chaotic_respond_preview_duardin_1x1_reflection":"chaotic_respond_preview_duardin_1x1";
+      const r=await rpc(method,{
         p_lobby_id:lobbyId,p_expected_turn:turn,p_choice:choice
       });
       if(!isActionContextCurrent(lobbyId,turn,view))return;
       await refreshHpLedger();
       await refreshMugicTrainingTokens();
-      note(r.duardin_prevented_damage>0?"Duardin protegeu contra "+r.duardin_prevented_damage+" de dano de treino."
-        :"Proteção recusada. HP de treino: "+r.hp_before+" → "+r.hp_after+".");
+      if(r.status==="awaiting_reflection"){
+        note("Reflexão escolhida. Aguardando a resposta do adversário.");
+        return;
+      }
+      if(r.training_outcome)await refreshRoom();
+      const prevented=r.duardin_prevented_damage||r.reflected_prevented_damage;
+      note(prevented?"Duardin protegeu contra "+prevented+" de dano de treino."
+        :r.reflected_raw_damage?"Duardin refletiu "+r.reflected_raw_damage+" de dano de treino."
+          :"Proteção recusada. HP de treino: "+r.hp_before+" → "+r.hp_after+".");
     });
     $("lobby-duardin-1x1-protect").onclick=()=>respondDuardin1x1("duardin_proteger");
+    $("lobby-duardin-1x1-reflect").onclick=()=>respondDuardin1x1("duardin_refletir");
     $("lobby-duardin-1x1-pass").onclick=()=>respondDuardin1x1("pass");
     $("lobby-effect-candidate-capture").onclick = () => action(async()=>{
       if(!room||!match||room.mode!=="1x1"||match.status!=="active"

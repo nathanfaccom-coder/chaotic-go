@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Run against an empty training database in a disposable --network none container.
 set -euo pipefail
-if [[ $# -ne 2 ]]; then
-  echo "Usage: bash $0 CONTAINER TEST_DATABASE" >&2
+if [[ $# -lt 2 || $# -gt 3 || ( $# -eq 3 && ${3:-} != reflection ) ]]; then
+  echo "Usage: bash $0 CONTAINER TEST_DATABASE [reflection]" >&2
   exit 2
 fi
 container=$1
@@ -39,12 +39,22 @@ SQL
 }
 trap cleanup EXIT
 
-"${pg[@]}" -v duardin_1x1_concurrency=1 -v lobby="$lobby" -v host="$host" -v guest="$guest" -f - \
+fixture_options=(-v duardin_1x1_concurrency=1)
+if [[ "${3:-}" == reflection ]]; then
+  fixture_options+=(-v duardin_1x1_reflection_concurrency=1)
+  responder=$host
+  settle="select public.chaotic_respond_preview_duardin_1x1_reflection('$lobby',2,'pass');"
+  expected='1|1|0|0|1|1|finished'
+else
+  responder=$guest
+  settle="select public.chaotic_respond_preview_duardin_1x1('$lobby',1,'duardin_proteger');"
+  expected='1|1|70|1|0|0|active'
+fi
+"${pg[@]}" "${fixture_options[@]}" -v lobby="$lobby" -v host="$host" -v guest="$guest" -f - \
   < "$fixture_dir/duardin-1x1-protection.test.sql" > /dev/null
 first_session="duardin-1x1-first-$$"
 second_session="duardin-1x1-second-$$"
-authenticate="set request.jwt.claim.sub='$guest';"
-settle="select public.chaotic_respond_preview_duardin_1x1('$lobby',1,'duardin_proteger');"
+authenticate="set request.jwt.claim.sub='$responder';"
 wait_for_session() {
   local session=$1 predicate=$2
   for _ in {1..30}; do
@@ -74,11 +84,16 @@ state=$("${pg[@]}" -v lobby="$lobby" -v guest="$guest" <<'SQL'
 select
  (select count(*) from public.chaotic_preview_hp_events where lobby_id=:'lobby'),
  (select count(*) from public.chaotic_preview_duardin_1x1_reactions
-   where lobby_id=:'lobby' and choice='duardin_proteger' and raw_damage=75),
+   where lobby_id=:'lobby' and receipt is not null and raw_damage=75),
  (select hp_remaining from public.chaotic_preview_hp_wallets where lobby_id=:'lobby' and actor_id=:'guest'),
  (select remaining_tokens from public.chaotic_preview_mugic_token_wallets
-   where lobby_id=:'lobby' and actor_id=:'guest');
+   where lobby_id=:'lobby' and actor_id=:'guest'),
+ (select count(*) from chaotic_internal.duardin_1x1_reflections
+   where lobby_id=:'lobby' and raw_damage=150 and hp_after=0),
+ (select count(*) from chaotic_internal.duardin_1x1_outcomes
+   where lobby_id=:'lobby' and attacker_knocked_out and defender_knocked_out and winner_id is null),
+ (select status from public.chaotic_match_turns where lobby_id=:'lobby');
 SQL
 )
-test "$state" = '1|1|70|1'
-echo "PASS: concurrent 1x1 responses returned the same receipt and consumed one token."
+test "$state" = "$expected"
+echo "PASS: concurrent 1x1 ${3:-protection} responses returned the same receipt with one settlement."
