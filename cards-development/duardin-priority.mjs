@@ -111,6 +111,13 @@ export async function runDuardinAttackLockReflection(args){
  const result=await runOptionalPriority(args,'chaotic_preview_duardin_attack_lock_reflection',[10,20],true);
  return !result.cancelled;
 }
+export function runDuardin106Priority(args){
+ return runOptionalPriority(args,'chaotic_preview_duardin_fallen_allies_protection',[15],false);
+}
+export async function runDuardin106Reflection(args){
+ const result=await runOptionalPriority(args,'chaotic_preview_duardin_fallen_allies_reflection',[30],true);
+ return !result.cancelled;
+}
 export function runDuardinFallenAlliesPriority(args){
  return runOptionalPriority(args,'chaotic_preview_duardin_fallen_allies_protection',[5,10,15,20],false);
 }

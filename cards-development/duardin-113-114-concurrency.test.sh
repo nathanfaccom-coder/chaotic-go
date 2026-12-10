@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Use a disposable PostgreSQL container with --network none and the pilot installed.
 set -euo pipefail
-if [[ $# -ne 3 || ( ${3:-} != 113 && ${3:-} != 114 ) ]]; then
-  echo "Usage: bash $0 CONTAINER TEST_DATABASE 113|114" >&2
+if [[ $# -ne 3 || ( ${3:-} != 106 && ${3:-} != 113 && ${3:-} != 114 ) ]]; then
+  echo "Usage: bash $0 CONTAINER TEST_DATABASE 106|113|114" >&2
   exit 2
 fi
 container=$1
@@ -80,7 +80,8 @@ select
  (select count(*) from chaotic_internal.duardin_fallen_allies_intents i
     join public.chaotic_preview_3x3_training_damage_events e using(lobby_id,turn_no)
     where i.lobby_id=:'lobby' and i.catalog_attack_id=e.catalog_attack_id and i.catalog_attack_id=:'attack_id' and i.raw_damage=e.base_damage+e.bonus_damage
-     and i.defeated_allies_count=2 and e.defeated_allies_count=2 and i.settled),
+     and i.defeated_allies_count=case when i.catalog_attack_id='106' then 0 else 2 end
+     and e.defeated_allies_count=i.defeated_allies_count and i.settled),
  (select count(*) from public.chaotic_preview_3x3_training_knockouts where lobby_id=:'lobby' and catalog_attack_id=:'attack_id'),
  (select count(*) from chaotic_internal.duardin_fallen_allies_reflections where lobby_id=:'lobby' and hp_after=0),
  (select count(*) from public.chaotic_preview_3x3_training_outcomes
@@ -93,4 +94,10 @@ select
 SQL
 )
 test "$state" = '1|1|1|1|0|0|0|finished'
-echo "PASS: concurrent $model choices and settlement preserved two pre-attack fallen allies and produced one reflection and one draw."
+if [[ "$model" == 106 ]]; then
+  test "$("${pg[@]}" -v lobby="$lobby" <<'SQL'
+select not exists(select 1 from public.chaotic_preview_3x3_poison_statuses where lobby_id=:'lobby');
+SQL
+)" = t
+fi
+echo "PASS: concurrent $model choices and settlements returned identical receipts, one reflection and one draw."

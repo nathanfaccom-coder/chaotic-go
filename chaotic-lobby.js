@@ -11,6 +11,7 @@
   // Original attack cards stay intact. Only these catalog IDs currently
   // have experimental 3x3 damage endpoints; projection still supports all.
   const resolvableTrainingAttacks3x3=new Set(["101","104","105","107","108","109","110","111","112","113","114","115"]);
+  if(globalThis.CHAOTIC_DUARDIN_106_STAGING===true)resolvableTrainingAttacks3x3.add("106");
   // Persist only the latest room UUID, scoped to the signed-in player.
   // Never store combat actions, hidden cards, login tokens, or Deck contents.
   const lastRoomStorageKey="chaotic-go:last-room:"+userId;
@@ -2092,7 +2093,7 @@
         "T"+x.turn_no+" · "+(x.defender_id===userId?"Sua":"Adversária")+
         " criatura "+x.defender_creature_name+" (c"+x.defender_slot+
         ") chegou a 0 HP DE TREINO após "+
-        (x.duardin_reflection?"a reflexão de Duardin":({101:"Ácido Gástrico",104:"Fogo Primordial 2.0",105:"Vento Forte",107:"Armadilha de Vinha",108:"SPEED",109:"TORNADO",110:"SONAR",111:"MÃO ELETRÔNICA",112:"MÃO MÃO",
+        (x.duardin_reflection?"a reflexão de Duardin":({101:"Ácido Gástrico",104:"Fogo Primordial 2.0",105:"Vento Forte",106:"Armadilha de Víbora",107:"Armadilha de Vinha",108:"SPEED",109:"TORNADO",110:"SONAR",111:"MÃO ELETRÔNICA",112:"MÃO MÃO",
           113:"PURGATÓRIO",114:"ESQUELETO",115:"SOPRO"}[x.catalog_attack_id]||"um ataque"))+
         ". Nocaute experimental"+(x.borrowed_attack?
           " com ataque EMPRESTADO (Mão Negra); carta original devolvida.":"")+
@@ -2147,7 +2148,7 @@
     $("lobby-3x3-training-damage-history").textContent=trainingDamage3x3.length
       ?trainingDamage3x3.slice().sort((a,b)=>a.turn_no-b.turn_no).map(x=>
         "T"+x.turn_no+" · "+(x.attacker_id===userId?"Seu ataque":"Ataque rival")+
-        " "+({101:"Ácido Gástrico",104:"Fogo Primordial 2.0",105:"Vento Forte",107:"Armadilha de Vinha",108:"SPEED",109:"TORNADO",110:"SONAR",111:"MÃO ELETRÔNICA",112:"MÃO MÃO",
+        " "+({101:"Ácido Gástrico",104:"Fogo Primordial 2.0",105:"Vento Forte",106:"Armadilha de Víbora",107:"Armadilha de Vinha",108:"SPEED",109:"TORNADO",110:"SONAR",111:"MÃO ELETRÔNICA",112:"MÃO MÃO",
           113:"PURGATÓRIO",114:"ESQUELETO",115:"SOPRO"}[x.catalog_attack_id]||"Ataque original")+
         ": c"+x.defender_slot+" HP de TREINO "+
         x.hp_before+" → "+x.hp_after+" ("+x.damage_dealt+" de dano). "+
@@ -4179,7 +4180,9 @@
         throw new Error("Este ataque ainda não tem dano no treino 3x3. Cancele o contato sem gastar pontos.");
       await require3x3Phase(expectedTurn,["awaiting_payment"],true);
       requireActionContext(expectedRoomId,expectedTurn,expectedView);
-      const paid=await rpc("chaotic_spend_preview_3x3_attack",{
+      const payRpc=projectedAttack.catalog_attack_id==="106"
+        ?"chaotic_spend_preview_3x3_viper":"chaotic_spend_preview_3x3_attack";
+      const paid=await rpc(payRpc,{
         p_lobby_id:expectedRoomId,p_expected_turn:expectedTurn
       });
       if(!isActionContextCurrent(expectedRoomId,expectedTurn,expectedView))return;
@@ -4322,12 +4325,13 @@
       const vineReaction=attackId==="107"&&globalThis.CHAOTIC_DUARDIN_107_STAGING===true;
       const sonarReaction=attackId==="110"&&globalThis.CHAOTIC_DUARDIN_110_STAGING===true;
       const attackLockReaction=["111","112"].includes(attackId)&&globalThis.CHAOTIC_DUARDIN_ATTACK_LOCK_STAGING===true;
+      const viperReaction=attackId==="106"&&resolvableTrainingAttacks3x3.has(attackId);
       const fallenAlliesReaction=["113","114"].includes(attackId)&&globalThis.CHAOTIC_DUARDIN_FALLEN_ALLIES_STAGING===true;
       const existingReaction=(attackId==="105"||attackId==="101")&&globalThis.CHAOTIC_DUARDIN_105_STAGING===true;
-      if(fireReaction||vineReaction||sonarReaction||attackLockReaction||fallenAlliesReaction||existingReaction){
+      if(fireReaction||vineReaction||sonarReaction||attackLockReaction||fallenAlliesReaction||viperReaction||existingReaction){
         const reactions=await import("./cards-development/duardin-priority.mjs");
         const runReflection={101:reactions.runDuardin101Reflection,104:reactions.runDuardin104Reflection,
-          105:reactions.runDuardin105Reflection,107:reactions.runDuardin107Reflection,
+          105:reactions.runDuardin105Reflection,106:reactions.runDuardin106Reflection,107:reactions.runDuardin107Reflection,
           110:reactions.runDuardin110Reflection,111:reactions.runDuardinAttackLockReflection,
           112:reactions.runDuardinAttackLockReflection,113:reactions.runDuardinFallenAlliesReflection,
           114:reactions.runDuardinFallenAlliesReflection}[attackId];
@@ -4382,6 +4386,9 @@
           ?"Duardin preveniu "+settled.duardin_prevented_damage+" de dano base e elemental. "
           :"Bônus elemental NATURAL de Fogo/Água confirmado no servidor: "+
            (settled.elemental_bonus_damage||0)+". "):
+         attackId==="106"?(settled.duardin_prevented_damage>0
+           ?"Duardin anulou o golpe inicial da Víbora. "
+           :"Golpe inicial da Víbora resolvido. O dano por turno segue desativado no treino. "):
          attackId==="107"?(settled.duardin_prevented_damage>0
            ?"Duardin protegeu contra a Vinha e evitou seu bloqueio. "
            :"Terra natural +"+(settled.elemental_bonus_damage||0)+
@@ -4409,12 +4416,14 @@
       const vineReaction=attackId==="107"&&globalThis.CHAOTIC_DUARDIN_107_STAGING===true;
       const sonarReaction=attackId==="110"&&globalThis.CHAOTIC_DUARDIN_110_STAGING===true;
       const attackLockReaction=["111","112"].includes(attackId)&&globalThis.CHAOTIC_DUARDIN_ATTACK_LOCK_STAGING===true;
+      const viperReaction=attackId==="106"&&resolvableTrainingAttacks3x3.has(attackId);
       const fallenAlliesReaction=["113","114"].includes(attackId)&&globalThis.CHAOTIC_DUARDIN_FALLEN_ALLIES_STAGING===true;
       const existingReaction=globalThis.CHAOTIC_DUARDIN_105_STAGING===true&&allies3x3.some(x=>
         x.actor_id===userId&&x.creature_name==="Duardin"&&x.remaining_tokens>0);
-      if(fireReaction||vineReaction||sonarReaction||attackLockReaction||fallenAlliesReaction||existingReaction){
+      if(fireReaction||vineReaction||sonarReaction||attackLockReaction||fallenAlliesReaction||viperReaction||existingReaction){
         const reactions=await import("./cards-development/duardin-priority.mjs");
-        const runPriority=fallenAlliesReaction?reactions.runDuardinFallenAlliesPriority
+        const runPriority=viperReaction?reactions.runDuardin106Priority
+          :fallenAlliesReaction?reactions.runDuardinFallenAlliesPriority
           :attackLockReaction?reactions.runDuardinAttackLockPriority
           :sonarReaction?reactions.runDuardin110Priority:vineReaction?reactions.runDuardin107Priority:fireReaction?reactions.runDuardin104Priority
           :attackId==="101"?reactions.runDuardin101Priority:reactions.runDuardin105Priority;

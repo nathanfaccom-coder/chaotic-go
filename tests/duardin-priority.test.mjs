@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {normalizeDuardinOptions,runDuardin105Priority,runDuardin105Reflection,runDuardin101Priority,runDuardin101Reflection,runDuardin104Priority,runDuardin104Reflection,runDuardin107Priority,runDuardin107Reflection,runDuardin110Priority,runDuardin110Reflection,runDuardinAttackLockPriority,runDuardinAttackLockReflection,runDuardinFallenAlliesPriority,runDuardinFallenAlliesReflection} from '../cards-development/duardin-priority.mjs';
+import {normalizeDuardinOptions,runDuardin105Priority,runDuardin105Reflection,runDuardin106Priority,runDuardin106Reflection,runDuardin101Priority,runDuardin101Reflection,runDuardin104Priority,runDuardin104Reflection,runDuardin107Priority,runDuardin107Reflection,runDuardin110Priority,runDuardin110Reflection,runDuardinAttackLockPriority,runDuardinAttackLockReflection,runDuardinFallenAlliesPriority,runDuardinFallenAlliesReflection} from '../cards-development/duardin-priority.mjs';
 const data={supported:true,raw_damage:5,target_slot:4,tokens:2,options:[
 {id:'duardin_proteger',cost:1},{id:'duardin_refletir',cost:2}]};
 function fixture(selection='duardin_refletir',response=data){
@@ -285,5 +285,33 @@ test('the highest ESQUELETO reflection opens protection only',async()=>{
  assert.deepEqual(f.choices[0].options.map(option=>option.id),['duardin_proteger']);
  assert.deepEqual(f.calls[1],['chaotic_preview_duardin_fallen_allies_reflection',{
   p_lobby_id:'room',p_expected_turn:3,p_choice:'pass'
+ }]);
+});
+
+
+test('Viper opens a choice for exactly 15 combat damage and reserves pass',async()=>{
+ const f=reflectionFixture('pass');
+ const rpc=f.args.rpc;
+ f.args.rpc=async(method,args)=>({...await rpc(method,args),raw_damage:15,tokens:2,reflect_available:true});
+ assert.equal((await runDuardin106Priority(f.args)).receipt.choice,'pass');
+ assert.deepEqual(f.choices[0].options.map(option=>option.id),['duardin_proteger','duardin_refletir']);
+ assert.deepEqual(f.calls[1],['chaotic_preview_duardin_fallen_allies_protection',{
+  p_lobby_id:'room',p_expected_turn:3,p_choice:'pass'
+ }]);
+});
+
+test('the double Viper hit can only be protected and an incorrect quote fails before choosing',async()=>{
+ const f=reflectionFixture('duardin_proteger');
+ const rpc=f.args.rpc;
+ let rawDamage=25;
+ f.args.rpc=async(method,args)=>({...await rpc(method,args),raw_damage:rawDamage});
+ await assert.rejects(runDuardin106Reflection(f.args),/Dados da proteção/);
+ assert.equal(f.choices.length,0);
+ rawDamage=30;
+ assert.equal(await runDuardin106Reflection(f.args),true);
+ assert.equal(f.choices[0].damage,30);
+ assert.deepEqual(f.choices[0].options.map(option=>option.id),['duardin_proteger']);
+ assert.deepEqual(f.calls[2],['chaotic_preview_duardin_fallen_allies_reflection',{
+  p_lobby_id:'room',p_expected_turn:3,p_choice:'duardin_proteger'
  }]);
 });

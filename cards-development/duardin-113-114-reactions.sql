@@ -1,4 +1,5 @@
 -- STAGING ONLY. Install after the Duardin 111/112 pilot and the original shared 113/114 RPC.
+-- The optional Viper payment migration enables 106 after its original poison provenance is installed.
 begin;
 
 create table chaotic_internal.duardin_fallen_allies_intents (
@@ -11,11 +12,13 @@ create table chaotic_internal.duardin_fallen_allies_intents (
  attack_instance text not null,
  attacker_instance text not null,
  defender_instance text not null,
- catalog_attack_id text not null check(catalog_attack_id in('113','114')),
+ catalog_attack_id text not null check(catalog_attack_id in('106','113','114')),
  defeated_allies_count smallint not null check(defeated_allies_count between 0 and 2),
  raw_damage integer generated always as (
-   (case when catalog_attack_id='114' then 10 else 0 end)+5*defeated_allies_count
+   case catalog_attack_id when '106' then 15 when '114' then 10+5*defeated_allies_count
+    else 5*defeated_allies_count end
  ) stored check(raw_damage>0),
+ check(catalog_attack_id<>'106' or defeated_allies_count=0),
  choice text not null check(choice in ('duardin_proteger','duardin_refletir','pass')),
  protector_slot smallint not null check(protector_slot between 4 and 6),
  protector_instance text not null,
@@ -69,6 +72,7 @@ alter table public.chaotic_preview_3x3_training_damage_events
     or (catalog_attack_id='101' and base_damage=10 and duardin_prevented_damage=10+elemental_bonus_damage)
     or (catalog_attack_id='104' and fire_die_roll is not null and base_damage=5*fire_die_roll
         and elemental_bonus_damage=0 and duardin_prevented_damage=base_damage)
+    or (catalog_attack_id='106' and base_damage=15 and elemental_bonus_damage=0 and duardin_prevented_damage=15)
     or (catalog_attack_id='107' and base_damage=5 and elemental_bonus_damage in(0,5)
         and duardin_prevented_damage=5+elemental_bonus_damage)
     or (catalog_attack_id='110' and base_damage=0 and elemental_bonus_damage in(10,20)
@@ -80,6 +84,42 @@ alter table public.chaotic_preview_3x3_training_damage_events
         and bonus_damage=5*defeated_allies_count
         and duardin_prevented_damage=base_damage+bonus_damage))
  )));
+-- Extend the exact catalog and knockout constraints while retaining the other
+-- attacks' restrictions. The existing poison trigger still verifies the source.
+do $viper_constraints$
+declare
+ damage text;
+ knockout text;
+ spend text;
+begin
+ select substring(pg_get_constraintdef(oid) from 7) into strict damage from pg_constraint
+  where conrelid='public.chaotic_preview_3x3_training_damage_events'::regclass
+   and conname='chaotic_preview_3x3_training_elemental_attack_catalog_check';
+ select substring(pg_get_constraintdef(oid) from 7) into strict knockout from pg_constraint
+  where conrelid='public.chaotic_preview_3x3_training_knockouts'::regclass
+   and conname='chaotic_preview_3x3_knockout_elemental_attack';
+ select substring(pg_get_constraintdef(oid) from 7) into strict spend from pg_constraint
+  where conrelid='public.chaotic_preview_3x3_attack_spends'::regclass
+   and conname='chaotic_preview_3x3_training_settlement_consistency';
+ execute 'alter table public.chaotic_preview_3x3_training_damage_events '
+  ||'drop constraint chaotic_preview_3x3_training_elemental_attack_catalog_check, '
+  ||'add constraint chaotic_preview_3x3_training_elemental_attack_catalog_check check (('||damage||$check$)
+   or (catalog_attack_id='106' and base_damage=15 and bonus_damage=0 and defeated_allies_count=0
+    and elemental_bonus_damage=0 and immunity_prevented_damage=0 and not optional_reveal_pending
+    and effects_fully_resolved=(hp_after=0 or damage_dealt=0)))$check$;
+ execute 'alter table public.chaotic_preview_3x3_training_knockouts '
+  ||'drop constraint chaotic_preview_3x3_knockout_elemental_attack, '
+  ||'add constraint chaotic_preview_3x3_knockout_elemental_attack check (('||knockout||$check$)
+   or (catalog_attack_id='106' and hp_before between 1 and 15))$check$;
+ execute 'alter table public.chaotic_preview_3x3_attack_spends '
+  ||'drop constraint chaotic_preview_3x3_training_settlement_consistency, '
+  ||$check$add constraint chaotic_preview_3x3_training_settlement_consistency check ((catalog_attack_id<>'106' and ($check$||spend||$check$))
+   or (catalog_attack_id='106' and training_attack_cost=3 and (
+    (training_damage_applied and resolution_status='training_viper_106_initial_resolved')
+    or (not training_damage_applied and resolution_status='paid_training_unresolved'))))$check$;
+end;
+$viper_constraints$;
+
 -- Keep the same event interface consumed by the 3x3 knockout and outcome audits.
 do $projection$
 declare native text:=pg_get_viewdef('chaotic_internal.duardin_3x3_reflection_events'::regclass);
@@ -130,6 +170,17 @@ begin
  before_hp integer;
  after_hp integer;$old$,'');
  native:=replace(native,' event_row public.chaotic_preview_3x3_training_damage_events;','');
+ native:=replace(native,$old$if proj.catalog_attack_id not in ('113','114')$old$,
+  $new$if proj.catalog_attack_id not in ('106','113','114')$new$);
+ native:=replace(native,$old$damage_points:=case when proj.catalog_attack_id='113' then 0 else 10 end;$old$,
+  $new$damage_points:=case proj.catalog_attack_id when '106' then 15 when '113' then 0 else 10 end;$new$);
+ native:=replace(native,$old$expected_name:=case when proj.catalog_attack_id='113' then 'PURGATÓRIO' else 'ESQUELETO' end;$old$,
+  $new$expected_name:=case proj.catalog_attack_id when '106' then 'Armadilha de Víbora' when '113' then 'PURGATÓRIO' else 'ESQUELETO' end;$new$);
+ native:=replace(native,$old$expected_cost:=case when proj.catalog_attack_id='113' then 0 else 2 end;$old$,
+  $new$expected_cost:=case proj.catalog_attack_id when '106' then 3 when '113' then 0 else 2 end;$new$);
+ native:=replace(native,' bonus_damage:=5*defeated_count;',$new$
+ if proj.catalog_attack_id='106' then defeated_count:=0;end if;
+ bonus_damage:=5*defeated_count;$new$);
  execute native||E' return query select hp_att,hp_def,w.attack_instance_id,proj.catalog_attack_id,damage_points,bonus_damage,defeated_count;\nend;\n$function$';
 end;
 $context$;
@@ -174,7 +225,7 @@ begin
  then raise exception 'Janela de proteção 113/114 encerrada';end if;
  if exists(select 1 from public.chaotic_preview_3x3_attack_spends p
   where p.lobby_id=p_lobby_id and p.turn_no=p_expected_turn and p.actor_id=w.attacker_id
-   and p.attack_instance_id=w.attack_instance_id and p.catalog_attack_id in('113','114'))
+   and p.attack_instance_id=w.attack_instance_id and p.catalog_attack_id in('106','113','114'))
  then
   select * into dst from public.chaotic_preview_3x3_hp_wallets
    where lobby_id=p_lobby_id and actor_id=actor and position=w.defender_slot;
@@ -323,7 +374,7 @@ as $fn$
   select 1 from public.chaotic_preview_3x3_training_damage_events e
   join public.chaotic_preview_3x3_contact_intents c using(lobby_id,turn_no)
   where e.lobby_id=p_window.lobby_id and e.turn_no=p_window.turn_no
-   and e.attack_instance_id=p_window.attack_instance_id and e.catalog_attack_id in('113','114')
+   and e.attack_instance_id=p_window.attack_instance_id and e.catalog_attack_id in('106','113','114')
    and e.attacker_id=p_window.attacker_id and e.defender_id=p_window.defender_id
    and e.attacker_slot=p_window.attacker_slot and e.defender_slot=p_window.defender_slot
    and c.attacker_id=e.attacker_id and c.defender_id=e.defender_id
@@ -333,12 +384,12 @@ as $fn$
    and e.lobby_id=p_new.lobby_id and e.defender_id=p_new.actor_id and e.defender_slot=p_new.position
    and e.hp_before=p_old.hp_remaining and e.hp_after=p_new.hp_remaining and e.hp_after=0
    and e.damage_dealt=p_old.hp_remaining and e.duardin_prevented_damage=0
-   and e.base_damage=case when e.catalog_attack_id='114' then 10 else 0 end
+   and e.base_damage=case e.catalog_attack_id when '106' then 15 when '114' then 10 else 0 end
    and e.elemental_bonus_damage=0 and e.immunity_prevented_damage=0
    and p_old.hp_remaining between 1 and e.base_damage+e.bonus_damage
    and e.training_only and not e.official_hp_changed and not e.official_match_modified
    and e.effects_fully_resolved and not e.optional_reveal_pending
-   and chaotic_internal.duardin_fallen_allies_count_matches(e,false)
+   and (e.catalog_attack_id='106' or chaotic_internal.duardin_fallen_allies_count_matches(e,false))
  )
 $fn$;
 revoke all on function chaotic_internal.duardin_fallen_allies_knockout_matches(
@@ -361,17 +412,18 @@ begin
   or md5(audit) is distinct from '25e8e8cfc8de2fac3e535228f6fe6ef5'
   or md5(reflection_audit) is distinct from 'f813df982cb257499804193447fe8a52'
   or strpos(ko,insert_ko)=0 or strpos(audit,lock_status)=0 or strpos(reflection_audit,reflection_damage)=0
- then raise exception 'Os triggers 3x3 mudaram; revise os nocautes dos ataques 113 e 114';end if;
+ then raise exception 'Os triggers 3x3 mudaram; revise os nocautes dos ataques 106, 113 e 114';end if;
  ko:=replace(ko,$patch$paid.catalog_attack_id not in('101','104','105','107','110','111','112')$patch$,
-                $patch$paid.catalog_attack_id not in('101','104','105','107','110','111','112','113','114')$patch$);
- ko:=replace(ko,insert_ko,$patch$ if paid.catalog_attack_id in('113','114')
+                $patch$paid.catalog_attack_id not in('101','104','105','106','107','110','111','112','113','114')$patch$);
+ ko:=replace(ko,insert_ko,$patch$ if paid.catalog_attack_id in('106','113','114')
   and not chaotic_internal.duardin_fallen_allies_knockout_matches(old,new,w)
- then raise exception 'Nocaute de PURGATÓRIO ou ESQUELETO sem recibo de dano e cemitério';end if;
+ then raise exception 'Nocaute sem recibo de dano validado da Víbora, do PURGATÓRIO ou do ESQUELETO';end if;
  insert into public.chaotic_preview_3x3_training_knockouts($patch$);
  execute ko;
  audit:=replace(audit,$patch$ko.catalog_attack_id in('101','104','105','107','110','111','112')$patch$,
-                      $patch$ko.catalog_attack_id in('101','104','105','107','110','111','112','113','114')$patch$);
+                      $patch$ko.catalog_attack_id in('101','104','105','106','107','110','111','112','113','114')$patch$);
  audit:=replace(audit,lock_status,$patch$when '112' then 'training_base_damage_attack_lock_applied'
+      when '106' then 'training_viper_106_initial_resolved'
       when '113' then 'training_conditional_damage_resolved'
       when '114' then 'training_conditional_damage_resolved' end$patch$);
  execute replace(audit,$patch$and e.effects_fully_resolved=(e.catalog_attack_id<>'107')$patch$,
@@ -381,7 +433,13 @@ begin
    and case when r.catalog_attack_id in('113','114') then
     p.resolution_status='training_conditional_damage_resolved'
     and chaotic_internal.duardin_fallen_allies_count_matches(e,r.hp_after=0)
+   when r.catalog_attack_id='106' then
+    p.resolution_status='training_viper_106_initial_resolved'
+    and e.base_damage=15 and e.bonus_damage=0 and e.elemental_bonus_damage=0
    else e.bonus_damage=0 end$patch$);
+ reflection_audit:=pg_get_functiondef('chaotic_internal.validate_duardin_105_outcome(public.chaotic_preview_3x3_training_outcomes)'::regprocedure);
+ execute replace(reflection_audit,$patch$and e.effects_fully_resolved=(r.catalog_attack_id<>'107')$patch$,
+  $patch$and e.effects_fully_resolved=(r.catalog_attack_id<>'107' and (r.catalog_attack_id<>'106' or e.hp_after=0))$patch$);
 end;
 $fallen_allies_knockout$;
 
@@ -405,7 +463,7 @@ declare
  after_hp integer;
  source_after_hp integer;
  plan jsonb;
- defeated_teams uuid[];
+ defeated_teams uuid[]:=array[]::uuid[];
  defeated uuid;
 begin
  if actor is null then raise exception 'Faça login';end if;
@@ -417,7 +475,7 @@ begin
  select * into i from chaotic_internal.duardin_fallen_allies_intents
   where lobby_id=p_lobby_id and turn_no=p_expected_turn for update;
  select * into event_row from public.chaotic_preview_3x3_training_damage_events e
-  where e.lobby_id=p_lobby_id and e.turn_no=p_expected_turn and e.catalog_attack_id in('113','114')
+  where e.lobby_id=p_lobby_id and e.turn_no=p_expected_turn and e.catalog_attack_id in('106','113','114')
    and e.attacker_id=actor;
  if found then return event_row;end if;
  if m.status is distinct from 'active' or m.turn_no is distinct from p_expected_turn
@@ -466,7 +524,8 @@ begin
   hp_before,hp_after,damage_dealt,duardin_prevented_damage,optional_reveal_pending,effects_fully_resolved
  ) values(p_lobby_id,p_expected_turn,actor,dst.actor_id,src.position,dst.position,
   attack.attack_instance,attack.catalog_attack_id,attack.base_damage,attack.native_bonus,attack.fallen_count,
-  dst.hp_remaining,after_hp,dst.hp_remaining-after_hp,prevented,false,true)
+  dst.hp_remaining,after_hp,dst.hp_remaining-after_hp,prevented,false,
+  attack.catalog_attack_id<>'106' or after_hp=0 or prevented=15)
  returning * into event_row;
  -- Verify the defender's knockout against the original graveyard before
  -- reflection can add the original attacker to it. Resolve both HP changes before the outcome.
@@ -486,7 +545,8 @@ begin
   end if;
  end if;
  update public.chaotic_preview_3x3_attack_spends
-  set training_damage_applied=true,resolution_status='training_conditional_damage_resolved'
+  set training_damage_applied=true,resolution_status=case when attack.catalog_attack_id='106'
+   then 'training_viper_106_initial_resolved' else 'training_conditional_damage_resolved' end
   where lobby_id=p_lobby_id and turn_no=p_expected_turn;
  if i.lobby_id is not null then
   update chaotic_internal.duardin_fallen_allies_intents set settled=true
@@ -494,14 +554,21 @@ begin
  end if;
  if after_hp=0 or source_after_hp=0 then
   defeated_teams:=chaotic_internal.duardin_3x3_defeated_teams(p_lobby_id);
-  if cardinality(defeated_teams)>0 then
-   if cardinality(defeated_teams)=1 then defeated:=defeated_teams[1];end if;
-   insert into public.chaotic_preview_3x3_training_outcomes(lobby_id,decided_turn,winner_id,defeated_id,duardin_reflection)
-    values(p_lobby_id,p_expected_turn,
-     case when defeated=m.host_id then m.guest_id when defeated=m.guest_id then m.host_id end,
-     defeated,reflected>0);
-   update public.chaotic_match_turns set status='finished',updated_at=now() where lobby_id=p_lobby_id;
-  end if;
+ end if;
+ if cardinality(defeated_teams)>0 then
+  if cardinality(defeated_teams)=1 then defeated:=defeated_teams[1];end if;
+  insert into public.chaotic_preview_3x3_training_outcomes(lobby_id,decided_turn,winner_id,defeated_id,duardin_reflection)
+   values(p_lobby_id,p_expected_turn,
+    case when defeated=m.host_id then m.guest_id when defeated=m.guest_id then m.host_id end,
+    defeated,reflected>0);
+  update public.chaotic_match_turns set status='finished',updated_at=now() where lobby_id=p_lobby_id;
+ elsif attack.catalog_attack_id='106' and after_hp between 1 and dst.hp_remaining-1 then
+  -- The trigger verifies the original landed blow and the still-living defender.
+  -- Keep the first immutable origin when a later hit reaches the same champion.
+  insert into public.chaotic_preview_3x3_poison_statuses(
+   lobby_id,actor_id,position,creature_instance_id,source_turn,source_attacker_id
+  ) values(p_lobby_id,dst.actor_id,dst.position,dst.creature_instance_id,p_expected_turn,actor)
+  on conflict(lobby_id,actor_id,position) do nothing;
  end if;
  return event_row;
 end;
