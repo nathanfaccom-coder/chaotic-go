@@ -180,6 +180,7 @@ function embaralharArray(array) {
 
 window.carregarDeckParaBatalha = function(salaId, souP1) {
     motorReacaoDuardinLocal = null;
+    reflexosDuardinAplicados.clear();
     campoJogador = { c1: null, c2: null, c3: null, c4: null, c5: null, c6: null };
     window.campoOponente = { c1: null, c2: null, c3: null, c4: null, c5: null, c6: null };
     window.slotSelecionadoMovimento = null;
@@ -1321,7 +1322,7 @@ window.atualizarTelaBatalha = atualizarTelaBatalha; // 🔥 A PONTE DO RENDERIZA
 
 let sequenciaDanoDuardin = 0;
 let motorReacaoDuardinLocal = null;
-window.resolverReacaoDanoLocal = function(alvoId, quantidade, tipo, origemId = null) {
+window.resolverReacaoDanoLocal = function(alvoId, quantidade, tipo, origemId = null, eventoId = null) {
     if (window.salaBatalhaAtual && window.salaBatalhaAtual !== "sala_simulada") return null;
     const readBoard = () => Object.fromEntries([
         ...Object.entries(campoJogador || {}).map(([k,c]) => ['jog-'+k,c]),
@@ -1337,15 +1338,16 @@ window.resolverReacaoDanoLocal = function(alvoId, quantidade, tipo, origemId = n
         },
         onError: err => console.warn('Reação Duardin:',err)
     });
-    return motorReacaoDuardinLocal.react({id:'local-dano-'+(++sequenciaDanoDuardin),targetId:alvoId,sourceId:origemId,amount:Number(quantidade),kind:tipo});
+    return motorReacaoDuardinLocal.react({id:eventoId ?? 'local-dano-'+(++sequenciaDanoDuardin),targetId:alvoId,sourceId:origemId,amount:Number(quantidade),kind:tipo});
 };
+const reflexosDuardinAplicados = new Set();
 async function aplicarReflexoDuardinLocal(resultado) {
     const reflexo = resultado?.reflectedEvent;
-    if (!reflexo || aplicarReflexoDuardinLocal.aplicados?.has(reflexo)) return;
-    (aplicarReflexoDuardinLocal.aplicados ??= new WeakSet()).add(reflexo);
+    if (!reflexo?.id || reflexosDuardinAplicados.has(reflexo.id)) return;
+    reflexosDuardinAplicados.add(reflexo.id);
     const inimigo = obterCriaturaNoSlot(reflexo.targetId);
     if (!inimigo || inimigo.morrendo || Number(inimigo.hpAtual) <= 0) return;
-    const escolha = window.resolverReacaoDanoLocal(reflexo.targetId,reflexo.amount,"ability",reflexo.sourceId);
+    const escolha = window.resolverReacaoDanoLocal(reflexo.targetId,reflexo.amount,"ability",reflexo.sourceId,reflexo.id);
     const defesa = escolha ? await escolha : null;
     if (obterCriaturaNoSlot(reflexo.targetId) !== inimigo || inimigo.morrendo || Number(inimigo.hpAtual) <= 0) return;
     const dano = defesa ? defesa.incomingDamage : reflexo.amount;
