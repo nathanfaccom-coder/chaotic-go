@@ -1614,7 +1614,7 @@ function makeClient(actor) {
     }
   };
 }
-function browser(actor) {
+function browser(actor,client=makeClient(actor),duardin1x1=false) {
   const nodes=new Map();
   function el(id) {
     if(!nodes.has(id)) nodes.set(id,{
@@ -1630,7 +1630,8 @@ function browser(actor) {
   }
   el("tela-menu");el("tela-entrada-drome");
   const document={getElementById:id=>nodes.get(id)||null,querySelectorAll:()=>[]};
-  const context={window:{ChaoticAuthUser:{id:actor},ChaoticAuth:{getClient:()=>makeClient(actor)}},
+  const context={window:{ChaoticAuthUser:{id:actor},ChaoticAuth:{getClient:()=>client}},
+    CHAOTIC_DUARDIN_1X1_STAGING:duardin1x1,
     document,navigator:{clipboard:{writeText:async()=>{}}},
     setInterval:()=>1,clearInterval:()=>{},Date,console};
   vm.runInNewContext(source,context);
@@ -1638,6 +1639,45 @@ function browser(actor) {
   el.crossBoardContact=context.window.chaoticPreviewContact;
   return el;
 }
+test("1x1 Duardin waits for the defender's optional protection and refreshes the HP panel",async()=>{
+  const hostId="duardin-1x1-host",guestId="duardin-1x1-guest";
+  const client=makeClient(guestId),baseFrom=client.from,baseRpc=client.rpc;
+  let reaction=null;
+  const responses=[];
+  client.from=table=>table==="chaotic_preview_duardin_1x1_reactions"?{
+    select(){return this;},
+    eq(key,value){if(key==="lobby_id")this.lobbyId=value;else this.turn=value;return this;},
+    async limit(){return {data:reaction?.lobby_id===this.lobbyId&&reaction?.turn_no===this.turn?[{...reaction}]:[],error:null};}
+  }:baseFrom(table);
+  client.rpc=async(method,args)=>{
+    if(method!=="chaotic_respond_preview_duardin_1x1")return baseRpc(method,args);
+    responses.push({...args});
+    reaction={...reaction,choice:args.p_choice};
+    return {data:{hp_before:70,hp_after:70,duardin_prevented_damage:75},error:null};
+  };
+  const host=browser(hostId),guest=browser(guestId,client,true);
+  host("lobby-select-mode").value="1x1";
+  await host("lobby-create-btn").onclick();
+  const code=host("lobby-room-code").textContent;
+  const id=[...rooms.values()].find(room=>room.code===code).id;
+  guest("lobby-input-code").value=code;
+  await guest("lobby-join-btn").onclick();
+  await host("lobby-refresh").onclick();
+  await host("lobby-turn-start").onclick();
+  await guest("lobby-turn-refresh").onclick();
+  assert.equal(guest("lobby-duardin-1x1-protect").hidden,true);
+
+  reaction={lobby_id:id,turn_no:1,attacker_id:hostId,defender_id:guestId,raw_damage:75,choice:null};
+  await guest("lobby-turn-refresh").onclick();
+  assert.match(guest("lobby-duardin-1x1-status").textContent,/75 de dano de treino/);
+  assert.equal(guest("lobby-duardin-1x1-protect").hidden,false);
+  assert.equal(guest("lobby-duardin-1x1-pass").hidden,false);
+  assert.deepEqual(responses,[]);
+  await guest("lobby-duardin-1x1-protect").onclick();
+  assert.deepEqual(responses,[{p_lobby_id:id,p_expected_turn:1,p_choice:"duardin_proteger"}]);
+  assert.equal(guest("lobby-duardin-1x1-protect").hidden,true);
+  assert.match(guest("lobby-notice").textContent,/Duardin protegeu contra 75/);
+});
 test("ordered turns, replay prevention, unauthorized opponent and stop",async()=>{
   const host=browser("host"),guest=browser("guest");
   host("lobby-select-mode").value="1x1";

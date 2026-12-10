@@ -7,6 +7,7 @@
   let room = null, poll = null, liveChannel = null, busy = false, match = null, declarations = [], board = [], clashes = [], baseDamage = [], modifiers = [], dice = [], loadouts = [], attackInstances = [], individualDamage = [], equipmentReveals = [], attackWallets = [], handCards = [], initiatives = [], roomLocations = [], effectCandidates = [], hpWallets = [], hpEvents = [], resolutionAudits = [], burstWindows = [], burstOrderPlans = [], burstEquipmentResponses = [], burstEquipmentEffects = [], burstPriority = [], burstPriorityPasses = [], burstMugicIntents = [], burstMugicCounterplans = [], mugicTrainingWallets = [], mugicTrainingSettlements = [], trainingAbilityEvents = [], harpTrainingEvents = [], allies3x3 = [], transfers3x3 = [], hp3x3 = [], board3x3 = [], moves3x3 = [], contacts3x3 = [], attackProjections3x3 = [], hand3x3 = [], borrowedAttacks3x3 = [], borrowedPlan3x3 = null, borrowedPriority3x3 = null, handWallet3x3 = [], costChecks3x3 = [], attackSpends3x3 = [], discard3x3 = [], drawEvents3x3 = [], defenseWindows3x3 = [], elementalInspections3x3 = [], creatureChecks3x3 = [], privateEquipmentChecks3x3 = [], dynamicElementChecks3x3 = [], trainingDamage3x3 = [], trainingKnockouts3x3 = [], trainingOutcomes3x3 = [], trainingAttackLocks3x3 = [], sonarSearchEvents3x3 = [], sonarSearchChoices3x3 = [], sonarChoiceKey3x3 = "", faceStates3x3 = [], ventoRevealEvents3x3 = [], borrowedRevealEvents3x3 = [], playerPresence3x3 = null;
   // Latest privacy-safe, server-owned 3x3 attack checkpoint. No local replay.
   let resumePhase3x3 = null;
+  let duardin1x1Reaction = null;
   // Original attack cards stay intact. Only these catalog IDs currently
   // have experimental 3x3 damage endpoints; projection still supports all.
   const resolvableTrainingAttacks3x3=new Set(["101","104","105","107","108","109","110","111","112","113","114","115"]);
@@ -476,7 +477,18 @@
       &&roomLocations.length>0&&!hpWallets.length&&!individualDamage.length);
     const hpAttack=hpWallets.find(x=>x.actor_id===userId);
     const hpDefender=hpWallets.find(x=>x.actor_id===dmg?.defender_id);
-    $("lobby-hp-apply").hidden=!(room.mode==="1x1"&&myTurn&&hpReady
+    const duardinPending=room.mode==="1x1"&&globalThis.CHAOTIC_DUARDIN_1X1_STAGING===true
+      &&duardin1x1Reaction?.lobby_id===room.id&&duardin1x1Reaction.turn_no===match.turn_no
+      &&duardin1x1Reaction.choice===null&&match.status==="active"&&room.status==="ready"
+      &&duardin1x1Reaction.attacker_id===match.current_player&&new Date(room.expires_at).getTime()>Date.now();
+    const canChooseDuardin=duardinPending&&duardin1x1Reaction.defender_id===userId;
+    $("lobby-duardin-1x1-status").hidden=!duardinPending;
+    $("lobby-duardin-1x1-status").textContent=canChooseDuardin
+      ?"Duardin receberá "+duardin1x1Reaction.raw_damage+" de dano de treino."
+      :duardinPending?"Aguardando a escolha do defensor.":"";
+    $("lobby-duardin-1x1-protect").hidden=!canChooseDuardin;
+    $("lobby-duardin-1x1-pass").hidden=!canChooseDuardin;
+    $("lobby-hp-apply").hidden=!(room.mode==="1x1"&&myTurn&&hpReady&&!duardinPending
       &&dmg&&dmg.calculation_status==="partial_estimate"
       &&dmg.cost_status==="test_spent"&&dmg.preview_subtotal!==null
       &&hpAttack?.hp_remaining>0&&hpDefender?.hp_remaining>0
@@ -912,7 +924,8 @@
     const panel=$("lobby-hp-ledger");
     if(!panel)return;
     panel.hidden=!room||!match||room.mode!=="1x1";
-    if(panel.hidden){hpWallets=[];hpEvents=[];return;}
+    if(panel.hidden){hpWallets=[];hpEvents=[];duardin1x1Reaction=null;return;}
+    const lobbyId=room.id,turn=match.turn_no,view=viewGeneration;
     const wallet=await api.from("chaotic_preview_hp_wallets")
       .select("actor_id,creature_instance_id,location_id,hp_max,hp_remaining,projected_hits")
       .eq("lobby_id",room.id).limit(2);
@@ -923,6 +936,14 @@
       .eq("lobby_id",room.id).order("turn_no",{ascending:false}).limit(15);
     if(history.error)throw new Error(history.error.message);
     hpEvents=history.data||[];
+    if(globalThis.CHAOTIC_DUARDIN_1X1_STAGING===true){
+      const {data,error}=await api.from("chaotic_preview_duardin_1x1_reactions")
+        .select("lobby_id,turn_no,attacker_id,defender_id,raw_damage,choice")
+        .eq("lobby_id",lobbyId).eq("turn_no",turn).limit(1);
+      if(!isActionContextCurrent(lobbyId,turn,view))return;
+      if(error)throw new Error(error.message);
+      duardin1x1Reaction=data?.[0]??null;
+    }
     const hpDisplay=id=>{
       const h=hpWallets.find(x=>x.actor_id===id);
       return h?h.hp_remaining+"/"+h.hp_max+" HP de teste":"não iniciado";
@@ -2758,6 +2779,10 @@
           event:"*",schema:"public",table:"chaotic_preview_burst_equipment_effects",filter:"lobby_id=eq."+lobbyId
         },sync)
         ;
+      if(room.mode==="1x1"&&globalThis.CHAOTIC_DUARDIN_1X1_STAGING===true)
+        liveChannel.on("postgres_changes",{
+          event:"*",schema:"public",table:"chaotic_preview_duardin_1x1_reactions",filter:"lobby_id=eq."+lobbyId
+        },sync);
       subscribedChannel=liveChannel;
       subscribedChannel.subscribe(status=>{
         // Ignore a late callback belonging to an abandoned room/channel.
@@ -3265,6 +3290,9 @@
       '<button id="lobby-hp-prepare" type="button" hidden>Iniciar HP de teste das duas criaturas</button>',
       '<p id="lobby-hp-summary" class="lobby-events">HP experimental ainda não iniciado.</p>',
       '<button id="lobby-hp-apply" type="button" hidden>Acumular dano hipotético deste turno</button>',
+      '<p id="lobby-duardin-1x1-status" aria-live="polite" hidden></p>',
+      '<button id="lobby-duardin-1x1-protect" type="button" hidden>Proteger Duardin (1 ficha)</button>',
+      '<button id="lobby-duardin-1x1-pass" type="button" hidden>Recusar proteção</button>',
       '<p id="lobby-hp-events" class="lobby-events">Nenhum dano acumulado de teste.</p>',
       '</section>',
       '<section id="lobby-individual-preview" class="lobby-combat">',
@@ -4510,9 +4538,29 @@
         p_lobby_id:room.id,p_expected_turn:match.turn_no
       });
       await refreshHpLedger();
+      if(r.status==="awaiting_choice"){
+        note("Aguardando a escolha do defensor antes de aplicar o dano de treino.");
+        return;
+      }
       note("HP de TESTE atualizado: "+r.hp_before+" → "+r.hp_after+
         ". Dano final NÃO verificado. HP real e turnos intactos.");
     });
+    const respondDuardin1x1=choice=>action(async()=>{
+      if(globalThis.CHAOTIC_DUARDIN_1X1_STAGING!==true||!room||!match||room.mode!=="1x1"
+        ||duardin1x1Reaction?.lobby_id!==room.id||duardin1x1Reaction.turn_no!==match.turn_no
+        ||duardin1x1Reaction.defender_id!==userId||duardin1x1Reaction.choice!==null)return;
+      const lobbyId=room.id,turn=match.turn_no,view=viewGeneration;
+      const r=await rpc("chaotic_respond_preview_duardin_1x1",{
+        p_lobby_id:lobbyId,p_expected_turn:turn,p_choice:choice
+      });
+      if(!isActionContextCurrent(lobbyId,turn,view))return;
+      await refreshHpLedger();
+      await refreshMugicTrainingTokens();
+      note(r.duardin_prevented_damage>0?"Duardin protegeu contra "+r.duardin_prevented_damage+" de dano de treino."
+        :"Proteção recusada. HP de treino: "+r.hp_before+" → "+r.hp_after+".");
+    });
+    $("lobby-duardin-1x1-protect").onclick=()=>respondDuardin1x1("duardin_proteger");
+    $("lobby-duardin-1x1-pass").onclick=()=>respondDuardin1x1("pass");
     $("lobby-effect-candidate-capture").onclick = () => action(async()=>{
       if(!room||!match||room.mode!=="1x1"||match.status!=="active"
         ||match.current_player!==userId)return;
