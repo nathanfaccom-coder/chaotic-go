@@ -12,13 +12,13 @@ Updated: 2026-12-09 22:39 America/Sao_Paulo.
 ## Latest delivery
 - Checkpoint created in commit ddb6dd79a43a66122ed90badb7c1803f7448da26.
 - CI infrastructure fixed: commit 23163194a7d8ed506a651b0f0be60e392a6480b2 changes .github/workflows/test-chaotic.yml to validate pushes to active branch and PRs targeting main. No test command weakened.
-- Regression test correction: commit 2853787b12938934d037652c17c7ee60e7b58371 changes tests/progression-ledger-v01130.test.mjs to use unique descending UUIDs, exercise rejection of each malformed receipt independently (including valid row alongside invalid one), and verify the explicit zero recent-receipts summary. Production reward code untouched. This is test maintenance, not a new gameplay feature. Validation pending.
+- Regression test correction: commit 2853787b12938934d037652c17c7ee60e7b58371 changes tests/progression-ledger-v01130.test.mjs to use unique descending UUIDs, exercise rejection of each malformed receipt independently (including valid row alongside invalid one), and verify the explicit zero recent-receipts summary. Production reward code untouched. This is test maintenance, not a new gameplay feature. Validated by run 48450207028: 638/638 passed and module syntax checks passed.
 - No new gameplay delivery, merge or deployment in this session.
 
 ## Tests and blockers
 - GitHub Actions run 48450052038, commit 23163194, completed 2026-12-09 22:38 BRT: 635 passed, 3 failed, 638 total. Syntax checks skipped after failure. https://github.com/nathanfaccom-coder/chaotic-go/actions/runs/48450052038
 - All 3 failures in tests/progression-ledger-v01130.test.mjs: positive receipts lacked cursor IDs; invalid receipt test expected empty instead of fail-closed error; empty ledger expected blank instead of explicit zero recent records. Patch 2853787 addresses these without relaxing security.
-- Push-run lookup immediately after patch returned no run yet. Recheck latest HEAD after this checkpoint, then jobs/logs.
+- GitHub Actions run 48450207028 for 2853787 completed successfully at 22:39 BRT: 638 passed, zero failed/skipped; syntax checks passed. https://github.com/nathanfaccom-coder/chaotic-go/actions/runs/48450207028. Subsequent commits touch this status document only; verify latest head CI and concurrent changes before merging.
 - Terminal git ls-remote failed DNS; direct connector plus Actions works. Initial PR-only attempt did not trigger workflow; branch trigger fixed this. Do not repeat failing terminal or PR-only strategy.
 - No Supabase changes or publication; no user intervention needed currently.
 
