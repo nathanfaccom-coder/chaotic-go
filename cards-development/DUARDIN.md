@@ -68,3 +68,9 @@ A proteção contra veneno zera apenas o dano daquele evento; não cura nem reti
 
 ## Proteção contra reflexão local
 - O dano refletido passa pela reação de proteção do lado atingido, classificado como habilidade para impedir reflexão recursiva. A aplicação aguarda a escolha e revalida a identidade do alvo. Três testes isolados aprovados; navegador e servidor ainda pendentes.
+
+
+## Reflexão local por identificador
+- O teste de regressão reproduziu HP final 0 em vez de 20 ao entregar três cópias do mesmo evento. A liquidação local agora reserva o identificador antes de aguardar proteção e encaminha o mesmo identificador ao motor de reações. O registro é limpo ao reiniciar a partida.
+- Implementação em `2c1fa95e53c5c8cbcc95973a60af836916619396` e teste em `03835e6c24c971a2cf56fb705918049b3bffa251`. Passaram a checagem de sintaxe e os arquivos duardin-local.test.mjs e duardin-reflection-local.test.mjs. A correção cobre a reflexão local durante a partida.
+- Próxima ação: montar PostgreSQL isolado com a RPC original do ataque 105, aplicar o piloto e executar duardin-105-integration.test.sql. Reproduzir o bloqueio de reflexão letal antes de implementar registro e liquidação atômica dos dois nocautes, com testes de retransmissão concorrente. Usar ambiente descartável, sem fixtures no Supabase de produção.
