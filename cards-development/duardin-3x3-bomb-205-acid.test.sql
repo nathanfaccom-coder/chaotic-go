@@ -2,12 +2,13 @@
 \set bomb_viper_seed_only 1
 \ir duardin-3x3-bomb-205-viper.test.sql
 
-create function pg_temp.prepare_3x3_acid_with_bombs(
+create function pg_temp.prepare_3x3_paid_attack_with_bombs(
  r uuid,h uuid,g uuid,host_hp integer default 25,guest_hp integer default 10,
  host_bomb boolean default false,guest_bomb boolean default true,
  host_last boolean default true,guest_last boolean default true,host_leader_slot integer default null,
  reaction text default null,reflection_response text default null,
- defender_equipment text default 'gear-205',attacker_equipment text default 'gear-host-205'
+ defender_equipment text default 'gear-205',attacker_equipment text default 'gear-host-205',
+ attack_id text default '101',hold_defense boolean default false
 ) returns void language plpgsql as $setup$
 declare
  turn integer;
@@ -44,7 +45,7 @@ begin
  end loop;
  if (select hp_remaining from public.chaotic_preview_3x3_hp_wallets where lobby_id=r and actor_id=h and position=4)<>host_hp
   or (select hp_remaining from public.chaotic_preview_3x3_hp_wallets where lobby_id=r and actor_id=g and position=4)<>guest_hp
- then raise exception 'Os HPs do contato 101 não vieram dos ataques e tiques originais';end if;
+ then raise exception 'Os HPs do contato não vieram dos ataques e tiques originais';end if;
  if guest_bomb and defender_equipment is distinct from 'gear-205' then
   update public.chaotic_game_nodes set data=jsonb_set(data,'{equipamentos,3}',coalesce(to_jsonb(defender_equipment),'null'))
   where user_id=g and node_path='decks/3x3_slot_1';
@@ -58,15 +59,17 @@ begin
   update public.chaotic_game_nodes set data=jsonb_set(data,'{equipamentos,3}',coalesce(to_jsonb(attacker_equipment),'null'))
   where user_id=h and node_path='decks/3x3_slot_1';
  end if;
- perform pg_temp.prepare_3x3_second_bomb_attack(r,g,h,guest_hp,'101',false,reaction,reflection_response,t=>7);
+ perform pg_temp.prepare_3x3_second_bomb_attack(r,g,h,guest_hp,attack_id,false,reaction,reflection_response,t=>7,hold_defense=>hold_defense);
 end;
 $setup$;
 
+\if :{?bomb_acid_seed_only}
+\else
 \if :{?bomb_acid_red}
 do $red$
 declare r uuid:=gen_random_uuid(); h uuid:=gen_random_uuid(); g uuid:=gen_random_uuid();
 begin
- perform pg_temp.prepare_3x3_acid_with_bombs(r,h,g);
+ perform pg_temp.prepare_3x3_paid_attack_with_bombs(r,h,g);
  perform pg_temp.expect_3x3_bomb_error(format(
   'select public.chaotic_apply_preview_3x3_training_acid_101(%L,7)',r),'somente defensor SEM equipamento');
  if not exists(select 1 from chaotic_internal.duardin_3x3_bomb_205_reveals where lobby_id=r and owner_id=g and turn_no=1)
@@ -79,7 +82,7 @@ end;
 $red$;
 \else
 \if :{?bomb_acid_concurrency}
-select pg_temp.prepare_3x3_acid_with_bombs(:'lobby',:'host',:'guest');
+select pg_temp.prepare_3x3_paid_attack_with_bombs(:'lobby',:'host',:'guest');
 commit;
 \else
 do $direct$
@@ -90,7 +93,7 @@ declare
 begin
  for s in select * from (values(25,10,null,0),(40,15,4,5)) v(host_hp,guest_hp,leader,bonus) loop
   r:=gen_random_uuid();h:=gen_random_uuid();g:=gen_random_uuid();
-  perform pg_temp.prepare_3x3_acid_with_bombs(r,h,g,host_hp=>s.host_hp,guest_hp=>s.guest_hp,host_leader_slot=>s.leader);
+  perform pg_temp.prepare_3x3_paid_attack_with_bombs(r,h,g,host_hp=>s.host_hp,guest_hp=>s.guest_hp,host_leader_slot=>s.leader);
   hit:=public.chaotic_apply_preview_3x3_training_acid_101(r,7);
   if hit.base_damage<>10 or hit.elemental_bonus_damage<>s.bonus or hit.hp_after<>0 or hit.hp_before<>s.guest_hp
    or hit.duardin_prevented_damage<>0 or hit is distinct from public.chaotic_apply_preview_3x3_training_acid_101(r,7)
@@ -128,7 +131,7 @@ begin
  for s in select * from (values(20,40,null,10,null),(25,25,4,15,'pass')) v(host_hp,guest_hp,leader,raw_damage,response)
  loop
   r:=gen_random_uuid();h:=gen_random_uuid();g:=gen_random_uuid();
-  perform pg_temp.prepare_3x3_acid_with_bombs(r,h,g,host_hp=>s.host_hp,guest_hp=>s.guest_hp,host_bomb=>true,
+  perform pg_temp.prepare_3x3_paid_attack_with_bombs(r,h,g,host_hp=>s.host_hp,guest_hp=>s.guest_hp,host_bomb=>true,
    guest_bomb=>false,host_leader_slot=>s.leader,reaction=>'duardin_refletir',reflection_response=>s.response);
   hit:=public.chaotic_apply_preview_3x3_training_acid_101(r,7);
   if hit.hp_after<>s.guest_hp-s.raw_damage or hit.elemental_bonus_damage<>s.raw_damage-10
@@ -161,7 +164,7 @@ begin
   (null,null,25,20,false,4,5,25,2)
  ) v(choice,response,host_hp,guest_hp,host_bomb,leader,guest_after,host_after,tokens) loop
   r:=gen_random_uuid();h:=gen_random_uuid();g:=gen_random_uuid();
-  perform pg_temp.prepare_3x3_acid_with_bombs(r,h,g,host_hp=>s.host_hp,guest_hp=>s.guest_hp,host_bomb=>s.host_bomb,
+  perform pg_temp.prepare_3x3_paid_attack_with_bombs(r,h,g,host_hp=>s.host_hp,guest_hp=>s.guest_hp,host_bomb=>s.host_bomb,
    host_last=>(s.leader is distinct from 5),host_leader_slot=>s.leader,reaction=>s.choice,reflection_response=>s.response);
   hit:=public.chaotic_apply_preview_3x3_training_acid_101(r,7);
   if hit.hp_after<>s.guest_after or hit is distinct from public.chaotic_apply_preview_3x3_training_acid_101(r,7)
@@ -182,7 +185,7 @@ declare r uuid; h uuid; g uuid; last_team boolean;
 begin
  foreach last_team in array array[false,true] loop
   r:=gen_random_uuid();h:=gen_random_uuid();g:=gen_random_uuid();
-  perform pg_temp.prepare_3x3_acid_with_bombs(r,h,g,host_hp=>20,host_bomb=>true,host_last=>last_team,
+  perform pg_temp.prepare_3x3_paid_attack_with_bombs(r,h,g,host_hp=>20,host_bomb=>true,host_last=>last_team,
    guest_last=>last_team,reaction=>'duardin_refletir');
   hit:=public.chaotic_apply_preview_3x3_training_acid_101(r,7);
   if hit.hp_after<>0 or (select hp_remaining from public.chaotic_preview_3x3_hp_wallets
@@ -233,7 +236,7 @@ begin
   (true,'gear-205',null,false,false,'atacante sem equipamento')
  ) v(host_bomb,defender_gear,attacker_gear,stale,duplicate,e) loop
   r:=gen_random_uuid();h:=gen_random_uuid();g:=gen_random_uuid();
-  perform pg_temp.prepare_3x3_acid_with_bombs(r,h,g,host_bomb=>s.host_bomb,defender_equipment=>s.defender_gear,
+  perform pg_temp.prepare_3x3_paid_attack_with_bombs(r,h,g,host_bomb=>s.host_bomb,defender_equipment=>s.defender_gear,
    attacker_equipment=>s.attacker_gear);
   if s.stale then
    update public.chaotic_game_nodes set data=jsonb_set(data,'{equipamentos,3}','null')
@@ -264,7 +267,7 @@ create trigger test_reject_acid_bomb before insert on chaotic_internal.duardin_3
 do $rollback$
 declare r uuid:=gen_random_uuid(); h uuid:=gen_random_uuid(); g uuid:=gen_random_uuid();
 begin
- perform pg_temp.prepare_3x3_acid_with_bombs(r,h,g,host_hp=>20,host_bomb=>true,host_last=>false,
+ perform pg_temp.prepare_3x3_paid_attack_with_bombs(r,h,g,host_hp=>20,host_bomb=>true,host_last=>false,
   guest_last=>false,reaction=>'duardin_refletir');
  perform pg_temp.expect_3x3_bomb_error(format(
   'select public.chaotic_apply_preview_3x3_training_acid_101(%L,7)',r),'Falha sintética');
@@ -284,5 +287,6 @@ $rollback$;
 set constraints all immediate;
 select 'PASS: 17 cases for Acid 101 and a revealed Bomb, including elemental damage, reflection and rollback' as result;
 rollback;
+\endif
 \endif
 \endif

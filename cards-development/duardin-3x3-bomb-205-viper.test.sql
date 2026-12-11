@@ -42,7 +42,8 @@ $seed$;
 -- Seed the hand and contact for an authentic follow-up payment in the same room.
 create function pg_temp.prepare_3x3_second_bomb_attack(
  r uuid,h uuid,g uuid,host_hp integer,attack_id text,arm_host boolean,
- defense_choice text default null,reflection_choice text default null,t integer default 2
+ defense_choice text default null,reflection_choice text default null,t integer default 2,
+ hold_defense boolean default false
 ) returns void language plpgsql as $setup$
 declare
  src public.chaotic_preview_3x3_hp_wallets;
@@ -56,6 +57,7 @@ declare
  cost integer;
  source_elements jsonb;
  acid boolean:=attack_id='101';
+ fire boolean:=attack_id='104';
 begin
  select * into src from public.chaotic_preview_3x3_hp_wallets where lobby_id=r and actor_id=g and position=4;
  select * into dst from public.chaotic_preview_3x3_hp_wallets where lobby_id=r and actor_id=h and position=4;
@@ -114,8 +116,8 @@ begin
   (lobby_id,turn_no,attacker_id,defender_id,attacker_slot,defender_slot,attack_instance_id,catalog_attack_id,
    attack_name,base_damage,fire_component,water_component,earth_component,air_component,special_resolution,
    attacker_hp_at_contact,defender_hp_at_contact)
-  values(r,t,g,h,4,4,instance,attack_id,attack_name,damage,5*acid::integer,5*acid::integer,0,0,
-   'none',src.hp_remaining,host_hp);
+  values(r,t,g,h,4,4,instance,attack_id,attack_name,damage,5*(acid or fire)::integer,5*acid::integer,0,0,
+   case when fire then 'six_sided_base_multiplier' else 'none' end,src.hp_remaining,host_hp);
  insert into public.chaotic_preview_3x3_creature_element_checks
   (lobby_id,turn_no,attacker_id,defender_id,attacker_slot,defender_slot,
    attacker_creature_instance_id,defender_creature_instance_id,attacker_creature_name,defender_creature_name,
@@ -128,6 +130,10 @@ begin
   perform public.chaotic_reserve_preview_3x3_bomb_205(r,t,'gear-host-205');
  else
   perform public.chaotic_inspect_preview_3x3_private_defender_equipment(r,t);
+ end if;
+ if hold_defense then
+  perform set_config('request.jwt.claim.sub',g::text,true);
+  return;
  end if;
  if defense_choice is null then
   perform public.chaotic_pass_preview_3x3_defense(r,t);
