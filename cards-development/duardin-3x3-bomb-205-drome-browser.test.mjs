@@ -13,10 +13,11 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
 
 const [container, database, scenario='combat'] = process.argv.slice(2);
-assert.ok(container && database && ['combat','poison','reflection'].includes(scenario),
- 'Pass a disposable container, database, and an optional combat, poison or reflection scenario');
+assert.ok(container && database && ['combat','poison','reflection','vento'].includes(scenario),
+ 'Pass a disposable container, database, and an optional combat, poison, reflection or vento scenario');
 const poison = scenario==='poison';
 const reflection = scenario==='reflection';
+const vento = scenario==='vento';
 const docker = (args, input) => execFileSync('docker', args, {input, encoding:'utf8'}).trim();
 assert.equal(docker(['inspect','--format','{{.HostConfig.NetworkMode}}',container]), 'none');
 const psql = (sql, args=[]) => docker(['exec','-i',container,'psql','-XqAt','-U','postgres','-d',database,
@@ -25,7 +26,7 @@ assert.equal(psql('select count(*) from public.chaotic_lobbies;'), '0');
 
 const fixtures = ['duardin-113-114-integration.test.sql','duardin-3x3-bomb-205.test.sql',
  'duardin-3x3-bomb-205-viper.test.sql',
- 'duardin-3x3-bomb-205-'+(poison?'poison':reflection?'reflection':'drome')+'.test.sql'];
+ 'duardin-3x3-bomb-205-'+(scenario==='combat'?'drome':scenario)+'.test.sql'];
 const fixtureDir = docker(['exec',container,'mktemp','-d']);
 const profile = mkdtempSync(join(tmpdir(),'drome-bomb-'));
 const lobby = randomUUID();
@@ -95,7 +96,7 @@ function html(side){
  const side=${JSON.stringify(side)}, actor=${JSON.stringify(actor)}, lobby=${JSON.stringify(lobby)};
  window.fixturePageKey=${JSON.stringify(randomUUID())};
  window.CHAOTIC_DUARDIN_106_STAGING=true;
- window.CHAOTIC_DUARDIN_105_STAGING=${JSON.stringify(reflection)};
+ window.CHAOTIC_DUARDIN_105_STAGING=${JSON.stringify(reflection||vento)};
  window.CHAOTIC_DUARDIN_106_TURN_STAGING=${JSON.stringify(poison)};
  window.CHAOTIC_DUARDIN_3X3_BOMB_205_STAGING=true;
  window.ChaoticAuthUser={id:actor};
@@ -153,7 +154,7 @@ try{
  for(const fixture of fixtures)
   docker(['cp',fileURLToPath(new URL(fixture,import.meta.url)),container+':'+fixtureDir+'/'+fixture]);
  const seedFlags=reflection?['-v','bomb_reflection_concurrency=1','-v','bomb_reflection_browser=1']
-  :['-v',poison?'bomb_poison_concurrency=1':'bomb_drome_browser=1'];
+  :['-v',poison?'bomb_poison_concurrency=1':vento?'bomb_vento_concurrency=1':'bomb_drome_browser=1'];
  psql('',[...pgVars,...seedFlags,'-f',fixtureDir+'/'+fixtures.at(-1)]);
  server.listen(0,'127.0.0.1');
  await once(server,'listening');
@@ -248,11 +249,14 @@ try{
    where lobby_id=${sqlText(lobby)} and turn_no=2 and hp_after=0;`),'1');
   assert.deepEqual(browserErrors,[]);
   console.log('PASS: two Chromium sessions recovered a poison-triggered Bomb and advanced the turn without repeating the tick.');
- }else if(reflection){
-  await wait(guest,visible('lobby-3x3-training-damage'));
-  await click(guest,'lobby-3x3-training-damage');
-  await wait(guest,'Boolean('+refuse+')');
-  await evaluate(guest,refuse+'.click()');
+ }else if(reflection||vento){
+  const striker=reflection?guest:host;
+  await wait(striker,visible('lobby-3x3-training-damage'));
+  await click(striker,'lobby-3x3-training-damage');
+  if(reflection){
+   await wait(striker,'Boolean('+refuse+')');
+   await evaluate(striker,refuse+'.click()');
+  }
   await wait(guest,visible(suffix+'targeting'));
   await navigate(guest);
   await wait(guest,visible(suffix+'targeting'));
@@ -269,10 +273,10 @@ try{
   await navigate(guest);
   await wait(guest,ref('status')+"?.textContent.includes('Empate')");
   assert.deepEqual(mutations,['chaotic_target_preview_3x3_bomb_205','chaotic_respond_preview_3x3_bomb_205']);
-  assert.equal(psql(`select count(*) from chaotic_internal.duardin_3x3_bomb_205_reflected_origins
-   where lobby_id=${sqlText(lobby)} and owner_id=${sqlText(users.guest)};`),'1');
+  assert.equal(psql(`select count(*) from chaotic_internal.duardin_3x3_bomb_205_pending
+   where lobby_id=${sqlText(lobby)} and owner_id=${sqlText(users.guest)} and reflection_origin=${reflection} and hp_after=0;`),'1');
   assert.deepEqual(browserErrors,[]);
-  console.log('PASS: two Chromium sessions recovered the attacker Bomb after reflected Vento Forte and saw the same draw.');
+  console.log('PASS: two Chromium sessions recovered the Bomb after '+(reflection?'reflected':'direct')+' Vento Forte and saw the same draw.');
  }else{
   await wait(guest,visible(suffix+'reserve'));
   await wait(host,visible('lobby-turns')+' && '+ref('')+'?.hidden');

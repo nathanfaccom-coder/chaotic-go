@@ -39,26 +39,28 @@ begin
 end;
 $seed$;
 
--- Authentic second payment in the same match, with the attacker and defender
--- reversed. The fixture sets the surviving host's HP before the new contact.
+-- Seed the hand and contact for an authentic follow-up payment in the same room.
 create function pg_temp.prepare_3x3_second_bomb_attack(
  r uuid,h uuid,g uuid,host_hp integer,attack_id text,arm_host boolean,
- defense_choice text default null,reflection_choice text default null
-)
-returns void language plpgsql as $setup$
+ defense_choice text default null,reflection_choice text default null,t integer default 2
+) returns void language plpgsql as $setup$
 declare
- source_hp integer;
- host_name text;
+ src public.chaotic_preview_3x3_hp_wallets;
+ dst public.chaotic_preview_3x3_hp_wallets;
+ wallet public.chaotic_preview_3x3_attack_wallets;
+ card_slot integer;
+ points integer;
+ instance text:='owned-fixture-'||t::text;
  attack_name text:=case attack_id when '105' then 'Vento Forte' else 'Armadilha de Víbora' end;
  damage integer:=case attack_id when '105' then 5 else 15 end;
  cost integer:=case attack_id when '105' then 1 else 3 end;
 begin
- select hp_remaining into source_hp from public.chaotic_preview_3x3_hp_wallets
- where lobby_id=r and actor_id=g and position=4;
- select creature_name into host_name from public.chaotic_preview_3x3_hp_wallets
- where lobby_id=r and actor_id=h and position=4;
- update public.chaotic_preview_3x3_hp_wallets set hp_remaining=host_hp,damage_events=damage_events+1
- where lobby_id=r and actor_id=h and position=4;
+ select * into src from public.chaotic_preview_3x3_hp_wallets where lobby_id=r and actor_id=g and position=4;
+ select * into dst from public.chaotic_preview_3x3_hp_wallets where lobby_id=r and actor_id=h and position=4;
+ if dst.hp_remaining is distinct from host_hp then
+  update public.chaotic_preview_3x3_hp_wallets set hp_remaining=host_hp,damage_events=damage_events+1
+  where lobby_id=r and actor_id=h and position=4;
+ end if;
  if arm_host then
   update public.chaotic_game_nodes set data=data||'{"equipamentos":[null,null,null,"gear-host-205",null,null]}'::jsonb
   where user_id=h and node_path='decks/3x3_slot_1';
@@ -68,55 +70,66 @@ begin
  end if;
 
  perform set_config('request.jwt.claim.sub',g::text,true);
- insert into public.chaotic_preview_3x3_attack_wallets
-  (lobby_id,actor_id,deck_slot,prepared_turn,last_draw_turn,total_cards) values(r,g,1,2,2,3);
+ update public.chaotic_preview_3x3_attack_wallets set last_draw_turn=t
+ where lobby_id=r and actor_id=g returning * into wallet;
+ if not found then
+  insert into public.chaotic_preview_3x3_attack_wallets
+   (lobby_id,actor_id,deck_slot,prepared_turn,last_draw_turn,total_cards) values(r,g,1,t,t,3) returning * into wallet;
+ end if;
+ points:=3+(t-wallet.prepared_turn)/2-wallet.spent_points;
+ select coalesce(max(a.card_slot),0)+1 into card_slot
+ from public.chaotic_preview_3x3_attack_hand a where a.lobby_id=r and a.actor_id=g;
  insert into public.chaotic_preview_3x3_contact_intents
   (lobby_id,turn_no,attacker_id,defender_id,attacker_slot,defender_slot,
    attacker_creature_instance_id,defender_creature_instance_id,
    attacker_hex,defender_hex,attacker_hp_at_contact,defender_hp_at_contact)
-  values(r,2,g,h,4,4,'G4','H4',4,4,source_hp,host_hp);
+  values(r,t,g,h,4,4,src.creature_instance_id,dst.creature_instance_id,4,4,src.hp_remaining,host_hp);
  insert into public.chaotic_preview_3x3_attack_projections
   (lobby_id,turn_no,actor_id,attack_deck_slot,attack_card_slot,attack_instance_id,
    catalog_attack_id,attack_name,base_damage,attack_cost,attacker_slot,defender_id,defender_slot,
    defender_hp_before,defender_hp_projected,projected_hp_loss,hypothetical_knockout)
-  values(r,2,g,1,1,'second-owned-attack',attack_id,attack_name,damage,cost,4,h,4,host_hp,greatest(0,host_hp-damage),least(host_hp,damage),host_hp<=damage);
+  values(r,t,g,1,card_slot,instance,attack_id,attack_name,damage,cost,4,h,4,
+   host_hp,greatest(0,host_hp-damage),least(host_hp,damage),host_hp<=damage);
  insert into public.chaotic_preview_3x3_attack_hand
   (lobby_id,actor_id,card_slot,attack_instance_id,draw_position,card_state)
-  values(r,g,1,'second-owned-attack',1,'hand');
+  values(r,g,card_slot,instance,card_slot,'hand');
  insert into public.chaotic_preview_3x3_cost_inspections
   (lobby_id,turn_no,actor_id,attack_instance_id,card_slot,catalog_attack_id,
    attack_cost,points_available,can_afford,points_after_if_paid,hand_verified)
-  values(r,2,g,'second-owned-attack',1,attack_id,cost,3,true,3-cost,true);
- if attack_id='105' then perform public.chaotic_spend_preview_3x3_attack(r,2);
- else perform public.chaotic_spend_preview_3x3_viper(r,2);end if;
- perform public.chaotic_open_preview_3x3_defense_window(r,2);
+  values(r,t,g,instance,card_slot,attack_id,cost,points,true,points-cost,true);
+ if attack_id='105' then perform public.chaotic_spend_preview_3x3_attack(r,t);
+ else perform public.chaotic_spend_preview_3x3_viper(r,t);end if;
+ perform public.chaotic_open_preview_3x3_defense_window(r,t);
  insert into public.chaotic_preview_3x3_elemental_inspections
   (lobby_id,turn_no,attacker_id,defender_id,attacker_slot,defender_slot,attack_instance_id,catalog_attack_id,
    attack_name,base_damage,fire_component,water_component,earth_component,air_component,special_resolution,
    attacker_hp_at_contact,defender_hp_at_contact)
-  values(r,2,g,h,4,4,'second-owned-attack',attack_id,attack_name,damage,0,0,0,0,'none',source_hp,host_hp);
+  values(r,t,g,h,4,4,instance,attack_id,attack_name,damage,0,0,0,0,'none',src.hp_remaining,host_hp);
  insert into public.chaotic_preview_3x3_creature_element_checks
   (lobby_id,turn_no,attacker_id,defender_id,attacker_slot,defender_slot,
    attacker_creature_instance_id,defender_creature_instance_id,attacker_creature_name,defender_creature_name,
    attacker_base_elements,defender_base_elements,fire_base_match,water_base_match,earth_base_match,air_base_match)
-  values(r,2,g,h,4,4,'G4','H4','Duardin',host_name,'["fogo","terra"]',case when host_name='Duardin' then '["fogo","terra"]'::jsonb else '["terra"]'::jsonb end,false,false,false,false);
+  values(r,t,g,h,4,4,src.creature_instance_id,dst.creature_instance_id,src.creature_name,dst.creature_name,
+   case when src.creature_name='Duardin' then '["fogo","terra"]'::jsonb else '["terra"]'::jsonb end,
+   case when dst.creature_name='Duardin' then '["fogo","terra"]'::jsonb else '["terra"]'::jsonb end,
+   false,false,false,false);
  perform set_config('request.jwt.claim.sub',h::text,true);
  if arm_host then
-  perform public.chaotic_reserve_preview_3x3_bomb_205(r,2,'gear-host-205');
+  perform public.chaotic_reserve_preview_3x3_bomb_205(r,t,'gear-host-205');
  else
-  perform public.chaotic_inspect_preview_3x3_private_defender_equipment(r,2);
+  perform public.chaotic_inspect_preview_3x3_private_defender_equipment(r,t);
  end if;
  if defense_choice is null then
-  perform public.chaotic_pass_preview_3x3_defense(r,2);
+  perform public.chaotic_pass_preview_3x3_defense(r,t);
  elsif attack_id='105' then
-  perform public.chaotic_preview_duardin_105_choose(r,2,defense_choice);
+  perform public.chaotic_preview_duardin_105_choose(r,t,defense_choice);
  else
-  perform public.chaotic_preview_duardin_fallen_allies_protection(r,2,defense_choice);
+  perform public.chaotic_preview_duardin_fallen_allies_protection(r,t,defense_choice);
  end if;
  perform set_config('request.jwt.claim.sub',g::text,true);
  if reflection_choice is not null then
-  if attack_id='105' then perform public.chaotic_preview_duardin_105_reflection(r,2,reflection_choice);
-  else perform public.chaotic_preview_duardin_fallen_allies_reflection(r,2,reflection_choice);end if;
+  if attack_id='105' then perform public.chaotic_preview_duardin_105_reflection(r,t,reflection_choice);
+  else perform public.chaotic_preview_duardin_fallen_allies_reflection(r,t,reflection_choice);end if;
  end if;
 end;
 $setup$;
