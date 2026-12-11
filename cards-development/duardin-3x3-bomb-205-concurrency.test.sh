@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 if [[ $# -lt 2 || $# -gt 3 || "$(docker inspect --format '{{.HostConfig.NetworkMode}}' "$1")" != none ]]; then
-  echo "Usage: bash $0 POSTGRES_CONTAINER_WITHOUT_NETWORK TEST_DATABASE [reservation|viper|blast-pass|blast-protect|poison|reflection|vento|borrowed]" >&2
+  echo "Usage: bash $0 POSTGRES_CONTAINER_WITHOUT_NETWORK TEST_DATABASE [reservation|viper|blast-pass|blast-protect|poison|reflection|vento|borrowed|borrowed-reflection]" >&2
   exit 2
 fi
 
@@ -14,6 +14,7 @@ case "$mode" in
   poison) fixture=duardin-3x3-bomb-205-poison.test.sql; flag=bomb_poison_concurrency ;;
   reflection) fixture=duardin-3x3-bomb-205-reflection.test.sql; flag=bomb_reflection_concurrency ;;
   borrowed) fixture=duardin-3x3-bomb-205-borrowed.test.sql; flag=bomb_borrowed_concurrency ;;
+  borrowed-reflection) fixture=duardin-3x3-bomb-205-borrowed-reflection.test.sql; flag=bomb_borrowed_reflection_concurrency ;;
   vento) fixture=duardin-3x3-bomb-205-vento.test.sql; flag=bomb_vento_concurrency ;;
   blast-pass|blast-protect)
     fixture=duardin-3x3-bomb-205-blast.test.sql
@@ -57,8 +58,11 @@ done
 if [[ "$mode" != reservation ]]; then
   docker cp "$fixture_dir/duardin-3x3-bomb-205-viper.test.sql" "$container:$container_dir/"
 fi
-if [[ "$mode" == blast-* || "$mode" == poison || "$mode" == reflection || "$mode" == vento || "$mode" == borrowed ]]; then
+if [[ "$mode" == blast-* || "$mode" == poison || "$mode" == reflection || "$mode" == vento || "$mode" == borrowed* ]]; then
   docker cp "$fixture_dir/$fixture" "$container:$container_dir/"
+fi
+if [[ "$mode" == borrowed-reflection ]]; then
+  docker cp "$fixture_dir/duardin-3x3-bomb-205-borrowed.test.sql" "$container:$container_dir/"
 fi
 "${pg[@]}" -v "$flag=1" -v lobby="$lobby" -v host="$host" -v guest="$guest" \
   -v blast_reaction="$blast_reaction" -f "$container_dir/$fixture" >/dev/null
@@ -92,6 +96,27 @@ race(){
   [[ "$receipt" == *"$expected"* ]]
   test "$receipt" = "$(cat "$receipts/second")"
 }
+
+if [[ "$mode" == borrowed-reflection ]]; then
+  race "$host" "select public.chaotic_settle_preview_3x3_duardin_borrowed_105_base('$lobby',3);" '"reflected_damage": 10'
+  "${pg[@]}" -c "set request.jwt.claim.sub='$host'; set role authenticated; select public.chaotic_target_preview_3x3_bomb_205('$lobby',3,'$guest',4,1);" >/dev/null
+  race "$guest" "select public.chaotic_respond_preview_3x3_bomb_205('$lobby',3,1,'pass');" '"draw": true'
+  state=$("${pg[@]}" -v lobby="$lobby" -v guest="$guest" -v host="$host" <<'SQL'
+select
+ (select count(*) from public.chaotic_preview_3x3_borrowed_105_base_events where lobby_id=:'lobby' and turn_no=3 and hp_after=20),
+ (select count(*) from chaotic_internal.duardin_3x3_reflection_events where lobby_id=:'lobby' and turn_no=3 and hp_after=0),
+ (select count(*) from chaotic_internal.duardin_3x3_bomb_205_reflected_origins where lobby_id=:'lobby'
+    and turn_no=3 and owner_id=:'host' and borrowed_custody_id is not null),
+ (select count(*) from chaotic_internal.duardin_3x3_bomb_205_pending where lobby_id=:'lobby' and reflection_origin and hp_after=0),
+ (select count(*) from public.chaotic_preview_3x3_training_outcomes where lobby_id=:'lobby' and winner_id is null),
+ (select spent_points from public.chaotic_preview_3x3_attack_wallets where lobby_id=:'lobby' and actor_id=:'host'),
+ (select remaining_tokens from public.chaotic_preview_3x3_allies where lobby_id=:'lobby' and actor_id=:'guest' and position=4);
+SQL
+)
+  test "$state" = '1|1|1|1|1|4|0'
+  echo 'PASS: concurrent reflected borrowed hit and Bomb responses returned identical receipts with one reflection, blast and draw.'
+  exit
+fi
 
 if [[ "$mode" == borrowed ]]; then
   race "$host" "select public.chaotic_settle_preview_3x3_duardin_borrowed_105_base('$lobby',3);" '"borrowed_card_returned": true'

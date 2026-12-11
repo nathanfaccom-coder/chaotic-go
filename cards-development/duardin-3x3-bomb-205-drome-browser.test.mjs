@@ -13,12 +13,13 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
 
 const [container, database, scenario='combat'] = process.argv.slice(2);
-assert.ok(container && database && ['combat','poison','reflection','vento','borrowed'].includes(scenario),
- 'Pass a disposable container, database, and an optional combat, poison, reflection, vento or borrowed scenario');
+assert.ok(container && database && ['combat','poison','reflection','vento','borrowed','borrowed-reflection'].includes(scenario),
+ 'Pass a disposable container, database, and an optional combat, poison, reflection, vento, borrowed or borrowed-reflection scenario');
 const poison = scenario==='poison';
 const reflection = scenario==='reflection';
 const vento = scenario==='vento';
-const borrowed = scenario==='borrowed';
+const borrowedReflection = scenario==='borrowed-reflection';
+const borrowed = scenario==='borrowed'||borrowedReflection;
 const docker = (args, input) => execFileSync('docker', args, {input, encoding:'utf8'}).trim();
 assert.equal(docker(['inspect','--format','{{.HostConfig.NetworkMode}}',container]), 'none');
 const psql = (sql, args=[]) => docker(['exec','-i',container,'psql','-XqAt','-U','postgres','-d',database,
@@ -27,6 +28,7 @@ assert.equal(psql('select count(*) from public.chaotic_lobbies;'), '0');
 
 const fixtures = ['duardin-113-114-integration.test.sql','duardin-3x3-bomb-205.test.sql',
  'duardin-3x3-bomb-205-viper.test.sql',
+ ...(borrowedReflection?['duardin-3x3-bomb-205-borrowed.test.sql']:[]),
  'duardin-3x3-bomb-205-'+(scenario==='combat'?'drome':scenario)+'.test.sql'];
 const fixtureDir = docker(['exec',container,'mktemp','-d']);
 const profile = mkdtempSync(join(tmpdir(),'drome-bomb-'));
@@ -168,8 +170,11 @@ let chrome;
 try{
  for(const fixture of fixtures)
   docker(['cp',fileURLToPath(new URL(fixture,import.meta.url)),container+':'+fixtureDir+'/'+fixture]);
- const seedFlags=reflection?['-v','bomb_reflection_concurrency=1','-v','bomb_reflection_browser=1']
-  :['-v',poison?'bomb_poison_concurrency=1':vento?'bomb_vento_concurrency=1':borrowed?'bomb_borrowed_concurrency=1':'bomb_drome_browser=1'];
+ const seedFlag={
+  combat:'bomb_drome_browser',poison:'bomb_poison_concurrency',reflection:'bomb_reflection_concurrency',
+  vento:'bomb_vento_concurrency',borrowed:'bomb_borrowed_concurrency','borrowed-reflection':'bomb_borrowed_reflection_concurrency'
+ }[scenario];
+ const seedFlags=['-v',seedFlag+'=1',...(reflection?['-v','bomb_reflection_browser=1']:[])];
  psql('',[...pgVars,...seedFlags,'-f',fixtureDir+'/'+fixtures.at(-1)]);
  server.listen(0,'127.0.0.1');
  await once(server,'listening');
@@ -266,6 +271,8 @@ try{
   console.log('PASS: two Chromium sessions recovered a poison-triggered Bomb and advanced the turn without repeating the tick.');
  }else if(reflection||vento||borrowed){
   const striker=reflection?guest:host;
+  const bombOwner=borrowedReflection?host:guest;
+  const target=borrowedReflection?guest:host;
   const strikeButton=borrowed?'lobby-3x3-borrowed-settle-base':'lobby-3x3-training-damage';
   await wait(striker,visible(strikeButton));
   await click(striker,strikeButton);
@@ -273,38 +280,39 @@ try{
    await wait(striker,'Boolean('+refuse+')');
    await evaluate(striker,refuse+'.click()');
   }
-  await wait(guest,visible(suffix+'targeting'));
+  await wait(bombOwner,visible(suffix+'targeting'));
   if(borrowed){
    await wait(host,"document.getElementById('lobby-notice')?.textContent.includes('Conclua a Bomba de Fogo')");
    assert.equal(await evaluate(host,visible('lobby-3x3-borrowed-reveal-panel')),false);
   }
-  await navigate(guest);
-  await wait(guest,visible(suffix+'targeting'));
+  await navigate(bombOwner);
+  await wait(bombOwner,visible(suffix+'targeting'));
   const picker=ref('target');
-  assert.deepEqual(await evaluate(guest,`[...(${picker}).options].map(o=>o.textContent)`),
+  assert.deepEqual(await evaluate(bombOwner,`[...(${picker}).options].map(o=>o.textContent)`),
    ['Selecione um campeão','Equipe adversária · c4']);
-  await evaluate(guest,`(${picker}).selectedIndex=1;(${picker}).dispatchEvent(new Event('change'))`);
-  await click(guest,suffix+'choose');
-  await wait(guest,ref('status')+"?.textContent.includes('Confirme os 25')");
-  await navigate(host);
-  await wait(host,visible(suffix+'pass'));
-  await click(host,suffix+'pass');
-  await wait(host,ref('status')+"?.textContent.includes('Empate')");
-  await navigate(guest);
-  await wait(guest,ref('status')+"?.textContent.includes('Empate')");
+  await evaluate(bombOwner,`(${picker}).selectedIndex=1;(${picker}).dispatchEvent(new Event('change'))`);
+  await click(bombOwner,suffix+'choose');
+  await wait(bombOwner,ref('status')+"?.textContent.includes('Confirme os 25')");
+  await navigate(target);
+  await wait(target,visible(suffix+'pass'));
+  await click(target,suffix+'pass');
+  await wait(target,ref('status')+"?.textContent.includes('Empate')");
+  await navigate(bombOwner);
+  await wait(bombOwner,ref('status')+"?.textContent.includes('Empate')");
   if(borrowed){
-   const returned="document.getElementById('lobby-3x3-knockout-history')?.textContent.includes('carta original devolvida')";
-   await Promise.all([wait(guest,returned),wait(host,returned)]);
+   const text=borrowedReflection?'a reflexão de Duardin':'carta original devolvida';
+   const knockout="document.getElementById('lobby-3x3-knockout-history')?.textContent.includes("+JSON.stringify(text)+")";
+   await Promise.all([wait(guest,knockout),wait(host,knockout)]);
   }
   assert.deepEqual(mutations,[
    ...(borrowed?['chaotic_settle_preview_3x3_duardin_borrowed_105_base']:[]),
    'chaotic_target_preview_3x3_bomb_205','chaotic_respond_preview_3x3_bomb_205'
   ]);
   assert.equal(psql(`select count(*) from chaotic_internal.duardin_3x3_bomb_205_pending
-   where lobby_id=${sqlText(lobby)} and owner_id=${sqlText(users.guest)} and reflection_origin=${reflection}
+   where lobby_id=${sqlText(lobby)} and owner_id=${sqlText(users[bombOwner.side])} and reflection_origin=${reflection||borrowedReflection}
      and (borrowed_custody_id is not null)=${borrowed} and hp_after=0;`),'1');
   assert.deepEqual(browserErrors,[]);
-  console.log('PASS: two Chromium sessions recovered the Bomb after '+(reflection?'reflected':borrowed?'borrowed':'direct')+' Vento Forte and saw the same draw.');
+  console.log('PASS: two Chromium sessions recovered the Bomb and saw the same draw in scenario '+scenario+'.');
  }else{
   await wait(guest,visible(suffix+'reserve'));
   await wait(host,visible('lobby-turns')+' && '+ref('')+'?.hidden');

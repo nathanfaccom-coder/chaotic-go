@@ -6,17 +6,18 @@ create function pg_temp.prepare_borrowed_vento_on_revealed_bomb(
  r uuid,h uuid,g uuid,attacker_hp integer default 25,
  bomb_hp integer default 5,guest_last boolean default true,choice text default 'pass',
  equipment text default 'gear-205',host_leader_slot integer default null,
- reveal_bomb boolean default true,arm_borrower boolean default false
+ reveal_bomb boolean default true,arm_borrower boolean default false,host_last boolean default null
 ) returns uuid language plpgsql as $setup$
 declare loan uuid:=gen_random_uuid();
 begin
  if reveal_bomb then
   perform pg_temp.prepare_3x3_bomb_viper(r,h,g,hp=>bomb_hp+15,hp_att=>attacker_hp,
-   terminal=>guest_last,attacker_terminal=>(host_leader_slot is null),host_leader_slot=>host_leader_slot);
+   terminal=>guest_last,attacker_terminal=>coalesce(host_last,host_leader_slot is null),host_leader_slot=>host_leader_slot);
   perform public.chaotic_apply_preview_3x3_training_fallen_allies(r,1);
  else
   perform pg_temp.seed_3x3_bomb_205(r,h,g,gear_name=>null,attack_id=>'106',hp=>bomb_hp+20,
-   source_energy=>attacker_hp,terminal=>guest_last,other_team_terminal=>true);
+   source_energy=>attacker_hp,terminal=>guest_last,other_team_terminal=>coalesce(host_last,host_leader_slot is null),
+   host_leader_slot=>host_leader_slot);
   perform public.chaotic_inspect_preview_3x3_private_defender_equipment(r,1);
   perform public.chaotic_pass_preview_3x3_defense(r,1);
   perform set_config('request.jwt.claim.sub',h::text,true);
@@ -78,6 +79,8 @@ begin
 end;
 $setup$;
 
+\if :{?bomb_borrowed_seed_only}
+\else
 \if :{?bomb_borrowed_red}
 do $red$
 declare r uuid:=gen_random_uuid(); h uuid:=gen_random_uuid(); g uuid:=gen_random_uuid(); loan uuid;
@@ -291,5 +294,6 @@ $rollback$;
 set constraints all immediate;
 select 'PASS: 12 scenarios for a borrowed Vento Forte against a revealed Bomb' as result;
 rollback;
+\endif
 \endif
 \endif
