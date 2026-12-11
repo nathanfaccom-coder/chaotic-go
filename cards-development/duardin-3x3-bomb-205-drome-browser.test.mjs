@@ -13,9 +13,10 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
 
 const [container, database, scenario='combat'] = process.argv.slice(2);
-assert.ok(container && database && ['combat','poison'].includes(scenario),
- 'Pass a disposable container, database, and an optional combat or poison scenario');
+assert.ok(container && database && ['combat','poison','reflection'].includes(scenario),
+ 'Pass a disposable container, database, and an optional combat, poison or reflection scenario');
 const poison = scenario==='poison';
+const reflection = scenario==='reflection';
 const docker = (args, input) => execFileSync('docker', args, {input, encoding:'utf8'}).trim();
 assert.equal(docker(['inspect','--format','{{.HostConfig.NetworkMode}}',container]), 'none');
 const psql = (sql, args=[]) => docker(['exec','-i',container,'psql','-XqAt','-U','postgres','-d',database,
@@ -24,7 +25,7 @@ assert.equal(psql('select count(*) from public.chaotic_lobbies;'), '0');
 
 const fixtures = ['duardin-113-114-integration.test.sql','duardin-3x3-bomb-205.test.sql',
  'duardin-3x3-bomb-205-viper.test.sql',
- poison?'duardin-3x3-bomb-205-poison.test.sql':'duardin-3x3-bomb-205-drome.test.sql'];
+ 'duardin-3x3-bomb-205-'+(poison?'poison':reflection?'reflection':'drome')+'.test.sql'];
 const fixtureDir = docker(['exec',container,'mktemp','-d']);
 const profile = mkdtempSync(join(tmpdir(),'drome-bomb-'));
 const lobby = randomUUID();
@@ -51,6 +52,8 @@ const rpcSignatures = new Map([
  ['chaotic_pass_turn_with_duardin_106',['p_expected_turn','p_choices']],
  ['chaotic_preview_duardin_fallen_allies_protection',['p_expected_turn','p_choice']],
  ['chaotic_preview_duardin_fallen_allies_reflection',['p_expected_turn','p_choice']],
+ ['chaotic_preview_duardin_105_reflection',['p_expected_turn','p_choice']],
+ ['chaotic_apply_preview_3x3_training_base_105',['p_expected_turn']],
  ['chaotic_apply_preview_3x3_training_fallen_allies',['p_expected_turn']]
 ]);
 const requiredRows = new Set(['chaotic_lobbies','chaotic_match_turns','chaotic_preview_3x3_attack_projections',
@@ -92,6 +95,7 @@ function html(side){
  const side=${JSON.stringify(side)}, actor=${JSON.stringify(actor)}, lobby=${JSON.stringify(lobby)};
  window.fixturePageKey=${JSON.stringify(randomUUID())};
  window.CHAOTIC_DUARDIN_106_STAGING=true;
+ window.CHAOTIC_DUARDIN_105_STAGING=${JSON.stringify(reflection)};
  window.CHAOTIC_DUARDIN_106_TURN_STAGING=${JSON.stringify(poison)};
  window.CHAOTIC_DUARDIN_3X3_BOMB_205_STAGING=true;
  window.ChaoticAuthUser={id:actor};
@@ -148,7 +152,9 @@ let chrome;
 try{
  for(const fixture of fixtures)
   docker(['cp',fileURLToPath(new URL(fixture,import.meta.url)),container+':'+fixtureDir+'/'+fixture]);
- psql('',[...pgVars,'-v',poison?'bomb_poison_concurrency=1':'bomb_drome_browser=1','-f',fixtureDir+'/'+fixtures.at(-1)]);
+ const seedFlags=reflection?['-v','bomb_reflection_concurrency=1','-v','bomb_reflection_browser=1']
+  :['-v',poison?'bomb_poison_concurrency=1':'bomb_drome_browser=1'];
+ psql('',[...pgVars,...seedFlags,'-f',fixtureDir+'/'+fixtures.at(-1)]);
  server.listen(0,'127.0.0.1');
  await once(server,'listening');
  const origin='http://127.0.0.1:'+server.address().port;
@@ -242,6 +248,31 @@ try{
    where lobby_id=${sqlText(lobby)} and turn_no=2 and hp_after=0;`),'1');
   assert.deepEqual(browserErrors,[]);
   console.log('PASS: two Chromium sessions recovered a poison-triggered Bomb and advanced the turn without repeating the tick.');
+ }else if(reflection){
+  await wait(guest,visible('lobby-3x3-training-damage'));
+  await click(guest,'lobby-3x3-training-damage');
+  await wait(guest,'Boolean('+refuse+')');
+  await evaluate(guest,refuse+'.click()');
+  await wait(guest,visible(suffix+'targeting'));
+  await navigate(guest);
+  await wait(guest,visible(suffix+'targeting'));
+  const picker=ref('target');
+  assert.deepEqual(await evaluate(guest,`[...(${picker}).options].map(o=>o.textContent)`),
+   ['Selecione um campeão','Equipe adversária · c4']);
+  await evaluate(guest,`(${picker}).selectedIndex=1;(${picker}).dispatchEvent(new Event('change'))`);
+  await click(guest,suffix+'choose');
+  await wait(guest,ref('status')+"?.textContent.includes('Confirme os 25')");
+  await navigate(host);
+  await wait(host,visible(suffix+'pass'));
+  await click(host,suffix+'pass');
+  await wait(host,ref('status')+"?.textContent.includes('Empate')");
+  await navigate(guest);
+  await wait(guest,ref('status')+"?.textContent.includes('Empate')");
+  assert.deepEqual(mutations,['chaotic_target_preview_3x3_bomb_205','chaotic_respond_preview_3x3_bomb_205']);
+  assert.equal(psql(`select count(*) from chaotic_internal.duardin_3x3_bomb_205_reflected_origins
+   where lobby_id=${sqlText(lobby)} and owner_id=${sqlText(users.guest)};`),'1');
+  assert.deepEqual(browserErrors,[]);
+  console.log('PASS: two Chromium sessions recovered the attacker Bomb after reflected Vento Forte and saw the same draw.');
  }else{
   await wait(guest,visible(suffix+'reserve'));
   await wait(host,visible('lobby-turns')+' && '+ref('')+'?.hidden');

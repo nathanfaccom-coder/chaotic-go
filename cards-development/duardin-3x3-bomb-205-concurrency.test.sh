@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 if [[ $# -lt 2 || $# -gt 3 || "$(docker inspect --format '{{.HostConfig.NetworkMode}}' "$1")" != none ]]; then
-  echo "Usage: bash $0 POSTGRES_CONTAINER_WITHOUT_NETWORK TEST_DATABASE [reservation|viper|blast-pass|blast-protect|poison]" >&2
+  echo "Usage: bash $0 POSTGRES_CONTAINER_WITHOUT_NETWORK TEST_DATABASE [reservation|viper|blast-pass|blast-protect|poison|reflection]" >&2
   exit 2
 fi
 
@@ -12,6 +12,7 @@ case "$mode" in
   reservation) fixture=duardin-3x3-bomb-205.test.sql; flag=bomb_205_3x3_concurrency ;;
   viper) fixture=duardin-3x3-bomb-205-viper.test.sql; flag=bomb_viper_concurrency ;;
   poison) fixture=duardin-3x3-bomb-205-poison.test.sql; flag=bomb_poison_concurrency ;;
+  reflection) fixture=duardin-3x3-bomb-205-reflection.test.sql; flag=bomb_reflection_concurrency ;;
   blast-pass|blast-protect)
     fixture=duardin-3x3-bomb-205-blast.test.sql
     flag=bomb_blast_concurrency
@@ -54,7 +55,7 @@ done
 if [[ "$mode" != reservation ]]; then
   docker cp "$fixture_dir/duardin-3x3-bomb-205-viper.test.sql" "$container:$container_dir/"
 fi
-if [[ "$mode" == blast-* || "$mode" == poison ]]; then
+if [[ "$mode" == blast-* || "$mode" == poison || "$mode" == reflection ]]; then
   docker cp "$fixture_dir/$fixture" "$container:$container_dir/"
 fi
 "${pg[@]}" -v "$flag=1" -v lobby="$lobby" -v host="$host" -v guest="$guest" \
@@ -89,6 +90,25 @@ race(){
   [[ "$receipt" == *"$expected"* ]]
   test "$receipt" = "$(cat "$receipts/second")"
 }
+
+if [[ "$mode" == reflection ]]; then
+  race "$guest" "select row_to_json(public.chaotic_apply_preview_3x3_training_base_105('$lobby',2));" '"hp_after":10'
+  "${pg[@]}" -c "set request.jwt.claim.sub='$guest'; set role authenticated; select public.chaotic_target_preview_3x3_bomb_205('$lobby',2,'$host',4,1);" >/dev/null
+  race "$host" "select public.chaotic_respond_preview_3x3_bomb_205('$lobby',2,1,'pass');" '"draw": true'
+  state=$("${pg[@]}" -v lobby="$lobby" -v guest="$guest" -v host="$host" <<'SQL'
+select
+ (select count(*) from chaotic_internal.duardin_3x3_bomb_205_reflected_origins where lobby_id=:'lobby'
+    and owner_id=:'guest' and turn_no=2 and raw_damage=5),
+ (select count(*) from chaotic_internal.duardin_3x3_reflection_events where lobby_id=:'lobby' and turn_no=2 and hp_after=0),
+ (select count(*) from chaotic_internal.duardin_3x3_bomb_205_pending where lobby_id=:'lobby' and reflection_origin and hp_after=0),
+ (select count(*) from public.chaotic_preview_3x3_training_outcomes where lobby_id=:'lobby' and winner_id is null),
+ (select remaining_tokens from public.chaotic_preview_3x3_allies where lobby_id=:'lobby' and actor_id=:'host' and position=4);
+SQL
+)
+  test "$state" = '1|1|1|1|0'
+  echo 'PASS: concurrent reflected Vento Forte and Bomb responses returned identical receipts with one reflection, blast and draw.'
+  exit
+fi
 
 if [[ "$mode" == poison ]]; then
   race "$guest" "select row_to_json(public.chaotic_pass_turn_with_duardin_106('$lobby',2,'{\"4\":\"pass\"}'));" '"turn_no":2'
