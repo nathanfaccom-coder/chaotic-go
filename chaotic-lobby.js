@@ -2131,6 +2131,8 @@
         borrowedChoice.value=borrowedPlan3x3.custody_id;
     }
     const selectedLoan=borrowedAttacks3x3.find(x=>x.custody_id===borrowedChoice?.value);
+    const borrowedBombPending=pendingBomb2053x3();
+    const borrowedBombSupported=bomb205Enabled3x3()&&globalThis.CHAOTIC_DUARDIN_BORROWED_105_STAGING===true;
     const planStatus=$("lobby-3x3-borrowed-plan-status");
     if(planStatus)planStatus.textContent=borrowedPlan3x3?.state==="planned"
       ?"Prévia 105 registrada: custo 1 (NÃO pago); HP hipotético "+
@@ -2139,16 +2141,19 @@
       :borrowedPlan3x3?.state==="awaiting_defender"
         ?"Vento Forte emprestado: aguardando passe do defensor. Nenhum ponto foi pago."
       :borrowedPlan3x3?.state==="defender_passed_preview"
-        ?"Defensor passou. Vento Forte emprestado pode causar nocaute INDIVIDUAL ou FINAL DA EQUIPE, sem equipamento ou com Amuleto do Vácuo (202), Bastão da Sabedoria (204), Bracelete de Cristal (206) ou Bracelete de Água (207) autenticados; se for final, o resultado vale somente no treino. Revelação opcional não executada."
+        ?"Defensor passou. Vento Forte emprestado pode causar nocaute INDIVIDUAL ou FINAL DA EQUIPE, sem equipamento ou com Amuleto do Vácuo (202), Bastão da Sabedoria (204), Bracelete de Cristal (206) ou Bracelete de Água (207) autenticados; se for final, o resultado vale somente no treino. Revelação opcional não executada."+
+          (borrowedBombSupported?" Uma Bomba de Fogo já revelada explode se o portador for nocauteado.":"")
       :borrowedPlan3x3?.state==="base_resolved_no_optional_reveal"
         ?"Dano-base do Vento Forte emprestado resolvido. Carta original devolvida. "+
          (borrowedRevealEvents3x3.some(x=>x.turn_no===match?.turn_no)
            ?"Revelação opcional já decidida."
            :trainingOutcomes3x3.length
              ?"Treino encerrado."
-             :borrowedPriority3x3?.optional_reveal_pending===false
-               ?"Duardin protegeu contra o golpe. O turno já pode avançar."
-               :"Escolha revelar uma criatura adversária oculta ou dispense o efeito antes do próximo turno.")
+             :borrowedBombPending
+               ?"Conclua a Bomba de Fogo."
+               :borrowedPriority3x3?.optional_reveal_pending===false
+                 ?"Duardin protegeu contra o golpe. O turno já pode avançar."
+                 :"Escolha revelar uma criatura adversária oculta ou dispense o efeito antes do próximo turno.")
       :borrowedPlan3x3?.state==="cancelled"
         ?"Intenção cancelada neste turno; nenhuma cobrança ou dano realizado."
         :"Nenhuma intenção de uso da carta emprestada preparada.";
@@ -2166,10 +2171,13 @@
     if(borrowedPriorityAbort)borrowedPriorityAbort.hidden=!(myTurn
       &&["awaiting_defender","defender_passed_preview"].includes(borrowedPlan3x3?.state));
     const borrowedSettle=$("lobby-3x3-borrowed-settle-base");
-    if(borrowedSettle)borrowedSettle.hidden=!(myTurn
-      &&borrowedPlan3x3?.state==="defender_passed_preview"
-      &&borrowedPriority3x3?.state==="defender_passed_preview"
-      &&borrowedPriority3x3.your_attack===true);
+    if(borrowedSettle){
+      if(borrowedBombSupported)borrowedSettle.textContent="Resolver Vento Forte emprestado · 1 ponto";
+      borrowedSettle.hidden=!(myTurn
+        &&borrowedPlan3x3?.state==="defender_passed_preview"
+        &&borrowedPriority3x3?.state==="defender_passed_preview"
+        &&borrowedPriority3x3.your_attack===true);
+    }
     const borrowedDefensePass=$("lobby-3x3-borrowed-defender-pass");
     if(borrowedDefensePass)borrowedDefensePass.hidden=!(
       borrowedPriority3x3?.state==="awaiting_defender"
@@ -2181,7 +2189,8 @@
       borrowedPriority3x3?.state==="awaiting_defender"
         ?"Vento Forte emprestado: o defensor deve passar a prioridade (SEM dano ou gasto)."
         :borrowedPriority3x3?.state==="defender_passed_preview"
-        ?"Passe registrado. Dano-base de treino liberado SEM equipamento ou com 202/204/206/207 originais verificados; Nocaute individual permitido e nocaute final de equipe gera RESULTADO DE TREINO, nunca oficial."
+        ?"Passe registrado. Dano-base de treino liberado SEM equipamento ou com 202/204/206/207 originais verificados; Nocaute individual permitido e nocaute final de equipe gera RESULTADO DE TREINO, nunca oficial."+
+          (borrowedBombSupported?" Também é possível atingir quem já revelou a Bomba de Fogo.":"")
         :borrowedPriority3x3?.state==="base_resolved_no_optional_reveal"
         ?"Vento Forte emprestado resolvido: custo e 5 de dano-base; carta devolvida, sem revelação opcional."
         :"Nenhuma reação de Vento Forte emprestado pendente.";
@@ -2192,6 +2201,7 @@
     const borrowedRevealPending=myTurn
       &&borrowedPlan3x3?.state==="base_resolved_no_optional_reveal"
       &&borrowedPriority3x3?.optional_reveal_pending!==false
+      &&!borrowedBombPending
       &&!trainingOutcomes3x3.length
       &&!borrowedRevealEvents3x3.some(x=>x.turn_no===match?.turn_no);
     if(borrowedRevealPanel)borrowedRevealPanel.hidden=!borrowedRevealPending;
@@ -4276,9 +4286,11 @@
         ". Carta original devolvida ao dono. "+
         (settled.training_outcome_recorded
           ?staging?"Treino encerrado. Consulte o resultado.":" VITÓRIA NO TREINO 3x3! Todos os empréstimos devolvidos; sem XP, moedas ou vitória oficial."
-          :settled.optional_reveal_pending===false
-            ?"Duardin protegeu contra o golpe. O turno já pode avançar."
-            :"Agora escolha uma revelação opcional ou dispense o efeito antes de passar o turno.")+
+          :pendingBomb2053x3()
+            ?"Conclua a Bomba de Fogo."
+            :settled.optional_reveal_pending===false
+              ?"Duardin protegeu contra o golpe. O turno já pode avançar."
+              :"Agora escolha uma revelação opcional ou dispense o efeito antes de passar o turno.")+
         " Ataque oficial preservado.");
     });
     $("lobby-3x3-poison-inspect-own").onclick=()=>action(async()=>{
