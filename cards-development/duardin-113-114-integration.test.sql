@@ -16,9 +16,10 @@ declare
  i constant integer:=1;
  instance constant text:='duardin-fallen-allies';
  fixture_owner uuid;
- base integer:=case p_catalog_id when '113' then 0 when '106' then 15 else 10 end;
- cost integer:=case p_catalog_id when '113' then 0 when '106' then 3 else 2 end;
- card_name text:=case p_catalog_id when '106' then 'Armadilha de Víbora' when '113' then 'PURGATÓRIO' else 'ESQUELETO' end;
+ base integer:=case p_catalog_id when '113' then 0 when '105' then 5 when '106' then 15 else 10 end;
+ cost integer:=case p_catalog_id when '113' then 0 when '105' then 1 when '106' then 3 else 2 end;
+ card_name text:=case p_catalog_id when '105' then 'Vento Forte' when '106' then 'Armadilha de Víbora'
+  when '113' then 'PURGATÓRIO' else 'ESQUELETO' end;
  attacker_name text:=case when host_protector_slot=4 then 'Duardin' else 'Johnes' end;
  attacker_elements jsonb:=case when host_protector_slot=4 then '["fogo","terra"]'::jsonb else '["terra"]'::jsonb end;
 begin
@@ -107,13 +108,16 @@ begin
   values(room,t,host,1,i,instance,p_catalog_id,card_name,base,cost,4,guest,slot,target_hp,greatest(0,target_hp-base),least(target_hp,base),target_hp<=base);
   insert into public.chaotic_preview_3x3_attack_hand
   (lobby_id,actor_id,card_slot,attack_instance_id,draw_position,card_state,spent_turn,spent_reason)
-  values(room,host,i,instance,i,case when p_catalog_id='106' then 'hand' else 'spent' end,
-   case when p_catalog_id<>'106' then t end,case when p_catalog_id<>'106' then 'attack' end);
+  values(room,host,i,instance,i,case when p_catalog_id in('105','106') then 'hand' else 'spent' end,
+   case when p_catalog_id not in('105','106') then t end,case when p_catalog_id not in('105','106') then 'attack' end);
   insert into public.chaotic_preview_3x3_cost_inspections
   (lobby_id,turn_no,actor_id,attack_instance_id,card_slot,catalog_attack_id,
    attack_cost,points_available,can_afford,points_after_if_paid,hand_verified)
   values(room,t,host,instance,i,p_catalog_id,cost,3,true,3-cost,true);
-  if p_catalog_id='106' then
+  if p_catalog_id='105' then
+   perform public.chaotic_spend_preview_3x3_attack(room,t);
+   perform public.chaotic_open_preview_3x3_defense_window(room,t);
+  elsif p_catalog_id='106' then
    begin
     perform public.chaotic_spend_preview_3x3_attack(room,t);
     raise exception 'Original payment accepted Viper without the staging RPC';
