@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 if [[ $# -lt 2 || $# -gt 3 || "$(docker inspect --format '{{.HostConfig.NetworkMode}}' "$1")" != none ]]; then
-  echo "Usage: bash $0 POSTGRES_CONTAINER_WITHOUT_NETWORK TEST_DATABASE [reservation|viper|blast-pass|blast-protect|poison|reflection|vento|borrowed|borrowed-reflection|acid|fire|vine]" >&2
+  echo "Usage: bash $0 POSTGRES_CONTAINER_WITHOUT_NETWORK TEST_DATABASE [reservation|viper|blast-pass|blast-protect|poison|reflection|vento|borrowed|borrowed-reflection|acid|fire|vine|sonar]" >&2
   exit 2
 fi
 
@@ -15,6 +15,7 @@ case "$mode" in
   reflection) fixture=duardin-3x3-bomb-205-reflection.test.sql; flag=bomb_reflection_concurrency ;;
   borrowed) fixture=duardin-3x3-bomb-205-borrowed.test.sql; flag=bomb_borrowed_concurrency ;;
   borrowed-reflection) fixture=duardin-3x3-bomb-205-borrowed-reflection.test.sql; flag=bomb_borrowed_reflection_concurrency ;;
+  sonar) fixture=duardin-3x3-bomb-205-sonar.test.sql; flag=bomb_sonar_concurrency ;;
   vine) fixture=duardin-3x3-bomb-205-vine.test.sql; flag=bomb_vine_concurrency ;;
   fire) fixture=duardin-3x3-bomb-205-fire.test.sql; flag=bomb_fire_concurrency ;;
   acid) fixture=duardin-3x3-bomb-205-acid.test.sql; flag=bomb_acid_concurrency ;;
@@ -61,13 +62,13 @@ done
 if [[ "$mode" != reservation ]]; then
   docker cp "$fixture_dir/duardin-3x3-bomb-205-viper.test.sql" "$container:$container_dir/"
 fi
-if [[ "$mode" == blast-* || "$mode" == poison || "$mode" == reflection || "$mode" == vento || "$mode" == borrowed* || "$mode" == acid || "$mode" == fire || "$mode" == vine ]]; then
+if [[ "$mode" == blast-* || "$mode" == poison || "$mode" == reflection || "$mode" == vento || "$mode" == borrowed* || "$mode" == acid || "$mode" == fire || "$mode" == vine || "$mode" == sonar ]]; then
   docker cp "$fixture_dir/$fixture" "$container:$container_dir/"
 fi
 if [[ "$mode" == borrowed-reflection ]]; then
   docker cp "$fixture_dir/duardin-3x3-bomb-205-borrowed.test.sql" "$container:$container_dir/"
 fi
-if [[ "$mode" == fire || "$mode" == vine ]]; then
+if [[ "$mode" == fire || "$mode" == vine || "$mode" == sonar ]]; then
   docker cp "$fixture_dir/duardin-3x3-bomb-205-acid.test.sql" "$container:$container_dir/"
 fi
 "${pg[@]}" -v "$flag=1" -v lobby="$lobby" -v host="$host" -v guest="$guest" \
@@ -102,6 +103,33 @@ race(){
   [[ "$receipt" == *"$expected"* ]]
   test "$receipt" = "$(cat "$receipts/second")"
 }
+
+if [[ "$mode" == sonar ]]; then
+  race "$guest" "select public.chaotic_preview_duardin_110_protection('$lobby',7,'pass');" '"choice": "pass"'
+  race "$host" "select row_to_json(public.chaotic_apply_preview_3x3_training_sonar_110('$lobby',7));" '"hp_after":0'
+  "${pg[@]}" -c "set request.jwt.claim.sub='$guest'; set role authenticated; select public.chaotic_target_preview_3x3_bomb_205('$lobby',7,'$host',5,1);" >/dev/null
+  race "$host" "select public.chaotic_respond_preview_3x3_bomb_205('$lobby',7,1,'pass');" '"hp_after": 15'
+  race "$host" "select public.chaotic_resolve_preview_3x3_sonar_search('$lobby',7,3,false);" '"searched_card_slot": 3'
+  state=$("${pg[@]}" -v lobby="$lobby" -v guest="$guest" -v host="$host" <<'SQL'
+select
+ (select count(*) from public.chaotic_preview_3x3_training_damage_events where lobby_id=:'lobby' and turn_no=7
+    and catalog_attack_id='110' and hp_after=0 and effects_fully_resolved),
+ (select count(*) from public.chaotic_preview_3x3_training_knockouts where lobby_id=:'lobby' and turn_no=7
+    and catalog_attack_id='110' and defender_id=:'guest'),
+ (select count(*) from chaotic_internal.duardin_3x3_bomb_205_pending where lobby_id=:'lobby' and evidence_damage_turn=7
+    and owner_id=:'guest' and hp_after=15),
+ (select count(*) from public.chaotic_preview_3x3_sonar_search_events where lobby_id=:'lobby' and turn_no=7
+    and actor_id=:'host' and searched_card_slot=3 and search_succeeded),
+ (select count(*) from public.chaotic_preview_3x3_attack_hand where lobby_id=:'lobby' and actor_id=:'host'
+    and card_slot=3 and card_state='hand' and not original_card_consumed),
+ (select count(*) from public.chaotic_preview_3x3_training_outcomes where lobby_id=:'lobby'),
+ (select spent_points from public.chaotic_preview_3x3_attack_wallets where lobby_id=:'lobby' and actor_id=:'host');
+SQL
+)
+  test "$state" = '1|1|1|1|1|0|5'
+  echo 'PASS: concurrent SONAR defense, strike, Bomb and private search returned identical receipts and moved the card only once.'
+  exit
+fi
 
 if [[ "$mode" == vine ]]; then
   race "$guest" "select public.chaotic_preview_duardin_107_protection('$lobby',7,'pass');" '"choice": "pass"'

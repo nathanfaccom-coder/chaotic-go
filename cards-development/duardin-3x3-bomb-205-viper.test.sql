@@ -28,13 +28,17 @@ $red$;
 create function pg_temp.prepare_3x3_bomb_viper(
  r uuid,h uuid,g uuid,hp integer default 5,hp_att integer default 25,
  choice text default 'pass',terminal boolean default true,attacker_terminal boolean default false,
- host_leader_slot integer default null,owner_slot integer default 4
+ host_leader_slot integer default null,owner_slot integer default 4,target_creature text default null
 ) returns void language plpgsql as $seed$
 begin
  perform pg_temp.seed_3x3_bomb_205(r,h,g,slot=>owner_slot,attack_id=>'106',hp=>hp,source_energy=>hp_att,
-  terminal=>terminal,other_team_terminal=>attacker_terminal,host_leader_slot=>host_leader_slot);
+  terminal=>terminal,other_team_terminal=>attacker_terminal,host_leader_slot=>host_leader_slot,target_creature=>target_creature);
  perform public.chaotic_reserve_preview_3x3_bomb_205(r,1,'gear-205');
- perform public.chaotic_preview_duardin_fallen_allies_protection(r,1,choice);
+ if choice is null then
+  perform public.chaotic_pass_preview_3x3_defense(r,1);
+ else
+  perform public.chaotic_preview_duardin_fallen_allies_protection(r,1,choice);
+ end if;
  perform set_config('request.jwt.claim.sub',h::text,true);
 end;
 $seed$;
@@ -56,19 +60,27 @@ declare
  damage integer;
  cost integer;
  source_elements jsonb;
+ target_elements jsonb;
  acid boolean:=attack_id='101';
  fire boolean:=attack_id='104';
  vine boolean:=attack_id='107';
+ sonar boolean:=attack_id='110';
 begin
  select * into src from public.chaotic_preview_3x3_hp_wallets where lobby_id=r and actor_id=g and position=4;
  select * into dst from public.chaotic_preview_3x3_hp_wallets where lobby_id=r and actor_id=h and position=4;
  select card_name,base_damage,attack_cost into strict attack_name,damage,cost
  from public.chaotic_preview_card_reference where kind='attack' and card_id=attack_id;
- if acid or vine then
+ if acid or vine or sonar then
   select creature_elements into strict source_elements from public.chaotic_preview_card_reference
   where kind='creature' and card_name=src.creature_name;
  else
   source_elements:=case when src.creature_name='Duardin' then '["fogo","terra"]'::jsonb else '["terra"]'::jsonb end;
+ end if;
+ if sonar then
+  select creature_elements into strict target_elements from public.chaotic_preview_card_reference
+  where kind='creature' and card_name=dst.creature_name;
+ else
+  target_elements:=case when dst.creature_name='Duardin' then '["fogo","terra"]'::jsonb else '["terra"]'::jsonb end;
  end if;
  if dst.hp_remaining is distinct from host_hp then
   update public.chaotic_preview_3x3_hp_wallets set hp_remaining=host_hp,damage_events=damage_events+1
@@ -117,15 +129,15 @@ begin
   (lobby_id,turn_no,attacker_id,defender_id,attacker_slot,defender_slot,attack_instance_id,catalog_attack_id,
    attack_name,base_damage,fire_component,water_component,earth_component,air_component,special_resolution,
    attacker_hp_at_contact,defender_hp_at_contact)
-  values(r,t,g,h,4,4,instance,attack_id,attack_name,damage,5*(acid or fire)::integer,5*acid::integer,5*vine::integer,0,
+  values(r,t,g,h,4,4,instance,attack_id,attack_name,damage,5*(acid or fire)::integer,5*acid::integer,5*vine::integer+10*sonar::integer,10*sonar::integer,
    case when fire then 'six_sided_base_multiplier' else 'none' end,src.hp_remaining,host_hp);
  insert into public.chaotic_preview_3x3_creature_element_checks
   (lobby_id,turn_no,attacker_id,defender_id,attacker_slot,defender_slot,
    attacker_creature_instance_id,defender_creature_instance_id,attacker_creature_name,defender_creature_name,
    attacker_base_elements,defender_base_elements,fire_base_match,water_base_match,earth_base_match,air_base_match)
   values(r,t,g,h,4,4,src.creature_instance_id,dst.creature_instance_id,src.creature_name,dst.creature_name,
-   source_elements,case when dst.creature_name='Duardin' then '["fogo","terra"]'::jsonb else '["terra"]'::jsonb end,
-   acid and source_elements?'fogo',acid and source_elements?'agua',vine and source_elements?'terra',false);
+   source_elements,target_elements,
+   acid and source_elements?'fogo',acid and source_elements?'agua',(vine or sonar) and source_elements?'terra',sonar and source_elements?'ar');
  perform set_config('request.jwt.claim.sub',h::text,true);
  if arm_host then
   perform public.chaotic_reserve_preview_3x3_bomb_205(r,t,'gear-host-205');

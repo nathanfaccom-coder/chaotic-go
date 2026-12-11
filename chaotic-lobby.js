@@ -1937,10 +1937,11 @@
       &&resolvableTrainingAttacks3x3.has(currentProjection?.catalog_attack_id)
       &&!trainingDamage3x3.some(x=>x.turn_no===match.turn_no));
     const sonarHitThisTurn=trainingDamage3x3.some(x=>x.turn_no===match?.turn_no
-      &&x.catalog_attack_id==="110"&&x.attacker_id===userId);
+      &&x.catalog_attack_id==="110"&&x.attacker_id===userId&&!x.effects_fully_resolved);
     const sonarSearchComplete=sonarSearchEvents3x3.some(x=>x.turn_no===match?.turn_no
       &&x.actor_id===userId);
-    const canSearchSonar=myTurn&&sonarHitThisTurn&&!sonarSearchComplete;
+    const canSearchSonar=myTurn&&sonarHitThisTurn&&!sonarSearchComplete
+      &&(!bomb205Enabled3x3()||!!currentBomb205Read3x3()&&!pendingBomb2053x3());
     const sonarLookupReady=sonarChoiceKey3x3===(room.id+":"+match?.turn_no);
     $("lobby-3x3-sonar-list").hidden=!canSearchSonar;
     $("lobby-3x3-sonar-choose").hidden=!(canSearchSonar&&sonarLookupReady&&sonarSearchChoices3x3.length>0);
@@ -3493,7 +3494,11 @@
             :'O Ácido Gástrico aceita a Bomba de Fogo já revelada em qualquer um dos dois campeões. O 107 requer ambos sem equipamento. ')+
             'Nenhum dos dois aceita elementos dinâmicos ou Naty. '
           :'Para 101 e 107, ambos os campeões devem estar sem equipamento e não podem depender de elementos dinâmicos; Naty fica excluída. ')+
-        'No 107, habilidades/Mugics ainda não são executados no treino. SONAR (110): dano natural Terra/Ar de até 20; Rex cancela o golpe inteiro por conter Ar. Busca privada de carta com custo até 1 DISPONÍVEL após o dano, pelo botão SONAR; atacante sem equipamento, sem Naty e sem bônus dinâmico de Guru. Nenhuma carta oficial é alterada.</p>',
+        'No 107, habilidades/Mugics ainda não são executados no treino. SONAR (110): dano natural Terra/Ar de até 20; Rex cancela o golpe inteiro por conter Ar. Busca privada de carta com custo até 1 DISPONÍVEL após o dano, pelo botão SONAR. '+
+        (globalThis.CHAOTIC_DUARDIN_110_STAGING===true&&globalThis.CHAOTIC_DUARDIN_106_STAGING===true&&globalThis.CHAOTIC_DUARDIN_3X3_BOMB_205_STAGING===true
+          ?'O SONAR aceita a Bomba já revelada. Conclua as explosões pendentes antes da busca. '
+          :'O atacante deve estar sem equipamento. ')+
+        'SONAR usa elementos naturais, sem Naty ou bônus dinâmico de Guru. Nenhuma carta oficial é alterada.</p>',
       '<button id="lobby-3x3-training-damage" type="button" hidden>Atacante: resolver ataque de TREINO (101, 104, 105, 107–115)</button>',
       '<p id="lobby-3x3-training-damage-history" class="lobby-events" aria-live="polite">Nenhum dano de treino aplicado.</p>',
       '<p>Fogo Primordial 2.0 (104): o servidor rola automaticamente 1d6 por ataque. O dano calculado é 5 × o dado.</p>',
@@ -4564,12 +4569,14 @@
     });
     $("lobby-3x3-sonar-list").onclick=()=>action(async()=>{
       if(!room||!match||room.mode!=="3x3"||match.current_player!==userId)return;
+      const expectedRoomId=room.id,expectedView=viewGeneration,expectedTurn=match.turn_no;
       const result=await rpc("chaotic_resolve_preview_3x3_sonar_search",{
-        p_lobby_id:room.id,p_expected_turn:match.turn_no,
+        p_lobby_id:expectedRoomId,p_expected_turn:expectedTurn,
         p_card_slot:null,p_lookup_only:true
       });
+      if(!isActionContextCurrent(expectedRoomId,expectedTurn,expectedView))return;
       sonarSearchChoices3x3=Array.isArray(result.choices)?result.choices:[];
-      sonarChoiceKey3x3=room.id+":"+match.turn_no;
+      sonarChoiceKey3x3=expectedRoomId+":"+expectedTurn;
       const input=$("lobby-3x3-sonar-choice");
       input.replaceChildren();
       for(const option of sonarSearchChoices3x3){
@@ -4586,26 +4593,32 @@
     });
     $("lobby-3x3-sonar-choose").onclick=()=>action(async()=>{
       if(!room||!match||room.mode!=="3x3"||match.current_player!==userId)return;
+      const expectedRoomId=room.id,expectedView=viewGeneration,expectedTurn=match.turn_no;
       const selected=Number($("lobby-3x3-sonar-choice").value);
       if(!sonarSearchChoices3x3.some(x=>x.card_slot===selected))
         throw new Error("Selecione uma carta elegível do SONAR.");
       const receipt=await rpc("chaotic_resolve_preview_3x3_sonar_search",{
-        p_lobby_id:room.id,p_expected_turn:match.turn_no,
+        p_lobby_id:expectedRoomId,p_expected_turn:expectedTurn,
         p_card_slot:selected,p_lookup_only:false
       });
+      if(!isActionContextCurrent(expectedRoomId,expectedTurn,expectedView))return;
       sonarSearchChoices3x3=[];sonarChoiceKey3x3="";
       await refresh3x3Allies();
+      if(!isActionContextCurrent(expectedRoomId,expectedTurn,expectedView))return;
       note("SONAR: "+receipt.attack_name+" entrou na sua mão privada. "+
         "Cartas na mão: "+receipt.hand_count_after+". Nenhuma carta original consumida.");
     });
     $("lobby-3x3-sonar-empty").onclick=()=>action(async()=>{
       if(!room||!match||room.mode!=="3x3"||match.current_player!==userId)return;
+      const expectedRoomId=room.id,expectedView=viewGeneration,expectedTurn=match.turn_no;
       const receipt=await rpc("chaotic_resolve_preview_3x3_sonar_search",{
-        p_lobby_id:room.id,p_expected_turn:match.turn_no,
+        p_lobby_id:expectedRoomId,p_expected_turn:expectedTurn,
         p_card_slot:null,p_lookup_only:false
       });
+      if(!isActionContextCurrent(expectedRoomId,expectedTurn,expectedView))return;
       sonarSearchChoices3x3=[];sonarChoiceKey3x3="";
       await refresh3x3Allies();
+      if(!isActionContextCurrent(expectedRoomId,expectedTurn,expectedView))return;
       note("SONAR: busca encerrada sem nova carta. Mão: "+receipt.hand_count_after+".");
     });
     $("lobby-3x3-training-damage").onclick=()=>action(async()=>{

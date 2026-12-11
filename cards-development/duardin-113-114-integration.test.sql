@@ -9,7 +9,7 @@ create function pg_temp.seed_duardin_fallen_allies(
  leader_tokens integer default 2,host_protector_slot integer default null,
  defender_terminal boolean default false,attacker_terminal boolean default false,
  defender_has_duardin boolean default true,defender_visible boolean default true,
- p_catalog_id text default '113',p_fallen integer default 0
+ p_catalog_id text default '113',p_fallen integer default 0,target_creature text default null
 ) returns void language plpgsql as $seed$
 declare
  t constant integer:=1;
@@ -33,7 +33,8 @@ begin
   insert into public.chaotic_preview_3x3_allies
    (lobby_id,actor_id,position,deck_slot,creature_instance_id,creature_name,starting_tokens,remaining_tokens)
    select room,actor,pos,1,(case when actor=host then 'H' else 'G' end)||pos::text,
-    case when actor=guest and pos=4 and defender_has_duardin then 'Duardin' when actor=host and pos=host_protector_slot then 'Duardin' when actor=host and pos=4 then attacker_name when pos=4 then 'Johnes' when pos=5 then 'Promos' else 'Alakazaz' end,
+    case when actor=guest and pos=slot and target_creature is not null then target_creature
+     when actor=guest and pos=4 and defender_has_duardin then 'Duardin' when actor=host and pos=host_protector_slot then 'Duardin' when actor=host and pos=4 then attacker_name when pos=4 then 'Johnes' when pos=5 then 'Promos' else 'Alakazaz' end,
     case when actor=host and pos=host_protector_slot then 2 when actor=host and pos=4 and attacker_name='Lion' then 1 else case pos when 4 then 2 when 5 then 3 else 5 end end,
     case when actor=guest and pos=4 then leader_tokens when actor=host and pos=host_protector_slot then 2 when actor=host and pos=4 and attacker_name='Lion' then 1 when pos=4 then 2 when pos=5 then 3 else 5 end
    from (select x.actor,y.pos from (values(host),(guest)) x(actor) cross join (values(4),(5),(6)) y(pos)) q;
@@ -149,9 +150,11 @@ begin
    attacker_base_elements,defender_base_elements,
    fire_base_match,water_base_match,earth_base_match,air_base_match)
   values(room,t,host,guest,4,slot,'H4','G'||slot,attacker_name,
-   case when slot=5 then 'Promos' when not defender_has_duardin then 'Johnes' else 'Duardin' end,
-   attacker_elements,case when slot=5 then '[]'::jsonb when not defender_has_duardin then '["terra"]'::jsonb
-    else '["fogo","terra"]'::jsonb end,false,false,false,false);
+   coalesce(target_creature,case when slot=5 then 'Promos' when not defender_has_duardin then 'Johnes' else 'Duardin' end),
+   attacker_elements,coalesce((select c.creature_elements from public.chaotic_preview_card_reference c
+    where c.kind='creature' and c.card_name=target_creature),
+    case when slot=5 then '[]'::jsonb when not defender_has_duardin then '["terra"]'::jsonb
+    else '["fogo","terra"]'::jsonb end),false,false,false,false);
   insert into public.chaotic_preview_3x3_private_equipment_checks
   (lobby_id,turn_no,attacker_id,defender_id,defender_slot,
    defender_creature_instance_id,source_deck_slot,equipment_status)

@@ -8,7 +8,7 @@ create function pg_temp.prepare_3x3_paid_attack_with_bombs(
  host_last boolean default true,guest_last boolean default true,host_leader_slot integer default null,
  reaction text default null,reflection_response text default null,
  defender_equipment text default 'gear-205',attacker_equipment text default 'gear-host-205',
- attack_id text default '101',hold_defense boolean default false
+ attack_id text default '101',hold_defense boolean default false,target_creature text default null
 ) returns void language plpgsql as $setup$
 declare
  turn integer;
@@ -18,10 +18,12 @@ declare
 begin
  if guest_bomb then
   perform pg_temp.prepare_3x3_bomb_viper(r,h,g,hp=>guest_initial,hp_att=>host_initial,
-   terminal=>guest_last,attacker_terminal=>host_last,host_leader_slot=>host_leader_slot);
+   terminal=>guest_last,attacker_terminal=>host_last,host_leader_slot=>host_leader_slot,target_creature=>target_creature,
+   choice=>case when target_creature='Rex' then null else 'pass' end);
  else
   perform pg_temp.seed_3x3_bomb_205(r,h,g,gear_name=>null,attack_id=>'106',hp=>guest_initial,
-   source_energy=>host_initial,terminal=>guest_last,other_team_terminal=>host_last,host_leader_slot=>host_leader_slot);
+   source_energy=>host_initial,terminal=>guest_last,other_team_terminal=>host_last,host_leader_slot=>host_leader_slot,
+   target_creature=>target_creature);
   perform public.chaotic_inspect_preview_3x3_private_defender_equipment(r,1);
   perform public.chaotic_pass_preview_3x3_defense(r,1);
   perform set_config('request.jwt.claim.sub',h::text,true);
