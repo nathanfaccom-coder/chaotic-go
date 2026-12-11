@@ -13,8 +13,8 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
 
 const [container, database, scenario='combat'] = process.argv.slice(2);
-assert.ok(container && database && ['combat','poison','reflection','vento','borrowed','borrowed-reflection','acid','fire','vine','sonar','hands-111','hands-112'].includes(scenario),
- 'Pass a disposable container, database, and an optional combat, poison, reflection, vento, borrowed, borrowed-reflection, acid, fire, vine, sonar, hands-111 or hands-112 scenario');
+assert.ok(container && database && ['combat','poison','reflection','vento','borrowed','borrowed-reflection','acid','fire','vine','sonar','hands-111','hands-112','fallen-113','fallen-114'].includes(scenario),
+ 'Pass a disposable container, database, and an optional combat, poison, reflection, vento, borrowed, borrowed-reflection, acid, fire, vine, sonar, hands-111, hands-112, fallen-113 or fallen-114 scenario');
 const poison = scenario==='poison';
 const reflection = scenario==='reflection';
 const vento = scenario==='vento';
@@ -24,6 +24,8 @@ const vine = scenario==='vine';
 const sonar = scenario==='sonar';
 const hands = scenario.startsWith('hands-');
 const handsAttackId = hands?scenario.slice(-3):null;
+const fallen = scenario.startsWith('fallen-');
+const fallenAttackId = fallen?scenario.slice(-3):null;
 const borrowedReflection = scenario==='borrowed-reflection';
 const borrowed = scenario==='borrowed'||borrowedReflection;
 const docker = (args, input) => execFileSync('docker', args, {input, encoding:'utf8'}).trim();
@@ -35,8 +37,8 @@ assert.equal(psql('select count(*) from public.chaotic_lobbies;'), '0');
 const fixtures = ['duardin-113-114-integration.test.sql','duardin-3x3-bomb-205.test.sql',
  'duardin-3x3-bomb-205-viper.test.sql',
  ...(borrowedReflection?['duardin-3x3-bomb-205-borrowed.test.sql']:[]),
- ...(fire||vine||sonar||hands?['duardin-3x3-bomb-205-acid.test.sql']:[]),
- 'duardin-3x3-bomb-205-'+(scenario==='combat'?'drome':hands?'hands':scenario)+'.test.sql'];
+ ...(fire||vine||sonar||hands||fallen?['duardin-3x3-bomb-205-acid.test.sql']:[]),
+ 'duardin-3x3-bomb-205-'+(scenario==='combat'?'drome':hands?'hands':fallen?'fallen':scenario)+'.test.sql'];
 const fixtureDir = docker(['exec',container,'mktemp','-d']);
 const profile = mkdtempSync(join(tmpdir(),'drome-bomb-'));
 const lobby = randomUUID();
@@ -129,6 +131,8 @@ function rpc(actor, method, args){
   ||method==='chaotic_apply_preview_3x3_training_fire_104'
   ||method==='chaotic_apply_preview_3x3_training_vine_107'
   ||method==='chaotic_apply_preview_3x3_training_sonar_110'||method==='chaotic_apply_preview_3x3_training_attack_lock'
+  ||(fallen&&method==='chaotic_apply_preview_3x3_training_fallen_allies')
+  ||(fallen&&method==='chaotic_preview_duardin_fallen_allies_protection'&&args.p_choice)
   ||(method==='chaotic_resolve_preview_3x3_sonar_search'&&args.p_lookup_only===false)
   ||(['chaotic_preview_duardin_104_protection','chaotic_preview_duardin_107_protection',
    'chaotic_preview_duardin_110_protection','chaotic_preview_duardin_attack_lock_protection'].includes(method)&&args.p_choice))mutations.push(method);
@@ -145,6 +149,7 @@ function html(side){
  const side=${JSON.stringify(side)}, actor=${JSON.stringify(actor)}, lobby=${JSON.stringify(lobby)};
  window.fixturePageKey=${JSON.stringify(randomUUID())};
  window.CHAOTIC_DUARDIN_106_STAGING=true;
+ window.CHAOTIC_DUARDIN_FALLEN_ALLIES_STAGING=${JSON.stringify(fallen)};
  window.CHAOTIC_DUARDIN_ATTACK_LOCK_STAGING=${JSON.stringify(hands)};
  window.CHAOTIC_DUARDIN_110_STAGING=${JSON.stringify(sonar)};
  window.CHAOTIC_DUARDIN_107_STAGING=${JSON.stringify(vine)};
@@ -207,13 +212,13 @@ let chrome;
 try{
  for(const fixture of fixtures)
   docker(['cp',fileURLToPath(new URL(fixture,import.meta.url)),container+':'+fixtureDir+'/'+fixture]);
- const seedFlag=hands?'bomb_hands_concurrency':{
+ const seedFlag=hands?'bomb_hands_concurrency':fallen?'bomb_fallen_bomb_concurrency':{
   combat:'bomb_drome_browser',poison:'bomb_poison_concurrency',reflection:'bomb_reflection_concurrency',
   vento:'bomb_vento_concurrency',borrowed:'bomb_borrowed_concurrency','borrowed-reflection':'bomb_borrowed_reflection_concurrency',
   acid:'bomb_acid_concurrency',fire:'bomb_fire_concurrency',vine:'bomb_vine_concurrency',sonar:'bomb_sonar_concurrency'
  }[scenario];
  const seedFlags=['-v',seedFlag+'=1',...(reflection?['-v','bomb_reflection_browser=1']:[]),
-  ...(hands?['-v','attack_id='+handsAttackId]:[])];
+  ...(hands||fallen?['-v','attack_id='+(handsAttackId??fallenAttackId)]:[])];
  psql('',[...pgVars,...seedFlags,'-f',fixtureDir+'/'+fixtures.at(-1)]);
  server.listen(0,'127.0.0.1');
  await once(server,'listening');
@@ -308,13 +313,13 @@ try{
    where lobby_id=${sqlText(lobby)} and turn_no=2 and hp_after=0;`),'1');
   assert.deepEqual(browserErrors,[]);
   console.log('PASS: two Chromium sessions recovered a poison-triggered Bomb and advanced the turn without repeating the tick.');
- }else if(reflection||vento||borrowed||acid||fire||vine||sonar||hands){
+ }else if(reflection||vento||borrowed||acid||fire||vine||sonar||hands||fallen){
   const striker=reflection?guest:host;
   const bombOwner=borrowedReflection?host:guest;
   const target=borrowedReflection?guest:host;
   const strikeButton=borrowed?'lobby-3x3-borrowed-settle-base':'lobby-3x3-training-damage';
   let fireDie;
-  if(fire||vine||sonar||hands){
+  if(fire||vine||sonar||hands||fallen){
    await wait(guest,visible('lobby-3x3-defense-pass'));
    await click(guest,'lobby-3x3-defense-pass');
    await wait(guest,'Boolean('+refuse+')');
@@ -323,7 +328,10 @@ try{
    if(fire){
     fireDie=Number(preview.match(/Dado: ([1-6])/)?.[1]);
     assert.ok(Number.isInteger(fireDie)&&fireDie>=1&&fireDie<=6);
-   }else assert.ok(preview.includes('Dano: '+(handsAttackId==='112'?5:10)+' ·'));
+   }else{
+    const damage=fallenAttackId==='114'?20:handsAttackId==='112'?5:10;
+    assert.ok(preview.includes('Dano: '+damage+' ·'));
+   }
    await evaluate(guest,refuse+'.click()');
    await wait(guest,"document.getElementById('lobby-notice')?.textContent.includes('Reação Duardin reservada')");
    await navigate(host);
@@ -352,6 +360,11 @@ try{
   }
   await navigate(bombOwner);
   await wait(bombOwner,visible(suffix+'targeting'));
+  if(fallen){
+   const damageBreakdown='Aliados derrotados no ataque: 2; dano-base '+(fallenAttackId==='114'?10:0)+' + bônus 10';
+   const damageHistory="document.getElementById('lobby-3x3-training-damage-history')?.textContent.includes("+JSON.stringify(damageBreakdown)+")";
+   await Promise.all([wait(guest,damageHistory),wait(host,damageHistory)]);
+  }
   const picker=ref('target');
   if(sonar){
    await navigate(target);
@@ -387,8 +400,9 @@ try{
    await navigate(bombOwner);
    await wait(bombOwner,ref('status')+"?.textContent.includes('Empate')");
   }
-  if(borrowed||acid||fire||vine||sonar||hands){
-   const text=hands?(handsAttackId==='111'?'MÃO ELETRÔNICA':'MÃO MÃO'):sonar?'SONAR':vine?'Armadilha de Vinha':fire?'Fogo Primordial 2.0':acid?'Ácido Gástrico':borrowedReflection?'a reflexão de Duardin':'carta original devolvida';
+  if(borrowed||acid||fire||vine||sonar||hands||fallen){
+   const text=fallen?(fallenAttackId==='113'?'PURGATÓRIO':'ESQUELETO')
+    :hands?(handsAttackId==='111'?'MÃO ELETRÔNICA':'MÃO MÃO'):sonar?'SONAR':vine?'Armadilha de Vinha':fire?'Fogo Primordial 2.0':acid?'Ácido Gástrico':borrowedReflection?'a reflexão de Duardin':'carta original devolvida';
    const knockout="document.getElementById('lobby-3x3-knockout-history')?.textContent.includes("+JSON.stringify(text)+")";
    await Promise.all([wait(guest,knockout),wait(host,knockout)]);
   }
@@ -399,6 +413,7 @@ try{
    ...(vine?['chaotic_preview_duardin_107_protection','chaotic_apply_preview_3x3_training_vine_107']:[]),
    ...(sonar?['chaotic_preview_duardin_110_protection','chaotic_apply_preview_3x3_training_sonar_110']:[]),
    ...(hands?['chaotic_preview_duardin_attack_lock_protection','chaotic_apply_preview_3x3_training_attack_lock']:[]),
+   ...(fallen?['chaotic_preview_duardin_fallen_allies_protection','chaotic_apply_preview_3x3_training_fallen_allies']:[]),
    'chaotic_target_preview_3x3_bomb_205','chaotic_respond_preview_3x3_bomb_205',
    ...(sonar?['chaotic_resolve_preview_3x3_sonar_search']:[])
   ]);

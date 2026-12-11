@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 if [[ $# -lt 2 || $# -gt 3 || "$(docker inspect --format '{{.HostConfig.NetworkMode}}' "$1")" != none ]]; then
-  echo "Usage: bash $0 POSTGRES_CONTAINER_WITHOUT_NETWORK TEST_DATABASE [reservation|viper|blast-pass|blast-protect|poison|reflection|vento|borrowed|borrowed-reflection|acid|fire|vine|sonar|hands-111|hands-112]" >&2
+  echo "Usage: bash $0 POSTGRES_CONTAINER_WITHOUT_NETWORK TEST_DATABASE [reservation|viper|blast-pass|blast-protect|poison|reflection|vento|borrowed|borrowed-reflection|acid|fire|vine|sonar|hands-111|hands-112|fallen-113|fallen-114]" >&2
   exit 2
 fi
 
@@ -16,6 +16,7 @@ case "$mode" in
   borrowed) fixture=duardin-3x3-bomb-205-borrowed.test.sql; flag=bomb_borrowed_concurrency ;;
   borrowed-reflection) fixture=duardin-3x3-bomb-205-borrowed-reflection.test.sql; flag=bomb_borrowed_reflection_concurrency ;;
   hands-111|hands-112) fixture=duardin-3x3-bomb-205-hands.test.sql; flag=bomb_hands_concurrency ;;
+  fallen-113|fallen-114) fixture=duardin-3x3-bomb-205-fallen.test.sql; flag=bomb_fallen_bomb_concurrency ;;
   sonar) fixture=duardin-3x3-bomb-205-sonar.test.sql; flag=bomb_sonar_concurrency ;;
   vine) fixture=duardin-3x3-bomb-205-vine.test.sql; flag=bomb_vine_concurrency ;;
   fire) fixture=duardin-3x3-bomb-205-fire.test.sql; flag=bomb_fire_concurrency ;;
@@ -63,17 +64,17 @@ done
 if [[ "$mode" != reservation ]]; then
   docker cp "$fixture_dir/duardin-3x3-bomb-205-viper.test.sql" "$container:$container_dir/"
 fi
-if [[ "$mode" == blast-* || "$mode" == poison || "$mode" == reflection || "$mode" == vento || "$mode" == borrowed* || "$mode" == acid || "$mode" == fire || "$mode" == vine || "$mode" == sonar || "$mode" == hands-* ]]; then
+if [[ "$mode" != reservation && "$mode" != viper ]]; then
   docker cp "$fixture_dir/$fixture" "$container:$container_dir/"
 fi
 if [[ "$mode" == borrowed-reflection ]]; then
   docker cp "$fixture_dir/duardin-3x3-bomb-205-borrowed.test.sql" "$container:$container_dir/"
 fi
-if [[ "$mode" == fire || "$mode" == vine || "$mode" == sonar || "$mode" == hands-* ]]; then
+if [[ "$mode" == fire || "$mode" == vine || "$mode" == sonar || "$mode" == hands-* || "$mode" == fallen-* ]]; then
   docker cp "$fixture_dir/duardin-3x3-bomb-205-acid.test.sql" "$container:$container_dir/"
 fi
 fixture_vars=()
-if [[ "$mode" == hands-* ]]; then fixture_vars=(-v "attack_id=${mode#hands-}"); fi
+if [[ "$mode" == hands-* || "$mode" == fallen-* ]]; then fixture_vars=(-v "attack_id=${mode#*-}"); fi
 "${pg[@]}" "${fixture_vars[@]}" -v "$flag=1" -v lobby="$lobby" -v host="$host" -v guest="$guest" \
   -v blast_reaction="$blast_reaction" -f "$container_dir/$fixture" >/dev/null
 
@@ -106,6 +107,34 @@ race(){
   [[ "$receipt" == *"$expected"* ]]
   test "$receipt" = "$(cat "$receipts/second")"
 }
+
+if [[ "$mode" == fallen-* ]]; then
+  attack_id=${mode#fallen-}
+  race "$guest" "select public.chaotic_preview_duardin_fallen_allies_protection('$lobby',7,'pass');" '"choice": "pass"'
+  race "$host" "select row_to_json(public.chaotic_apply_preview_3x3_training_fallen_allies('$lobby',7));" '"hp_after":0'
+  "${pg[@]}" -c "set request.jwt.claim.sub='$guest'; set role authenticated; select public.chaotic_target_preview_3x3_bomb_205('$lobby',7,'$host',4,1);" >/dev/null
+  race "$host" "select public.chaotic_respond_preview_3x3_bomb_205('$lobby',7,1,'pass');" '"draw": true'
+  state=$("${pg[@]}" -v lobby="$lobby" -v guest="$guest" -v host="$host" -v attack_id="$attack_id" <<'SQL'
+select
+ (select count(*) from public.chaotic_preview_3x3_training_damage_events e
+    join chaotic_internal.duardin_fallen_allies_intents i using(lobby_id,turn_no)
+    where e.lobby_id=:'lobby' and e.turn_no=7 and e.catalog_attack_id=:'attack_id' and e.hp_after=0
+      and e.defeated_allies_count=2 and e.bonus_damage=10 and i.settled and i.choice='pass'),
+ (select count(*) from public.chaotic_preview_3x3_training_knockouts where lobby_id=:'lobby'
+    and turn_no=7 and catalog_attack_id=:'attack_id' and defender_id=:'guest'),
+ (select count(*) from chaotic_internal.duardin_3x3_bomb_205_pending where lobby_id=:'lobby'
+    and evidence_damage_turn=7 and owner_id=:'guest' and hp_after=0),
+ (select count(*) from public.chaotic_preview_3x3_training_outcomes where lobby_id=:'lobby'
+    and winner_id is null and defeated_id is null),
+ (select spent_points from public.chaotic_preview_3x3_attack_wallets where lobby_id=:'lobby' and actor_id=:'host');
+SQL
+)
+  spent=3
+  if [[ "$attack_id" == 114 ]]; then spent=5; fi
+  test "$state" = "1|1|1|1|$spent"
+  echo "PASS: concurrent $attack_id defense, damage and Bomb returned identical receipts and kept the recorded count of fallen allies."
+  exit
+fi
 
 if [[ "$mode" == hands-* ]]; then
   attack_id=${mode#hands-}

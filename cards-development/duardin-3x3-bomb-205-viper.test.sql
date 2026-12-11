@@ -28,11 +28,11 @@ $red$;
 create function pg_temp.prepare_3x3_bomb_viper(
  r uuid,h uuid,g uuid,hp integer default 5,hp_att integer default 25,
  choice text default 'pass',terminal boolean default true,attacker_terminal boolean default false,
- host_leader_slot integer default null,owner_slot integer default 4,target_creature text default null
+ host_leader_slot integer default null,owner_slot integer default 4,target_creature text default null,host_fallen integer default 0
 ) returns void language plpgsql as $seed$
 begin
  perform pg_temp.seed_3x3_bomb_205(r,h,g,slot=>owner_slot,attack_id=>'106',hp=>hp,source_energy=>hp_att,
-  terminal=>terminal,other_team_terminal=>attacker_terminal,host_leader_slot=>host_leader_slot,target_creature=>target_creature);
+  terminal=>terminal,other_team_terminal=>attacker_terminal,host_leader_slot=>host_leader_slot,target_creature=>target_creature,host_fallen=>host_fallen);
  perform public.chaotic_reserve_preview_3x3_bomb_205(r,1,'gear-205');
  if choice is null then
   perform public.chaotic_pass_preview_3x3_defense(r,1);
