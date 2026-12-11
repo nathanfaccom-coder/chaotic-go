@@ -1,11 +1,17 @@
 #!/usr/bin/env bash
 set -euo pipefail
-if [[ $# -ne 2 || "$(docker inspect --format '{{.HostConfig.NetworkMode}}' "$1")" != none ]]; then
-  echo "Usage: bash $0 POSTGRES_CONTAINER_WITHOUT_NETWORK TEST_DATABASE" >&2
+if [[ $# -lt 2 || $# -gt 3 || "$(docker inspect --format '{{.HostConfig.NetworkMode}}' "$1")" != none ]]; then
+  echo "Usage: bash $0 POSTGRES_CONTAINER_WITHOUT_NETWORK TEST_DATABASE [reservation|viper]" >&2
   exit 2
 fi
 
 container=$1
+mode=${3:-reservation}
+case "$mode" in
+  reservation) fixture=duardin-3x3-bomb-205.test.sql; flag=bomb_205_3x3_concurrency ;;
+  viper) fixture=duardin-3x3-bomb-205-viper.test.sql; flag=bomb_viper_concurrency ;;
+  *) echo "Unknown fixture: $mode" >&2; exit 2 ;;
+esac
 pg=(docker exec -i "$container" psql -X -qAt -U postgres -d "$2" -v ON_ERROR_STOP=1)
 if [[ "$("${pg[@]}" -c 'select not exists(select 1 from public.chaotic_lobbies)')" != t ]]; then
   echo "Use a disposable database with an empty lobby table." >&2
@@ -39,8 +45,10 @@ trap cleanup EXIT
 for file in duardin-113-114-integration.test.sql duardin-3x3-bomb-205.test.sql; do
   docker cp "$fixture_dir/$file" "$container:$container_dir/$file"
 done
-"${pg[@]}" -v bomb_205_3x3_concurrency=1 -v lobby="$lobby" -v host="$host" -v guest="$guest" \
-  -f "$container_dir/duardin-3x3-bomb-205.test.sql" >/dev/null
+if [[ "$mode" == viper ]]; then
+  docker cp "$fixture_dir/$fixture" "$container:$container_dir/$fixture"
+fi
+"${pg[@]}" -v "$flag=1" -v lobby="$lobby" -v host="$host" -v guest="$guest" -f "$container_dir/$fixture" >/dev/null
 
 wait_for_session(){
   local session=$1 predicate=$2
@@ -54,23 +62,44 @@ wait_for_session(){
   return 1
 }
 
-first_session="duardin-3x3-bomb-first-$$"
-second_session="duardin-3x3-bomb-second-$$"
-statement="select public.chaotic_reserve_preview_3x3_bomb_205('$lobby',1,'gear-205');"
-"${pg[@]}" -c "set application_name='$first_session'; set request.jwt.claim.sub='$guest'; set role authenticated; begin; $statement select pg_sleep(5); commit;" >"$receipts/first" &
-first_pid=$!
-wait_for_session "$first_session" "wait_event='PgSleep'"
-"${pg[@]}" -c "set application_name='$second_session'; set request.jwt.claim.sub='$guest'; set role authenticated; $statement" >"$receipts/second" &
-second_pid=$!
-wait_for_session "$second_session" "wait_event_type='Lock'"
-wait "$first_pid"
-wait "$second_pid"
-first_pid=
-second_pid=
+race(){
+  local actor=$1 statement=$2 expected=$3
+  local first_session="duardin-3x3-bomb-first-$$" second_session="duardin-3x3-bomb-second-$$" receipt
+  "${pg[@]}" -c "set application_name='$first_session'; set request.jwt.claim.sub='$actor'; set role authenticated; begin; $statement select pg_sleep(5); commit;" >"$receipts/first" &
+  first_pid=$!
+  wait_for_session "$first_session" "wait_event='PgSleep'"
+  "${pg[@]}" -c "set application_name='$second_session'; set request.jwt.claim.sub='$actor'; set role authenticated; $statement" >"$receipts/second" &
+  second_pid=$!
+  wait_for_session "$second_session" "wait_event_type='Lock'"
+  wait "$first_pid"
+  wait "$second_pid"
+  first_pid=
+  second_pid=
+  receipt=$(head -n 1 "$receipts/first")
+  [[ "$receipt" == *"$expected"* ]]
+  test "$receipt" = "$(cat "$receipts/second")"
+}
 
-receipt=$(head -n 1 "$receipts/first")
-[[ "$receipt" == *'"status": "reserved"'* ]]
-test "$receipt" = "$(cat "$receipts/second")"
+if [[ "$mode" == viper ]]; then
+  race "$host" "select row_to_json(public.chaotic_apply_preview_3x3_training_fallen_allies('$lobby',1));" '"hp_before":10'
+  race "$guest" "select public.chaotic_target_preview_3x3_bomb_205('$lobby',1,'$host',5);" '"status": "target_selected"'
+  state=$("${pg[@]}" -v lobby="$lobby" -v host="$host" -v guest="$guest" <<'SQL'
+select
+ (select count(*) from chaotic_internal.duardin_3x3_bomb_205_reveals where lobby_id=:'lobby'),
+ (select count(*) from public.chaotic_preview_3x3_training_damage_events where lobby_id=:'lobby'),
+ (select count(*) from public.chaotic_preview_3x3_training_knockouts where lobby_id=:'lobby'),
+ (select spent_points from public.chaotic_preview_3x3_attack_wallets where lobby_id=:'lobby' and actor_id=:'host'),
+ (select hp_remaining from public.chaotic_preview_3x3_hp_wallets where lobby_id=:'lobby' and actor_id=:'guest' and position=4),
+ (select count(*) from chaotic_internal.duardin_3x3_bomb_205_pending where lobby_id=:'lobby' and target_id=:'host' and target_slot=5),
+ (select count(*) from public.chaotic_preview_3x3_training_outcomes where lobby_id=:'lobby');
+SQL
+)
+  test "$state" = '1|1|1|3|0|1|0'
+  echo 'PASS: concurrent Viper settlement and Bomb targeting returned identical receipts with one bonus, one knockout and one target.'
+  exit
+fi
+
+race "$guest" "select public.chaotic_reserve_preview_3x3_bomb_205('$lobby',1,'gear-205');" '"status": "reserved"'
 
 state=$("${pg[@]}" -v lobby="$lobby" -v host="$host" -v guest="$guest" <<'SQL'
 select

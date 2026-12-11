@@ -3,11 +3,13 @@
 \ir duardin-113-114-integration.test.sql
 
 create function pg_temp.seed_3x3_bomb_205(
- r uuid,h uuid,g uuid,gear_name text default 'Bomba de Fogo',slot integer default 4
+ r uuid,h uuid,g uuid,gear_name text default 'Bomba de Fogo',slot integer default 4,
+ attack_id text default '105',hp integer default 5,source_energy integer default 25,
+ terminal boolean default true,other_team_terminal boolean default false
 ) returns void language plpgsql as $setup$
 begin
- perform pg_temp.seed_duardin_fallen_allies(r,h,g,slot=>slot,target_hp=>5,
-  source_hp=>25,defender_terminal=>true,p_catalog_id=>'105');
+ perform pg_temp.seed_duardin_fallen_allies(r,h,g,slot=>slot,target_hp=>hp,
+  source_hp=>source_energy,defender_terminal=>terminal,attacker_terminal=>other_team_terminal,p_catalog_id=>attack_id);
  delete from public.chaotic_preview_3x3_private_equipment_checks where lobby_id=r;
  if gear_name is not null then
   update public.chaotic_game_nodes set data=jsonb_set(
@@ -34,6 +36,8 @@ begin
 end;
 $assert$;
 
+\if :{?bomb_205_3x3_seed_only}
+\else
 \if :{?bomb_205_3x3_red}
 do $red$
 declare
@@ -194,4 +198,5 @@ select 'PASS: 15 Bomb 205 3x3 reservation cases with authentic ownership, replay
 \if :{?bomb_205_3x3_concurrency}
 \else
 rollback;
+\endif
 \endif

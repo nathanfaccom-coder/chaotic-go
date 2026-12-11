@@ -71,10 +71,11 @@ begin
    or contact.attacker_slot is distinct from w.attacker_slot or contact.damage_applied or contact.official_match_modified
    or not exists(select 1 from public.chaotic_preview_3x3_attack_spends s
     where s.lobby_id=p_lobby_id and s.turn_no=p_expected_turn and s.actor_id=w.attacker_id
-     and s.attack_instance_id=w.attack_instance_id and s.catalog_attack_id='105'
-     and s.training_attack_cost=1 and s.training_points_paid and s.training_card_spent
+     and s.attack_instance_id=w.attack_instance_id
+     and (s.catalog_attack_id,s.training_attack_cost) in (('105',1),('106',3))
+     and s.training_points_paid and s.training_card_spent
      and not s.training_damage_applied and not s.official_match_modified)
-  then raise exception 'Reserva exige contato e pagamento originais do Vento Forte 105';end if;
+  then raise exception 'Reserva exige contato e pagamento originais do Vento Forte 105 ou da Víbora 106';end if;
 
   select * into equipment from public.chaotic_preview_3x3_private_equipment_checks
   where lobby_id=p_lobby_id and turn_no=p_expected_turn;

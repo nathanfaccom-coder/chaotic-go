@@ -1,0 +1,197 @@
+-- Only for isolated training databases. The seed starts a transaction.
+\set bomb_205_3x3_seed_only 1
+\ir duardin-3x3-bomb-205.test.sql
+
+\if :{?bomb_viper_red}
+do $red$
+declare
+ r uuid:=gen_random_uuid();
+ h uuid:=gen_random_uuid();
+ g uuid:=gen_random_uuid();
+ gear public.chaotic_preview_3x3_private_equipment_checks;
+begin
+ perform pg_temp.seed_3x3_bomb_205(r,h,g,attack_id=>'106');
+ gear:=public.chaotic_inspect_preview_3x3_private_defender_equipment(r,1);
+ if gear.catalog_equipment_id is distinct from '205'
+  or (select spent_points from public.chaotic_preview_3x3_attack_wallets where lobby_id=r and actor_id=h)<>3
+ then raise exception 'Missing genuine equipment or paid Viper';end if;
+ perform public.chaotic_pass_preview_3x3_defense(r,1);
+ perform set_config('request.jwt.claim.sub',h::text,true);
+ perform pg_temp.expect_3x3_bomb_error(format(
+  'select public.chaotic_apply_preview_3x3_training_fallen_allies(%L,1)',r),'somente defensor SEM equipamento');
+ if (select hp_remaining from public.chaotic_preview_3x3_hp_wallets where lobby_id=r and actor_id=g and position=4)<>5
+ then raise exception 'Rejected Viper unexpectedly changed the original HP';end if;
+ raise exception 'RED: Víbora 106 paga com três pontos e Bomba 205 verificada, mas a guarda encerra o fluxo antes de aplicar os 5 HP e o golpe letal';
+end;
+$red$;
+\else
+create function pg_temp.prepare_3x3_bomb_viper(
+ r uuid,h uuid,g uuid,hp integer default 5,hp_att integer default 25,
+ choice text default 'pass',terminal boolean default true,attacker_terminal boolean default false
+) returns void language plpgsql as $seed$
+begin
+ perform pg_temp.seed_3x3_bomb_205(r,h,g,attack_id=>'106',hp=>hp,source_energy=>hp_att,
+  terminal=>terminal,other_team_terminal=>attacker_terminal);
+ perform public.chaotic_reserve_preview_3x3_bomb_205(r,1,'gear-205');
+ perform public.chaotic_preview_duardin_fallen_allies_protection(r,1,choice);
+ perform set_config('request.jwt.claim.sub',h::text,true);
+end;
+$seed$;
+
+\if :{?bomb_viper_concurrency}
+select pg_temp.prepare_3x3_bomb_viper(:'lobby',:'host',:'guest');
+commit;
+\else
+do $cases$
+declare
+ r uuid;
+ h uuid;
+ g uuid;
+ s record;
+ dmg public.chaotic_preview_3x3_training_damage_events;
+ dst public.chaotic_preview_3x3_hp_wallets;
+ pending jsonb;
+ targets jsonb;
+ chosen jsonb;
+ remaining integer;
+ cost integer;
+ outcome public.chaotic_preview_3x3_training_outcomes;
+begin
+ for s in select * from (values
+  (5,25,'pass',true,false,true),
+  (10,25,'pass',true,false,true),
+  (15,25,'pass',true,false,false),
+  (5,25,'duardin_proteger',true,false,false),
+  (5,25,'duardin_refletir',true,true,false),
+  (5,25,'duardin_refletir',false,false,true)
+ ) v(hp,hp_att,choice,terminal,attacker_terminal,has_pending)
+ loop
+  r:=gen_random_uuid();h:=gen_random_uuid();g:=gen_random_uuid();
+  perform pg_temp.prepare_3x3_bomb_viper(r,h,g,s.hp,s.hp_att,s.choice,s.terminal,s.attacker_terminal);
+  remaining:=greatest(0,s.hp+5-case when s.choice='duardin_proteger' then 0 else 15 end);
+  cost:=case s.choice when 'duardin_proteger' then 1 when 'duardin_refletir' then 2 else 0 end;
+  if (select hp_remaining from public.chaotic_preview_3x3_hp_wallets
+      where lobby_id=r and actor_id=g and position=4)<>s.hp
+  then raise exception 'The equipment reservation changed HP before settlement';end if;
+  dmg:=public.chaotic_apply_preview_3x3_training_fallen_allies(r,1);
+  select * into dst from public.chaotic_preview_3x3_hp_wallets where lobby_id=r and actor_id=g and position=4;
+  if dmg.hp_before is distinct from s.hp+5 or dmg.hp_after is distinct from remaining
+   or dst.hp_remaining is distinct from remaining or dst.hp_max is distinct from dst.hp_initial+5
+   or dst.bomb_205_revealed_turn is distinct from 1
+   or (select remaining_tokens from public.chaotic_preview_3x3_allies where lobby_id=r and actor_id=g and position=4)<>2-cost
+   or (select count(*) from chaotic_internal.duardin_3x3_bomb_205_reveals where lobby_id=r)<>1
+   or (select spent_points from public.chaotic_preview_3x3_attack_wallets where lobby_id=r and actor_id=h)<>3
+   or dmg is distinct from public.chaotic_apply_preview_3x3_training_fallen_allies(r,1)
+   or (remaining=0) is distinct from exists(select 1 from public.chaotic_preview_3x3_training_knockouts
+     where lobby_id=r and defender_id=g and defender_slot=4 and hp_before=s.hp+5)
+   or (remaining>0 and cost=0) is distinct from exists(select 1 from public.chaotic_preview_3x3_poison_statuses
+     where lobby_id=r and actor_id=g and position=4)
+  then raise exception 'Incorrect Viper settlement for %: %, %',s,row_to_json(dmg),row_to_json(dst);end if;
+  perform chaotic_internal.assert_duardin_3x3_champion(dst);
+
+  pending:=public.chaotic_get_preview_3x3_bomb_205(r);
+  if (pending is not null) is distinct from s.has_pending then
+   raise exception 'Incorrect target phase: %, %',s,pending;
+  end if;
+  if s.has_pending then
+   if pending->>'status' is distinct from 'awaiting_target' or pending->>'owner_id' is distinct from g::text
+    or pending->>'candidates' is not null
+    or exists(select 1 from public.chaotic_preview_3x3_training_outcomes where lobby_id=r)
+   then raise exception 'A pending Bomb exposed targets or finalized the match early';end if;
+   perform pg_temp.expect_3x3_bomb_error(format(
+    'select public.chaotic_pass_turn(%L,1)',r),'Conclua o efeito');
+   perform pg_temp.expect_3x3_bomb_error(format(
+    'insert into public.chaotic_preview_3x3_training_outcomes(lobby_id,decided_turn,winner_id,defeated_id)
+     values(%L,1,%L,%L)',r,h,g),'exige a liquidação da Bomba');
+   perform pg_temp.expect_3x3_bomb_error(format(
+    'select public.chaotic_target_preview_3x3_bomb_205(%L,1,%L,5)',r,h),'Somente o dono');
+   perform set_config('request.jwt.claim.sub',g::text,true);
+   targets:=public.chaotic_get_preview_3x3_bomb_205(r)->'candidates';
+   if jsonb_array_length(targets)<>(case when s.terminal then 3 else 4 end)
+    or targets @> jsonb_build_array(jsonb_build_object('actor_id',g,'slot',4))
+   then raise exception 'Incorrect living target list: %',targets;end if;
+   perform pg_temp.expect_3x3_bomb_error(format(
+    'select public.chaotic_target_preview_3x3_bomb_205(%L,1,%L,4)',r,g),'campeão vivo');
+   chosen:=public.chaotic_target_preview_3x3_bomb_205(r,1,case when s.terminal then h else g end,5);
+   if chosen->>'status' is distinct from 'target_selected'
+    or chosen is distinct from public.chaotic_target_preview_3x3_bomb_205(r,1,case when s.terminal then h else g end,5)
+   then raise exception 'The chosen target was lost on replay: %',chosen;end if;
+   perform pg_temp.expect_3x3_bomb_error(format(
+    'select public.chaotic_target_preview_3x3_bomb_205(%L,1,%L,6)',r,h),'já foi escolhido');
+  elsif s.attacker_terminal then
+   select * into outcome from public.chaotic_preview_3x3_training_outcomes where lobby_id=r;
+   if outcome.lobby_id is null or outcome.winner_id is not null or not outcome.duardin_reflection
+   then raise exception 'Simultaneous knockouts without a living target must still settle as a draw';end if;
+  end if;
+ end loop;
+end;
+$cases$;
+
+do $allied_protection$
+declare
+ r uuid:=gen_random_uuid();
+ h uuid:=gen_random_uuid();
+ g uuid:=gen_random_uuid();
+ dmg public.chaotic_preview_3x3_training_damage_events;
+begin
+ perform pg_temp.seed_3x3_bomb_205(r,h,g,slot=>5,attack_id=>'106',terminal=>false);
+ perform public.chaotic_reserve_preview_3x3_bomb_205(r,1,'gear-205');
+ perform pg_temp.expect_3x3_bomb_error(format(
+  'select public.chaotic_preview_duardin_fallen_allies_protection(%L,1,%L)',r,'duardin_refletir'),
+  'Contra-ataque 113/114 indisponível');
+ perform public.chaotic_preview_duardin_fallen_allies_protection(r,1,'duardin_proteger');
+ perform set_config('request.jwt.claim.sub',h::text,true);
+ dmg:=public.chaotic_apply_preview_3x3_training_fallen_allies(r,1);
+ if dmg.defender_slot<>5 or dmg.hp_before<>10 or dmg.hp_after<>10 or dmg.duardin_prevented_damage<>15
+  or (select remaining_tokens from public.chaotic_preview_3x3_allies where lobby_id=r and actor_id=g and position=4)<>1
+  or exists(select 1 from chaotic_internal.duardin_3x3_bomb_205_pending where lobby_id=r)
+ then raise exception 'Duardin did not preserve the equipped ally with one token';end if;
+end;
+$allied_protection$;
+
+do $unreserved$
+declare
+ r uuid:=gen_random_uuid();
+ h uuid:=gen_random_uuid();
+ g uuid:=gen_random_uuid();
+begin
+ perform pg_temp.seed_3x3_bomb_205(r,h,g,attack_id=>'106');
+ perform public.chaotic_inspect_preview_3x3_private_defender_equipment(r,1);
+ perform public.chaotic_pass_preview_3x3_defense(r,1);
+ perform set_config('request.jwt.claim.sub',h::text,true);
+ perform pg_temp.expect_3x3_bomb_error(format(
+  'select public.chaotic_apply_preview_3x3_training_fallen_allies(%L,1)',r),'somente defensor SEM equipamento');
+end;
+$unreserved$;
+
+create function pg_temp.reject_bomb_viper_knockout() returns trigger language plpgsql as $trigger$
+begin
+ raise exception 'Falha sintética ao registrar nocaute';
+end;
+$trigger$;
+create trigger test_reject_bomb_viper_knockout before insert on public.chaotic_preview_3x3_training_knockouts
+ for each row execute function pg_temp.reject_bomb_viper_knockout();
+do $rollback$
+declare
+ r uuid:=gen_random_uuid();
+ h uuid:=gen_random_uuid();
+ g uuid:=gen_random_uuid();
+begin
+ perform pg_temp.prepare_3x3_bomb_viper(r,h,g);
+ perform pg_temp.expect_3x3_bomb_error(format(
+  'select public.chaotic_apply_preview_3x3_training_fallen_allies(%L,1)',r),'Falha sintética');
+ if (select hp_remaining from public.chaotic_preview_3x3_hp_wallets where lobby_id=r and actor_id=g and position=4)<>5
+  or exists(select 1 from chaotic_internal.duardin_3x3_bomb_205_reveals where lobby_id=r)
+  or exists(select 1 from chaotic_internal.duardin_3x3_bomb_205_pending where lobby_id=r)
+  or exists(select 1 from public.chaotic_preview_3x3_attack_spends where lobby_id=r and training_damage_applied)
+ then raise exception 'Failed knockout left the Bomb reveal, damage or target phase committed';end if;
+end;
+$rollback$;
+set constraints all immediate;
+select 'PASS: 9 Bomb 205 / Viper 106 cases for HP bonus, real knockout, living targets, reflection, protection and rollback' as result;
+\endif
+\endif
+\if :{?bomb_viper_concurrency}
+\else
+rollback;
+\endif
