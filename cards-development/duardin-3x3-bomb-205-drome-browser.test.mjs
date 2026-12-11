@@ -13,8 +13,8 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
 
 const [container, database, scenario='combat'] = process.argv.slice(2);
-assert.ok(container && database && ['combat','poison','reflection','vento','borrowed','borrowed-reflection','acid','fire','vine','sonar'].includes(scenario),
- 'Pass a disposable container, database, and an optional combat, poison, reflection, vento, borrowed, borrowed-reflection, acid, fire, vine or sonar scenario');
+assert.ok(container && database && ['combat','poison','reflection','vento','borrowed','borrowed-reflection','acid','fire','vine','sonar','hands-111','hands-112'].includes(scenario),
+ 'Pass a disposable container, database, and an optional combat, poison, reflection, vento, borrowed, borrowed-reflection, acid, fire, vine, sonar, hands-111 or hands-112 scenario');
 const poison = scenario==='poison';
 const reflection = scenario==='reflection';
 const vento = scenario==='vento';
@@ -22,6 +22,8 @@ const acid = scenario==='acid';
 const fire = scenario==='fire';
 const vine = scenario==='vine';
 const sonar = scenario==='sonar';
+const hands = scenario.startsWith('hands-');
+const handsAttackId = hands?scenario.slice(-3):null;
 const borrowedReflection = scenario==='borrowed-reflection';
 const borrowed = scenario==='borrowed'||borrowedReflection;
 const docker = (args, input) => execFileSync('docker', args, {input, encoding:'utf8'}).trim();
@@ -33,8 +35,8 @@ assert.equal(psql('select count(*) from public.chaotic_lobbies;'), '0');
 const fixtures = ['duardin-113-114-integration.test.sql','duardin-3x3-bomb-205.test.sql',
  'duardin-3x3-bomb-205-viper.test.sql',
  ...(borrowedReflection?['duardin-3x3-bomb-205-borrowed.test.sql']:[]),
- ...(fire||vine||sonar?['duardin-3x3-bomb-205-acid.test.sql']:[]),
- 'duardin-3x3-bomb-205-'+(scenario==='combat'?'drome':scenario)+'.test.sql'];
+ ...(fire||vine||sonar||hands?['duardin-3x3-bomb-205-acid.test.sql']:[]),
+ 'duardin-3x3-bomb-205-'+(scenario==='combat'?'drome':hands?'hands':scenario)+'.test.sql'];
 const fixtureDir = docker(['exec',container,'mktemp','-d']);
 const profile = mkdtempSync(join(tmpdir(),'drome-bomb-'));
 const lobby = randomUUID();
@@ -78,6 +80,9 @@ const rpcSignatures = new Map([
  ['chaotic_preview_duardin_110_protection',['p_expected_turn','p_choice']],
  ['chaotic_preview_duardin_110_reflection',['p_expected_turn','p_choice']],
  ['chaotic_apply_preview_3x3_training_sonar_110',['p_expected_turn']],
+ ['chaotic_preview_duardin_attack_lock_protection',['p_expected_turn','p_choice']],
+ ['chaotic_preview_duardin_attack_lock_reflection',['p_expected_turn','p_choice']],
+ ['chaotic_apply_preview_3x3_training_attack_lock',['p_expected_turn']],
  ['chaotic_resolve_preview_3x3_sonar_search',['p_expected_turn','p_card_slot','p_lookup_only']],
  ['chaotic_apply_preview_3x3_training_fallen_allies',['p_expected_turn']]
 ]);
@@ -91,7 +96,7 @@ if(borrowed){
   'chaotic_preview_3x3_borrowed_105_knockouts'])
   requiredRows.add(table);
 }
-if(vine)requiredRows.add('chaotic_preview_3x3_training_attack_locks');
+if(vine||hands)requiredRows.add('chaotic_preview_3x3_training_attack_locks');
 if(sonar)requiredRows.add('chaotic_preview_3x3_sonar_search_events');
 const rows = (table,actor) => table==='chaotic_preview_3x3_sonar_search_events'
  ?roleSql(actor,`select coalesce(jsonb_agg(s),'[]'::jsonb) from public.chaotic_preview_3x3_sonar_search_events s
@@ -123,10 +128,10 @@ function rpc(actor, method, args){
   ||method==='chaotic_settle_preview_3x3_duardin_borrowed_105_base'||method==='chaotic_apply_preview_3x3_training_acid_101'
   ||method==='chaotic_apply_preview_3x3_training_fire_104'
   ||method==='chaotic_apply_preview_3x3_training_vine_107'
-  ||method==='chaotic_apply_preview_3x3_training_sonar_110'
+  ||method==='chaotic_apply_preview_3x3_training_sonar_110'||method==='chaotic_apply_preview_3x3_training_attack_lock'
   ||(method==='chaotic_resolve_preview_3x3_sonar_search'&&args.p_lookup_only===false)
   ||(['chaotic_preview_duardin_104_protection','chaotic_preview_duardin_107_protection',
-   'chaotic_preview_duardin_110_protection'].includes(method)&&args.p_choice))mutations.push(method);
+   'chaotic_preview_duardin_110_protection','chaotic_preview_duardin_attack_lock_protection'].includes(method)&&args.p_choice))mutations.push(method);
  if(method==='chaotic_preview_duardin_105_knockouts'){
   return roleSql(actor,`select coalesce(jsonb_agg(k),'[]'::jsonb) from public.${method}(${sqlText(lobby)}) k`);
  }
@@ -140,6 +145,7 @@ function html(side){
  const side=${JSON.stringify(side)}, actor=${JSON.stringify(actor)}, lobby=${JSON.stringify(lobby)};
  window.fixturePageKey=${JSON.stringify(randomUUID())};
  window.CHAOTIC_DUARDIN_106_STAGING=true;
+ window.CHAOTIC_DUARDIN_ATTACK_LOCK_STAGING=${JSON.stringify(hands)};
  window.CHAOTIC_DUARDIN_110_STAGING=${JSON.stringify(sonar)};
  window.CHAOTIC_DUARDIN_107_STAGING=${JSON.stringify(vine)};
  window.CHAOTIC_DUARDIN_104_STAGING=${JSON.stringify(fire)};
@@ -201,12 +207,13 @@ let chrome;
 try{
  for(const fixture of fixtures)
   docker(['cp',fileURLToPath(new URL(fixture,import.meta.url)),container+':'+fixtureDir+'/'+fixture]);
- const seedFlag={
+ const seedFlag=hands?'bomb_hands_concurrency':{
   combat:'bomb_drome_browser',poison:'bomb_poison_concurrency',reflection:'bomb_reflection_concurrency',
   vento:'bomb_vento_concurrency',borrowed:'bomb_borrowed_concurrency','borrowed-reflection':'bomb_borrowed_reflection_concurrency',
   acid:'bomb_acid_concurrency',fire:'bomb_fire_concurrency',vine:'bomb_vine_concurrency',sonar:'bomb_sonar_concurrency'
  }[scenario];
- const seedFlags=['-v',seedFlag+'=1',...(reflection?['-v','bomb_reflection_browser=1']:[])];
+ const seedFlags=['-v',seedFlag+'=1',...(reflection?['-v','bomb_reflection_browser=1']:[]),
+  ...(hands?['-v','attack_id='+handsAttackId]:[])];
  psql('',[...pgVars,...seedFlags,'-f',fixtureDir+'/'+fixtures.at(-1)]);
  server.listen(0,'127.0.0.1');
  await once(server,'listening');
@@ -301,13 +308,13 @@ try{
    where lobby_id=${sqlText(lobby)} and turn_no=2 and hp_after=0;`),'1');
   assert.deepEqual(browserErrors,[]);
   console.log('PASS: two Chromium sessions recovered a poison-triggered Bomb and advanced the turn without repeating the tick.');
- }else if(reflection||vento||borrowed||acid||fire||vine||sonar){
+ }else if(reflection||vento||borrowed||acid||fire||vine||sonar||hands){
   const striker=reflection?guest:host;
   const bombOwner=borrowedReflection?host:guest;
   const target=borrowedReflection?guest:host;
   const strikeButton=borrowed?'lobby-3x3-borrowed-settle-base':'lobby-3x3-training-damage';
   let fireDie;
-  if(fire||vine||sonar){
+  if(fire||vine||sonar||hands){
    await wait(guest,visible('lobby-3x3-defense-pass'));
    await click(guest,'lobby-3x3-defense-pass');
    await wait(guest,'Boolean('+refuse+')');
@@ -316,7 +323,7 @@ try{
    if(fire){
     fireDie=Number(preview.match(/Dado: ([1-6])/)?.[1]);
     assert.ok(Number.isInteger(fireDie)&&fireDie>=1&&fireDie<=6);
-   }else assert.match(preview,/Dano: 10/);
+   }else assert.ok(preview.includes('Dano: '+(handsAttackId==='112'?5:10)+' ·'));
    await evaluate(guest,refuse+'.click()');
    await wait(guest,"document.getElementById('lobby-notice')?.textContent.includes('Reação Duardin reservada')");
    await navigate(host);
@@ -329,6 +336,12 @@ try{
   }
   await wait(bombOwner,visible(suffix+'targeting'));
   if(fire)await wait(host,`document.getElementById('lobby-notice')?.textContent.includes('dado do servidor ${fireDie} × 5')`);
+  if(hands){
+   const lock="document.getElementById('lobby-3x3-training-attack-locks')?.textContent";
+   const duration=handsAttackId==='111'?2:1;
+   await wait(host,lock+".includes('impedida de atacar nos "+duration+" próximo(s) turno(s)')");
+   assert.equal(await evaluate(host,lock+".includes('de comprar carta')"),false);
+  }
   if(vine){
    await wait(host,"document.getElementById('lobby-notice')?.textContent.includes('Terra natural +5')");
    await wait(host,"document.getElementById('lobby-3x3-training-attack-locks')?.textContent.includes('de comprar carta no próximo turno próprio')");
@@ -374,8 +387,8 @@ try{
    await navigate(bombOwner);
    await wait(bombOwner,ref('status')+"?.textContent.includes('Empate')");
   }
-  if(borrowed||acid||fire||vine||sonar){
-   const text=sonar?'SONAR':vine?'Armadilha de Vinha':fire?'Fogo Primordial 2.0':acid?'Ácido Gástrico':borrowedReflection?'a reflexão de Duardin':'carta original devolvida';
+  if(borrowed||acid||fire||vine||sonar||hands){
+   const text=hands?(handsAttackId==='111'?'MÃO ELETRÔNICA':'MÃO MÃO'):sonar?'SONAR':vine?'Armadilha de Vinha':fire?'Fogo Primordial 2.0':acid?'Ácido Gástrico':borrowedReflection?'a reflexão de Duardin':'carta original devolvida';
    const knockout="document.getElementById('lobby-3x3-knockout-history')?.textContent.includes("+JSON.stringify(text)+")";
    await Promise.all([wait(guest,knockout),wait(host,knockout)]);
   }
@@ -385,6 +398,7 @@ try{
    ...(fire?['chaotic_preview_duardin_104_protection','chaotic_apply_preview_3x3_training_fire_104']:[]),
    ...(vine?['chaotic_preview_duardin_107_protection','chaotic_apply_preview_3x3_training_vine_107']:[]),
    ...(sonar?['chaotic_preview_duardin_110_protection','chaotic_apply_preview_3x3_training_sonar_110']:[]),
+   ...(hands?['chaotic_preview_duardin_attack_lock_protection','chaotic_apply_preview_3x3_training_attack_lock']:[]),
    'chaotic_target_preview_3x3_bomb_205','chaotic_respond_preview_3x3_bomb_205',
    ...(sonar?['chaotic_resolve_preview_3x3_sonar_search']:[])
   ]);
