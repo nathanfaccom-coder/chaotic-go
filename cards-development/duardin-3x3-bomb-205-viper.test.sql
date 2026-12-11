@@ -39,6 +39,59 @@ begin
 end;
 $seed$;
 
+-- Authentic second payment in the same match, with the attacker and defender
+-- reversed. The fixture sets the surviving host's HP before the new contact.
+create function pg_temp.prepare_3x3_second_viper(r uuid,h uuid,g uuid,host_hp integer default 5)
+returns void language plpgsql as $setup$
+begin
+ update public.chaotic_preview_3x3_hp_wallets set hp_remaining=host_hp,damage_events=damage_events+1
+ where lobby_id=r and actor_id=h and position=4;
+ update public.chaotic_game_nodes set data=data||'{"equipamentos":[null,null,null,"gear-host-205",null,null]}'::jsonb
+ where user_id=h and node_path='decks/3x3_slot_1';
+ update public.chaotic_game_nodes set data=data||
+  '[{"id":"gear-host-205","tipoCarta":"Equipamento","nome":"Bomba de Fogo"}]'::jsonb
+ where user_id=h and node_path='album';
+
+ perform set_config('request.jwt.claim.sub',g::text,true);
+ insert into public.chaotic_preview_3x3_attack_wallets
+  (lobby_id,actor_id,deck_slot,prepared_turn,last_draw_turn,total_cards) values(r,g,1,2,2,3);
+ insert into public.chaotic_preview_3x3_contact_intents
+  (lobby_id,turn_no,attacker_id,defender_id,attacker_slot,defender_slot,
+   attacker_creature_instance_id,defender_creature_instance_id,
+   attacker_hex,defender_hex,attacker_hp_at_contact,defender_hp_at_contact)
+  values(r,2,g,h,4,4,'G4','H4',4,4,5,host_hp);
+ insert into public.chaotic_preview_3x3_attack_projections
+  (lobby_id,turn_no,actor_id,attack_deck_slot,attack_card_slot,attack_instance_id,
+   catalog_attack_id,attack_name,base_damage,attack_cost,attacker_slot,defender_id,defender_slot,
+   defender_hp_before,defender_hp_projected,projected_hp_loss,hypothetical_knockout)
+  values(r,2,g,1,1,'chain-viper','106','Armadilha de Víbora',15,3,4,h,4,host_hp,greatest(0,host_hp-15),least(host_hp,15),host_hp<=15);
+ insert into public.chaotic_preview_3x3_attack_hand
+  (lobby_id,actor_id,card_slot,attack_instance_id,draw_position,card_state)
+  values(r,g,1,'chain-viper',1,'hand');
+ insert into public.chaotic_preview_3x3_cost_inspections
+  (lobby_id,turn_no,actor_id,attack_instance_id,card_slot,catalog_attack_id,
+   attack_cost,points_available,can_afford,points_after_if_paid,hand_verified)
+  values(r,2,g,'chain-viper',1,'106',3,3,true,0,true);
+ perform public.chaotic_spend_preview_3x3_viper(r,2);
+ perform public.chaotic_open_preview_3x3_defense_window(r,2);
+ insert into public.chaotic_preview_3x3_elemental_inspections
+  (lobby_id,turn_no,attacker_id,defender_id,attacker_slot,defender_slot,attack_instance_id,catalog_attack_id,
+   attack_name,base_damage,fire_component,water_component,earth_component,air_component,special_resolution,
+   attacker_hp_at_contact,defender_hp_at_contact)
+  values(r,2,g,h,4,4,'chain-viper','106','Armadilha de Víbora',15,0,0,0,0,'none',5,host_hp);
+ insert into public.chaotic_preview_3x3_creature_element_checks
+  (lobby_id,turn_no,attacker_id,defender_id,attacker_slot,defender_slot,
+   attacker_creature_instance_id,defender_creature_instance_id,attacker_creature_name,defender_creature_name,
+   attacker_base_elements,defender_base_elements,fire_base_match,water_base_match,earth_base_match,air_base_match)
+  values(r,2,g,h,4,4,'G4','H4','Duardin','Johnes','["fogo","terra"]','["terra"]',false,false,false,false);
+ perform set_config('request.jwt.claim.sub',h::text,true);
+ perform public.chaotic_reserve_preview_3x3_bomb_205(r,2,'gear-host-205');
+ perform public.chaotic_pass_preview_3x3_defense(r,2);
+ perform set_config('request.jwt.claim.sub',g::text,true);
+ perform public.chaotic_apply_preview_3x3_training_fallen_allies(r,2);
+end;
+$setup$;
+
 \if :{?bomb_viper_seed_only}
 \else
 \if :{?bomb_viper_concurrency}

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 if [[ $# -lt 2 || $# -gt 3 || "$(docker inspect --format '{{.HostConfig.NetworkMode}}' "$1")" != none ]]; then
-  echo "Usage: bash $0 POSTGRES_CONTAINER_WITHOUT_NETWORK TEST_DATABASE [reservation|viper|blast-pass|blast-protect]" >&2
+  echo "Usage: bash $0 POSTGRES_CONTAINER_WITHOUT_NETWORK TEST_DATABASE [reservation|viper|blast-pass|blast-protect|poison]" >&2
   exit 2
 fi
 
@@ -11,6 +11,7 @@ blast_reaction=pass
 case "$mode" in
   reservation) fixture=duardin-3x3-bomb-205.test.sql; flag=bomb_205_3x3_concurrency ;;
   viper) fixture=duardin-3x3-bomb-205-viper.test.sql; flag=bomb_viper_concurrency ;;
+  poison) fixture=duardin-3x3-bomb-205-poison.test.sql; flag=bomb_poison_concurrency ;;
   blast-pass|blast-protect)
     fixture=duardin-3x3-bomb-205-blast.test.sql
     flag=bomb_blast_concurrency
@@ -53,7 +54,7 @@ done
 if [[ "$mode" != reservation ]]; then
   docker cp "$fixture_dir/duardin-3x3-bomb-205-viper.test.sql" "$container:$container_dir/"
 fi
-if [[ "$mode" == blast-* ]]; then
+if [[ "$mode" == blast-* || "$mode" == poison ]]; then
   docker cp "$fixture_dir/$fixture" "$container:$container_dir/"
 fi
 "${pg[@]}" -v "$flag=1" -v lobby="$lobby" -v host="$host" -v guest="$guest" \
@@ -88,6 +89,24 @@ race(){
   [[ "$receipt" == *"$expected"* ]]
   test "$receipt" = "$(cat "$receipts/second")"
 }
+
+if [[ "$mode" == poison ]]; then
+  race "$guest" "select row_to_json(public.chaotic_pass_turn_with_duardin_106('$lobby',2,'{\"4\":\"pass\"}'));" '"turn_no":2'
+  "${pg[@]}" -c "set request.jwt.claim.sub='$guest'; set role authenticated; select public.chaotic_target_preview_3x3_bomb_205('$lobby',2,'$host',4,1); select public.chaotic_respond_preview_3x3_bomb_205('$lobby',2,1,'pass');" >/dev/null
+  race "$guest" "select row_to_json(public.chaotic_continue_preview_3x3_bomb_205_turn('$lobby',2));" '"turn_no":3'
+  state=$("${pg[@]}" -v lobby="$lobby" -v host="$host" <<'SQL'
+select
+ (select count(*) from chaotic_internal.duardin_106_poison_ticks where lobby_id=:'lobby' and turn_no=2 and hp_after=0),
+ (select count(*) from chaotic_internal.duardin_3x3_bomb_205_pending where lobby_id=:'lobby' and turn_no=2
+   and poison_source_turn=1 and resolution_choice='pass'),
+ (select count(*) from public.chaotic_match_events where lobby_id=:'lobby' and turn_no=3 and event_type='pass'),
+ (select current_player=:'host' from public.chaotic_match_turns where lobby_id=:'lobby' and turn_no=3);
+SQL
+)
+  test "$state" = '1|1|1|t'
+  echo 'PASS: concurrent poison and resumed passes each returned identical receipts, one lethal tick and one turn advance.'
+  exit
+fi
 
 if [[ "$mode" == blast-* ]]; then
   race "$host" "select public.chaotic_respond_preview_3x3_bomb_205('$lobby',1,1,'$blast_reaction');" '"status": "settled"'

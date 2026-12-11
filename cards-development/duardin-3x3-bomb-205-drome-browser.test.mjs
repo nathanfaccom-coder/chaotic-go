@@ -12,8 +12,10 @@ import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
 
-const [container, database] = process.argv.slice(2);
-assert.ok(container && database, 'Pass a disposable container and database');
+const [container, database, scenario='combat'] = process.argv.slice(2);
+assert.ok(container && database && ['combat','poison'].includes(scenario),
+ 'Pass a disposable container, database, and an optional combat or poison scenario');
+const poison = scenario==='poison';
 const docker = (args, input) => execFileSync('docker', args, {input, encoding:'utf8'}).trim();
 assert.equal(docker(['inspect','--format','{{.HostConfig.NetworkMode}}',container]), 'none');
 const psql = (sql, args=[]) => docker(['exec','-i',container,'psql','-XqAt','-U','postgres','-d',database,
@@ -21,7 +23,8 @@ const psql = (sql, args=[]) => docker(['exec','-i',container,'psql','-XqAt','-U'
 assert.equal(psql('select count(*) from public.chaotic_lobbies;'), '0');
 
 const fixtures = ['duardin-113-114-integration.test.sql','duardin-3x3-bomb-205.test.sql',
- 'duardin-3x3-bomb-205-viper.test.sql','duardin-3x3-bomb-205-drome.test.sql'];
+ 'duardin-3x3-bomb-205-viper.test.sql',
+ poison?'duardin-3x3-bomb-205-poison.test.sql':'duardin-3x3-bomb-205-drome.test.sql'];
 const fixtureDir = docker(['exec',container,'mktemp','-d']);
 const profile = mkdtempSync(join(tmpdir(),'drome-bomb-'));
 const lobby = randomUUID();
@@ -43,6 +46,9 @@ const rpcSignatures = new Map([
  ['chaotic_reserve_preview_3x3_bomb_205',['p_expected_turn','p_equipment_instance_id']],
  ['chaotic_target_preview_3x3_bomb_205',['p_expected_turn','p_target_id','p_target_slot','p_blast_no']],
  ['chaotic_respond_preview_3x3_bomb_205',['p_expected_turn','p_blast_no','p_choice']],
+ ['chaotic_continue_preview_3x3_bomb_205_turn',['p_expected_turn']],
+ ['chaotic_preview_duardin_106_poison',['p_expected_turn']],
+ ['chaotic_pass_turn_with_duardin_106',['p_expected_turn','p_choices']],
  ['chaotic_preview_duardin_fallen_allies_protection',['p_expected_turn','p_choice']],
  ['chaotic_preview_duardin_fallen_allies_reflection',['p_expected_turn','p_choice']],
  ['chaotic_apply_preview_3x3_training_fallen_allies',['p_expected_turn']]
@@ -67,10 +73,12 @@ function rpc(actor, method, args){
   const value=args[key];
   if(value===undefined||value===null)return 'null';
   if(Number.isInteger(value))return String(value);
+  if(key==='p_choices')return sqlText(JSON.stringify(value));
   return sqlText(value);
  });
  if(method.includes('reserve_preview_3x3_bomb')||method.includes('target_preview_3x3_bomb')
-  ||method.includes('respond_preview_3x3_bomb'))mutations.push(method);
+  ||method.includes('respond_preview_3x3_bomb')||method==='chaotic_continue_preview_3x3_bomb_205_turn'
+  ||method==='chaotic_pass_turn_with_duardin_106')mutations.push(method);
  if(method==='chaotic_preview_duardin_105_knockouts'){
   return roleSql(actor,`select coalesce(jsonb_agg(k),'[]'::jsonb) from public.${method}(${sqlText(lobby)}) k`);
  }
@@ -84,6 +92,7 @@ function html(side){
  const side=${JSON.stringify(side)}, actor=${JSON.stringify(actor)}, lobby=${JSON.stringify(lobby)};
  window.fixturePageKey=${JSON.stringify(randomUUID())};
  window.CHAOTIC_DUARDIN_106_STAGING=true;
+ window.CHAOTIC_DUARDIN_106_TURN_STAGING=${JSON.stringify(poison)};
  window.CHAOTIC_DUARDIN_3X3_BOMB_205_STAGING=true;
  window.ChaoticAuthUser={id:actor};
  const call=async (kind,body)=>(await fetch('/'+side+'/'+kind,{
@@ -139,7 +148,7 @@ let chrome;
 try{
  for(const fixture of fixtures)
   docker(['cp',fileURLToPath(new URL(fixture,import.meta.url)),container+':'+fixtureDir+'/'+fixture]);
- psql('',[...pgVars,'-v','bomb_drome_browser=1','-f',fixtureDir+'/'+fixtures.at(-1)]);
+ psql('',[...pgVars,'-v',poison?'bomb_poison_concurrency=1':'bomb_drome_browser=1','-f',fixtureDir+'/'+fixtures.at(-1)]);
  server.listen(0,'127.0.0.1');
  await once(server,'listening');
  const origin='http://127.0.0.1:'+server.address().port;
@@ -200,50 +209,81 @@ try{
  const visible=id=>`Boolean(document.getElementById('${id}') && !document.getElementById('${id}').closest('[hidden]'))`;
  const click=(t,id)=>evaluate(t,`document.getElementById('${id}').click()`);
  const suffix='lobby-3x3-bomb-205-';
+ const refuse=`[...document.querySelectorAll('[role="dialog"] button')].find(b=>b.textContent==='Receber o dano normalmente')`;
  const [guest,host]=await Promise.all([tab('guest'),tab('host')]);
 
  await Promise.all([navigate(guest),navigate(host)]);
- await wait(guest,visible(suffix+'reserve'));
- await wait(host,visible('lobby-turns')+' && '+ref('')+'?.hidden');
- assert.equal(mutations.length,0);
- assert.equal(await evaluate(guest,visible('lobby-3x3-defense-pass')),false);
- await click(guest,suffix+'reserve');
- await wait(guest,ref('status')+"?.textContent.includes('preparada')");
- await navigate(guest);
- await wait(guest,ref('status')+"?.textContent.includes('preparada')");
- await wait(guest,visible('lobby-3x3-defense-pass'));
- await click(guest,'lobby-3x3-defense-pass');
- const refuse=`[...document.querySelectorAll('[role="dialog"] button')].find(b=>b.textContent==='Receber o dano normalmente')`;
- await wait(guest,'Boolean('+refuse+')');
- await evaluate(guest,refuse+'.click()');
- await wait(guest,"document.getElementById('lobby-notice')?.textContent.includes('Reação Duardin reservada')");
- await navigate(host);
- await wait(host,visible('lobby-3x3-training-damage'));
- await click(host,'lobby-3x3-training-damage');
- await wait(host,ref('status')+"?.textContent.includes('escolher o alvo')");
- assert.equal(await evaluate(host,visible('lobby-turn-pass')),false);
- await navigate(guest);
- await wait(guest,visible(suffix+'targeting'));
- const picker=ref('target');
- assert.deepEqual(await evaluate(guest,`[...(${picker}).options].map(o=>o.textContent)`),
-  ['Selecione um campeão','Equipe adversária · c4']);
- await evaluate(guest,`(${picker}).selectedIndex=1;(${picker}).dispatchEvent(new Event('change'))`);
- await click(guest,suffix+'choose');
- await wait(guest,ref('status')+"?.textContent.includes('Aguardando a resposta')");
- await navigate(host);
- await wait(host,visible(suffix+'protect'));
- assert.equal(await evaluate(host,ref('pass')+'.textContent'),'Recusar proteção');
- await click(host,suffix+'protect');
- await wait(host,ref('status')+"?.textContent.includes('Você venceu')");
- await navigate(guest);
- await wait(guest,ref('status')+"?.textContent.includes('adversário venceu')");
- assert.deepEqual(mutations,[
-  'chaotic_reserve_preview_3x3_bomb_205','chaotic_target_preview_3x3_bomb_205','chaotic_respond_preview_3x3_bomb_205'
- ]);
- assert.equal(psql(`select remaining_tokens from public.chaotic_preview_3x3_allies
-  where lobby_id=${sqlText(lobby)} and actor_id=${sqlText(users.host)} and position=4;`),'1');
- assert.deepEqual(browserErrors,[]);
- console.log('PASS: two isolated Chromium sessions restored the private Bomb reservation, target, protection and final receipt.');
+ if(poison){
+  await wait(guest,visible('lobby-turn-pass'));
+  await click(guest,'lobby-turn-pass');
+  await wait(guest,'Boolean('+refuse+')');
+  await evaluate(guest,refuse+'.click()');
+  await wait(guest,visible(suffix+'targeting'));
+  await navigate(guest);
+  await wait(guest,visible(suffix+'targeting'));
+  assert.equal(await evaluate(guest,visible('lobby-turn-pass')),false);
+  const picker=ref('target');
+  await evaluate(guest,`(${picker}).value=${JSON.stringify(users.host+'/4')};(${picker}).dispatchEvent(new Event('change'))`);
+  await click(guest,suffix+'choose');
+  await wait(guest,ref('status')+"?.textContent.includes('Confirme os 25')");
+  await navigate(host);
+  await wait(host,visible(suffix+'pass'));
+  await click(host,suffix+'pass');
+  await wait(host,ref('status')+"?.textContent.includes('25 → 0 HP')");
+  await navigate(guest);
+  await wait(guest,"document.getElementById('lobby-turn-pass')?.textContent==='Concluir passagem do turno'");
+  await click(guest,'lobby-turn-pass');
+  await wait(guest,"document.getElementById('lobby-turn-count')?.textContent==='3'");
+  assert.deepEqual(mutations,[
+   'chaotic_pass_turn_with_duardin_106','chaotic_target_preview_3x3_bomb_205',
+   'chaotic_respond_preview_3x3_bomb_205','chaotic_continue_preview_3x3_bomb_205_turn'
+  ]);
+  assert.equal(psql(`select count(*) from chaotic_internal.duardin_106_poison_ticks
+   where lobby_id=${sqlText(lobby)} and turn_no=2 and hp_after=0;`),'1');
+  assert.deepEqual(browserErrors,[]);
+  console.log('PASS: two Chromium sessions recovered a poison-triggered Bomb and advanced the turn without repeating the tick.');
+ }else{
+  await wait(guest,visible(suffix+'reserve'));
+  await wait(host,visible('lobby-turns')+' && '+ref('')+'?.hidden');
+  assert.equal(mutations.length,0);
+  assert.equal(await evaluate(guest,visible('lobby-3x3-defense-pass')),false);
+  await click(guest,suffix+'reserve');
+  await wait(guest,ref('status')+"?.textContent.includes('preparada')");
+  await navigate(guest);
+  await wait(guest,ref('status')+"?.textContent.includes('preparada')");
+  await wait(guest,visible('lobby-3x3-defense-pass'));
+  await click(guest,'lobby-3x3-defense-pass');
+  await wait(guest,'Boolean('+refuse+')');
+  await evaluate(guest,refuse+'.click()');
+  await wait(guest,"document.getElementById('lobby-notice')?.textContent.includes('Reação Duardin reservada')");
+  await navigate(host);
+  await wait(host,visible('lobby-3x3-training-damage'));
+  await click(host,'lobby-3x3-training-damage');
+  await wait(host,ref('status')+"?.textContent.includes('escolher o alvo')");
+  assert.equal(await evaluate(host,visible('lobby-turn-pass')),false);
+  await navigate(guest);
+  await wait(guest,visible(suffix+'targeting'));
+  const picker=ref('target');
+  assert.deepEqual(await evaluate(guest,`[...(${picker}).options].map(o=>o.textContent)`),
+   ['Selecione um campeão','Equipe adversária · c4']);
+  await evaluate(guest,`(${picker}).selectedIndex=1;(${picker}).dispatchEvent(new Event('change'))`);
+  await click(guest,suffix+'choose');
+  await wait(guest,ref('status')+"?.textContent.includes('Aguardando a resposta')");
+  await navigate(host);
+  await wait(host,visible(suffix+'protect'));
+  assert.equal(await evaluate(host,ref('pass')+'.textContent'),'Recusar proteção');
+  await click(host,suffix+'protect');
+  await wait(host,ref('status')+"?.textContent.includes('Você venceu')");
+  await navigate(guest);
+  await wait(guest,ref('status')+"?.textContent.includes('adversário venceu')");
+  assert.deepEqual(mutations,[
+   'chaotic_reserve_preview_3x3_bomb_205','chaotic_target_preview_3x3_bomb_205','chaotic_respond_preview_3x3_bomb_205'
+  ]);
+  assert.equal(psql(`select remaining_tokens from public.chaotic_preview_3x3_allies
+   where lobby_id=${sqlText(lobby)} and actor_id=${sqlText(users.host)} and position=4;`),'1');
+  assert.deepEqual(browserErrors,[]);
+  console.log('PASS: two isolated Chromium sessions restored the private Bomb reservation, target, protection and final receipt.');
+ }
 }finally{
  if(chrome&&chrome.exitCode===null){chrome.kill();await once(chrome,'exit');}
  server.close();

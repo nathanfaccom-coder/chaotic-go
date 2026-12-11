@@ -303,7 +303,10 @@
       &&resumePhase3x3.turn_no===match?.turn_no
       &&!resumePhase3x3.training_finished
       &&["ready","damage_settled"].includes(resumePhase3x3.phase));
-    $("lobby-turn-pass").hidden = !active || match.current_player !== userId ||
+    const passButton=$("lobby-turn-pass");
+    passButton.textContent=globalThis.CHAOTIC_DUARDIN_3X3_BOMB_205_STAGING===true
+      &&currentBomb205Read3x3()?.receipt?.resume_pass?"Concluir passagem do turno":"Passar meu turno";
+    passButton.hidden = !active || match.current_player !== userId ||
       !verifiedTurnStage || hold3x3 || bombActive ||
       (globalThis.CHAOTIC_DUARDIN_3X3_BOMB_205_STAGING===true&&bomb205Enabled3x3()&&!currentBomb205Read3x3()) ||
       (globalThis.CHAOTIC_DUARDIN_1X1_BOMB_205_STAGING===true&&currentBomb205()?.status.startsWith("awaiting_")) ||
@@ -1731,7 +1734,8 @@
     else message=(bomb.damage_prevented
       ?"Duardin impediu 25 de dano.":"Bomba de Fogo: "+bomb.hp_before+" → "+bomb.hp_after+" HP.")
       +(bomb.draw?" Empate no treino.":bomb.winner_id
-        ?(bomb.winner_id===userId?" Você venceu o treino.":" O adversário venceu o treino."):"");
+        ?(bomb.winner_id===userId?" Você venceu o treino.":" O adversário venceu o treino."):"")
+      +(bomb.resume_pass?" Conclua a passagem do turno.":"");
     const status=$("lobby-3x3-bomb-205-status");
     if(status.textContent!==message)status.textContent=message;
   }
@@ -4978,8 +4982,8 @@
     });
     $("lobby-turn-pass").onclick = () => action(async () => {
       if (!room || !match || match.status !== "active" || match.current_player !== userId) return;
-      if (globalThis.CHAOTIC_DUARDIN_3X3_BOMB_205_STAGING===true&&bomb205Enabled3x3()
-        &&(!currentBomb205Read3x3()||pendingBomb2053x3()))return;
+      const bombPilot=globalThis.CHAOTIC_DUARDIN_3X3_BOMB_205_STAGING===true&&bomb205Enabled3x3();
+      if (bombPilot&&(!currentBomb205Read3x3()||pendingBomb2053x3()))return;
       const expectedRoomId=room.id,expectedView=viewGeneration,expectedTurn=match.turn_no;
       if (room.mode==="3x3")
         await require3x3Phase(expectedTurn,["ready","damage_settled"]);
@@ -4988,7 +4992,11 @@
       // cannot bypass the server's contact/payment/defense guards.
       let nextTurn;
       const mode=room.mode;
-      if((mode==="3x3"&&globalThis.CHAOTIC_DUARDIN_106_TURN_STAGING===true)
+      if(bombPilot&&currentBomb205Read3x3()?.receipt?.resume_pass){
+        nextTurn=await rpc("chaotic_continue_preview_3x3_bomb_205_turn",{
+          p_lobby_id:expectedRoomId,p_expected_turn:expectedTurn
+        });
+      }else if((mode==="3x3"&&globalThis.CHAOTIC_DUARDIN_106_TURN_STAGING===true)
         ||(mode==="1x1"&&globalThis.CHAOTIC_DUARDIN_1X1_VIPER_TURN_STAGING===true)){
         const reactions=await import("./cards-development/duardin-priority.mjs");
         nextTurn=await reactions.runDuardin106PoisonTurn({rpc,
@@ -5000,7 +5008,15 @@
       }
       if(!nextTurn||!isActionContextCurrent(expectedRoomId,expectedTurn,expectedView))return;
       match=nextTurn;
+      const bombPaused=bombPilot&&nextTurn.status==="active"&&nextTurn.turn_no===expectedTurn;
+      if(bombPaused)bomb205State3x3=null;
       updateMatchUI();
+      if(bombPaused){
+        await refresh3x3Allies();
+        if(isActionContextCurrent(expectedRoomId,expectedTurn,expectedView))
+          note("O veneno nocauteou o portador da Bomba. Conclua a explosão antes de passar o turno.");
+        return;
+      }
       await refreshHistory();
       if(mode==="1x1"&&globalThis.CHAOTIC_DUARDIN_1X1_BOMB_205_STAGING===true
         &&currentBomb205()?.status==="awaiting_target"){

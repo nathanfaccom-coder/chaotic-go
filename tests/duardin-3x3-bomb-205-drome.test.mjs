@@ -144,3 +144,29 @@ test('the final receipt is rendered after a reload, with the same result on both
   assert.equal(f.node('protect').hidden,true);
  }
 });
+
+test('the reconnected victim completes a paused pass without requesting the poison choice again',async()=>{
+ const resolved={...base,status:'settled',hp_before:40,hp_after:15,resume_pass:true};
+ const f=fixture({
+  read:()=>resolved,
+  reply:async()=>({turn_no:8,status:'active',current_player:'host'})
+ });
+ Object.assign(f.context,{
+  action:fn=>fn(),
+  require3x3Phase:async()=>({phase:'ready',turn_no:7}),
+  requireActionContext:()=>{},
+  updateMatchUI:()=>{},
+  refreshHistory:async()=>{},
+  CHAOTIC_DUARDIN_106_TURN_STAGING:true
+ });
+ f.context.match.current_player='guest';
+ const first=drome.indexOf('    $("lobby-turn-pass").onclick');
+ vm.runInContext(drome.slice(first,drome.indexOf('    $("lobby-turn-stop").onclick',first)),f.context);
+ await f.refresh();
+ assert.match(f.node('status').textContent,/Conclua a passagem do turno/);
+ await f.context.$('lobby-turn-pass').onclick();
+ assert.equal(f.calls.length,2);
+ assert.deepEqual(f.calls.at(-1),{method:'chaotic_continue_preview_3x3_bomb_205_turn',
+  args:{p_lobby_id:'arena',p_expected_turn:7}});
+ assert.equal(f.context.match.turn_no,8);
+});
