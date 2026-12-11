@@ -9,6 +9,7 @@
   let resumePhase3x3 = null;
   let duardin1x1Reaction = null;
   let bomb205State = null;
+  let bomb205State3x3 = null;
   // Original attack cards stay intact. Only these catalog IDs currently
   // have experimental 3x3 damage endpoints; projection still supports all.
   const resolvableTrainingAttacks3x3=new Set(["101","104","105","107","108","109","110","111","112","113","114","115"]);
@@ -241,6 +242,7 @@
     panel.hidden = !room || (room.status !== "ready" && !match);
     if (!room || panel.hidden) return;
     const trainingComplete=room.mode==="3x3"&&trainingOutcomes3x3.length>0;
+    const bombActive=globalThis.CHAOTIC_DUARDIN_3X3_BOMB_205_STAGING===true&&pendingBomb2053x3();
     const active = match?.status === "active" && room.status === "ready"
       && new Date(room.expires_at).getTime() > Date.now()&&!trainingComplete;
     $("lobby-turn-state").textContent = !match
@@ -248,6 +250,7 @@
       : match.status === "finished" ? "Teste de turnos encerrado."
       : trainingComplete ? "Treinamento 3x3 concluído! As três criaturas de uma equipe chegaram a 0 HP. Resultado experimental, sem XP ou vitória oficial."
       : !active ? "Sala encerrada ou expirada. Nenhuma jogada permitida."
+      : bombActive ? "Bomba de Fogo pendente no turno "+match.turn_no+"."
       : (match.current_player === userId
         ? "Sua vez de agir. Turno " + match.turn_no + "."
         : "Aguardando a vez do outro jogador. Turno " + match.turn_no + ".");
@@ -261,7 +264,7 @@
     if (combatPanel) {
       combatPanel.hidden = !match;
       const mine = declarations.some(d=>d.actor_id === userId && d.turn_no === match?.turn_no);
-      const canAct = active && match.current_player === userId && !mine;
+      const canAct = active && !bombActive && match.current_player === userId && !mine;
       $("lobby-combat-submit").hidden = !canAct;
       $("lobby-combat-hint").textContent = !active ? "Teste encerrado ou sala indisponível."
         : mine ? "Ação registrada. Passe o turno para continuar."
@@ -301,7 +304,8 @@
       &&!resumePhase3x3.training_finished
       &&["ready","damage_settled"].includes(resumePhase3x3.phase));
     $("lobby-turn-pass").hidden = !active || match.current_player !== userId ||
-      !verifiedTurnStage || hold3x3 ||
+      !verifiedTurnStage || hold3x3 || bombActive ||
+      (globalThis.CHAOTIC_DUARDIN_3X3_BOMB_205_STAGING===true&&bomb205Enabled3x3()&&!currentBomb205Read3x3()) ||
       (globalThis.CHAOTIC_DUARDIN_1X1_BOMB_205_STAGING===true&&currentBomb205()?.status.startsWith("awaiting_")) ||
       (room.mode==="1x1"&&burstWindows.some(x=>x.turn_no===match.turn_no
         &&x.attacker_id===userId&&
@@ -1659,19 +1663,132 @@
     return "RESUMOS COINCIDEM: "+compared+". "+
       "Isso NÃO comprova dois celulares físicos nem substitui o teste de desconexão e defesa.";
   }
+  function bomb205Enabled3x3(){
+    return room?.mode==="3x3"&&globalThis.CHAOTIC_DUARDIN_106_STAGING===true
+      &&globalThis.CHAOTIC_DUARDIN_3X3_BOMB_205_STAGING===true;
+  }
+  function currentBomb205Read3x3(){
+    if(!bomb205Enabled3x3()||!match||room.status!=="ready"||new Date(room.expires_at).getTime()<=Date.now()
+      ||bomb205State3x3?.roomId!==room.id||bomb205State3x3.turn!==match.turn_no||bomb205State3x3.view!==viewGeneration)return null;
+    return bomb205State3x3;
+  }
+  function pendingBomb2053x3(){
+    const status=currentBomb205Read3x3()?.receipt?.status;
+    return status==="awaiting_target"||status==="target_selected";
+  }
+  function bomb205Candidates3x3(receipt){
+    if(receipt?.owner_id!==userId||!Array.isArray(receipt.candidates))return [];
+    return receipt.candidates.filter(x=>
+      (x?.actor_id===room.host_id||x?.actor_id===room.guest_id)&&[4,5,6].includes(x.slot));
+  }
+  function renderBomb2053x3(){
+    const panel=$("lobby-3x3-bomb-205");
+    if(!panel)return;
+    const read=currentBomb205Read3x3();
+    const bomb=read?.receipt;
+    panel.hidden=!bomb||(match.status!=="active"&&bomb.status!=="settled");
+    if(panel.hidden)return;
+    const reserving=bomb.status==="awaiting_reservation";
+    const targeting=bomb.status==="awaiting_target";
+    const responding=bomb.status==="target_selected";
+    const picker=$("lobby-3x3-bomb-205-target");
+    const choose=$("lobby-3x3-bomb-205-choose");
+    const targets=bomb205Candidates3x3(bomb);
+    const canTarget=targeting&&targets.length>0;
+    $("lobby-3x3-bomb-205-reserve").hidden=!reserving;
+    $("lobby-3x3-bomb-205-targeting").hidden=!canTarget;
+    $("lobby-3x3-bomb-205-protect").hidden=!(responding&&bomb.can_protect);
+    const pass=$("lobby-3x3-bomb-205-pass");
+    pass.hidden=!(responding&&bomb.can_pass);
+    pass.textContent=bomb.can_protect?"Recusar proteção":"Aplicar 25 de dano";
+    if(canTarget){
+      const key=read.roomId+":"+read.turn+":"+bomb.blast_no;
+      const selection=picker.dataset.blast===key?picker.value:"";
+      const placeholder=document.createElement("option");
+      placeholder.value="";
+      placeholder.textContent="Selecione um campeão";
+      picker.replaceChildren(placeholder);
+      for(const target of targets){
+        const option=document.createElement("option");
+        option.value=target.actor_id+"/"+target.slot;
+        option.textContent=(target.actor_id===userId?"Sua equipe":"Equipe adversária")+" · c"+target.slot;
+        picker.append(option);
+      }
+      picker.dataset.blast=key;
+      picker.value=targets.some(x=>x.actor_id+"/"+x.slot===selection)?selection:"";
+      choose.disabled=busy||!picker.value;
+    }
+    let message;
+    if(reserving)message="Prepare sua Bomba de Fogo para ganhar 5 HP quando o ataque for resolvido.";
+    else if(bomb.status==="reserved")message="Bomba de Fogo preparada. Escolha sua resposta à Víbora.";
+    else if(targeting)message=bomb.owner_id===userId
+      ?"Escolha um campeão vivo para receber 25 de dano."
+      :"Aguardando o dono da Bomba de Fogo escolher o alvo.";
+    else if(responding)message=bomb.can_protect
+      ?"Duardin pode impedir os 25 de dano da Bomba de Fogo."
+      :bomb.can_pass?"Confirme os 25 de dano da Bomba de Fogo."
+      :"Aguardando a resposta à Bomba de Fogo.";
+    else message=(bomb.damage_prevented
+      ?"Duardin impediu 25 de dano.":"Bomba de Fogo: "+bomb.hp_before+" → "+bomb.hp_after+" HP.")
+      +(bomb.draw?" Empate no treino.":bomb.winner_id
+        ?(bomb.winner_id===userId?" Você venceu o treino.":" O adversário venceu o treino."):"");
+    const status=$("lobby-3x3-bomb-205-status");
+    if(status.textContent!==message)status.textContent=message;
+  }
+  async function refreshBomb2053x3(roomId,turn,view,isCurrent){
+    try{
+      const receipt=await rpc("chaotic_get_preview_3x3_bomb_205",{p_lobby_id:roomId});
+      if(!isCurrent())return;
+      bomb205State3x3=receipt&&receipt.turn_no!==turn?null:{roomId,turn,view,receipt};
+    }catch(error){
+      if(!isCurrent())return;
+      bomb205State3x3=null;
+      note("Não foi possível recuperar a Bomba de Fogo: "+error.message,true);
+    }
+    renderBomb2053x3();
+  }
+  async function actOnBomb2053x3(choice){
+    const context=currentBomb205Read3x3();
+    const bomb=context?.receipt;
+    if(!bomb||match.status!=="active")return;
+    const {roomId,turn,view}=context;
+    const args={p_lobby_id:roomId,p_expected_turn:turn};
+    if(choice==="reserve"){
+      if(bomb.status!=="awaiting_reservation"||!bomb.equipment_instance_id)return;
+      await rpc("chaotic_reserve_preview_3x3_bomb_205",{...args,p_equipment_instance_id:bomb.equipment_instance_id});
+    }else if(choice==="target"){
+      if(bomb.status!=="awaiting_target")return;
+      const selected=$("lobby-3x3-bomb-205-target").value;
+      const target=bomb205Candidates3x3(bomb).find(x=>x.actor_id+"/"+x.slot===selected);
+      if(!target)return;
+      await rpc("chaotic_target_preview_3x3_bomb_205",{...args,p_blast_no:bomb.blast_no,
+        p_target_id:target.actor_id,p_target_slot:target.slot});
+    }else{
+      if(bomb.status!=="target_selected"
+        ||(choice==="duardin_proteger"?!bomb.can_protect:choice!=="pass"||!bomb.can_pass))return;
+      await rpc("chaotic_respond_preview_3x3_bomb_205",{...args,p_blast_no:bomb.blast_no,p_choice:choice});
+    }
+    if(!isActionContextCurrent(roomId,turn,view))return;
+    // A response may finish the match or open a second blast on this turn.
+    // Reload the server state in both cases and never replay the response.
+    await refreshRoom();
+  }
   function update3x3UI(){
     const panel=$("lobby-3x3-allies-panel");
     if(!panel)return;
     panel.hidden=!room||room.mode!=="3x3";
     if(panel.hidden)return;
+    if(globalThis.CHAOTIC_DUARDIN_3X3_BOMB_205_STAGING===true)renderBomb2053x3();
+    const bombActive=globalThis.CHAOTIC_DUARDIN_3X3_BOMB_205_STAGING===true&&pendingBomb2053x3();
     const current=match?.status==="active"&&room.status==="ready"
       &&new Date(room.expires_at).getTime()>Date.now()
-      &&trainingOutcomes3x3.length===0;
+      &&trainingOutcomes3x3.length===0&&!bombActive;
     const presence=playerPresence3x3;
     const checkpoint=resumePhase3x3;
     const checkpointForTurn=checkpoint?.turn_no===match?.turn_no;
     const instruction=$("lobby-3x3-next-step");
-    if(instruction)instruction.textContent=next3x3Instruction({
+    if(instruction&&bombActive)instruction.textContent="Conclua a Bomba de Fogo antes de continuar o turno.";
+    else if(instruction)instruction.textContent=next3x3Instruction({
       room,match,checkpoint,presence,userId,
       ownCount:allies3x3.filter(x=>x.actor_id===userId).length,
       ownHpCount:hp3x3.filter(x=>x.actor_id===userId).length,
@@ -1864,7 +1981,13 @@
     // Somente o defensor com checkpoint confirmado pode ver as respostas.
     const verifiedDefense=!!current&&!!checkpoint&&checkpointForTurn
       &&checkpoint.phase==="awaiting_defender"&&checkpoint.your_action_required;
+    const bombIntakeBlocked=globalThis.CHAOTIC_DUARDIN_3X3_BOMB_205_STAGING===true&&bomb205Enabled3x3()
+      &&attackProjections3x3.some(x=>x.turn_no===match?.turn_no
+        &&x.actor_id===defenseWindowThisTurn?.attacker_id&&x.catalog_attack_id==="106")
+      &&(!currentBomb205Read3x3()||currentBomb205Read3x3()?.receipt?.status==="awaiting_reservation"
+        ||!privateEquipmentChecks3x3.some(x=>x.turn_no===match?.turn_no&&x.defender_id===userId));
     $("lobby-3x3-defense-pass").hidden=!(verifiedDefense&&!!defenseWindowThisTurn
+      &&!bombIntakeBlocked
       &&defenseWindowThisTurn.status==="awaiting_defender"
       &&defenseWindowThisTurn.defender_id===userId
       &&defenseWindowThisTurn.attacker_id===match.current_player);
@@ -2347,7 +2470,8 @@
       api.from("chaotic_preview_3x3_training_outcomes")
         .select("decided_turn,winner_id,defeated_id,defeated_team_size,outcome_scope,official_match_ended,official_match_modified,experience_awarded,currency_awarded")
         .eq("lobby_id",roomId).limit(1),
-      (globalThis.CHAOTIC_DUARDIN_BORROWED_105_STAGING===true||globalThis.CHAOTIC_DUARDIN_106_TURN_STAGING===true||globalThis.CHAOTIC_DUARDIN_105_STAGING===true)
+      (globalThis.CHAOTIC_DUARDIN_BORROWED_105_STAGING===true||globalThis.CHAOTIC_DUARDIN_106_TURN_STAGING===true||globalThis.CHAOTIC_DUARDIN_105_STAGING===true
+        ||(globalThis.CHAOTIC_DUARDIN_3X3_BOMB_205_STAGING===true&&bomb205Enabled3x3()))
         ?rpc("chaotic_preview_duardin_105_knockouts",{p_lobby_id:roomId}):[]
     ]);
     if(!isFinalRequest())return;
@@ -2391,12 +2515,15 @@
     const isCurrent3x3Request=()=>room?.id===requestedRoomId
       && viewGeneration===requestedView && match?.turn_no===requestedTurn
       && readSerial===refresh3x3ReadSerial;
+    const bombRead=globalThis.CHAOTIC_DUARDIN_3X3_BOMB_205_STAGING===true&&bomb205Enabled3x3()
+      ?refreshBomb2053x3(requestedRoomId,requestedTurn,requestedView,isCurrent3x3Request):null;
     // Finished 3x3 matches need the member-scoped KO/outcome receipt only.
     // Do not block the final screen on the formation/HP RPC: it is a live
     // gameplay detail that may stall or fail on a suspended mobile browser.
     // The existing board remains a local snapshot, not final-result evidence.
     if(match?.status==="finished"){
       await refreshFinished3x3Receipt(requestedRoomId,isCurrent3x3Request);
+      if(bombRead)await bombRead;
       return;
     }
     // Active 3x3 keeps the masked server view and every original mechanic.
@@ -2404,6 +2531,7 @@
     const safeState=await rpc("chaotic_get_preview_3x3_safe_state",{
       p_lobby_id:requestedRoomId
     });
+    if(bombRead)await bombRead;
     if(!isCurrent3x3Request())return;
     allies3x3=Array.isArray(safeState?.allies)?safeState.allies:[];
     hp3x3=Array.isArray(safeState?.hp_wallets)?safeState.hp_wallets:[];
@@ -2549,6 +2677,7 @@
     if(!isCurrent3x3Request())return;
     if(borrowedKnockouts.error)throw new Error(borrowedKnockouts.error.message);
     const reflectedKnockouts=globalThis.CHAOTIC_DUARDIN_BORROWED_105_STAGING===true||globalThis.CHAOTIC_DUARDIN_106_TURN_STAGING===true||globalThis.CHAOTIC_DUARDIN_105_STAGING===true
+      ||(globalThis.CHAOTIC_DUARDIN_3X3_BOMB_205_STAGING===true&&bomb205Enabled3x3())
       ?await rpc("chaotic_preview_duardin_105_knockouts",{p_lobby_id:requestedRoomId}):[];
     if(!isCurrent3x3Request())return;
     trainingKnockouts3x3=(knockouts.data||[]).concat(
@@ -3217,9 +3346,38 @@
       '<button id="lobby-harp-token-activate" type="button" hidden>Descartar Arpa no treino (+1 ficha)</button>',
       '<p id="lobby-harp-token-history" class="lobby-events" aria-live="polite">Nenhuma Arpa usada no treinamento.</p>',
       '</section>',
+      '</section>',
+      '</section>',
+      '</section>',
+      '</section>',
+      '</section>',
+      '<section id="lobby-burst-order-preview" hidden>',
+      '<strong>🔁 Ordem de inspeção — Burst (somente teste)</strong>',
+      '<p>A resposta do defensor é conferida antes do ataque. PASSAR não vira carta de resposta; Rex e Amuleto são passivos, não contra-ataques.</p>',
+      '<button id="lobby-burst-order-prepare" type="button" hidden>Preparar sequência de verificação no servidor</button>',
+      '<p id="lobby-burst-order-history" class="lobby-events" aria-live="polite">Nenhuma sequência preparada.</p>',
+      '<section id="lobby-burst-equipment-effects-panel">',
+      '<strong>🛡️ Aplicação experimental dos equipamentos</strong>',
+      '<p>Após PASSAR, preparar a ordem inversa e iniciar o HP de teste com Local: Anel Precioso (−15 HP), Bastão da Sabedoria (+40 Sabedoria), Bomba de Fogo (+5 HP atual/máximo). Outros equipamentos aguardam implementação. Só altera o estado do treino, nunca o combate oficial.</p>',
+      '<button id="lobby-burst-equipment-effect-apply" type="button" hidden>Aplicar efeito ao HP/atributos de TESTE</button>',
+      '<p id="lobby-burst-equipment-effects-history" class="lobby-events">Nenhum efeito de treinamento resolvido.</p>',
+      '</section>',
+      '</section>',
+      '</section>',
       '<section id="lobby-3x3-allies-panel" class="lobby-combat" hidden>',
       '<strong>🛡️ Formação 3x3 — treinamento</strong>',
       '<p id="lobby-3x3-next-step" class="lobby-events" role="status" aria-live="polite">Etapa atual: aguardando sincronização...</p>',
+      '<section id="lobby-3x3-bomb-205" class="lobby-combat" aria-label="Bomba de Fogo" hidden>',
+      '<p id="lobby-3x3-bomb-205-status" class="lobby-events" role="status"></p>',
+      '<button id="lobby-3x3-bomb-205-reserve" type="button" hidden>Preparar Bomba de Fogo (+5 HP)</button>',
+      '<div id="lobby-3x3-bomb-205-targeting" hidden>',
+      '<label for="lobby-3x3-bomb-205-target">Alvo da Bomba de Fogo</label>',
+      '<select id="lobby-3x3-bomb-205-target"></select>',
+      '<button id="lobby-3x3-bomb-205-choose" type="button" disabled>Confirmar alvo</button>',
+      '</div>',
+      '<button id="lobby-3x3-bomb-205-protect" type="button" hidden>Proteger com Duardin (1 ficha)</button>',
+      '<button id="lobby-3x3-bomb-205-pass" type="button" hidden>Aplicar 25 de dano</button>',
+      '</section>',
       '<p>Diagnóstico de dois jogadores: cada dispositivo faz uma verificação no servidor a cada atualização da sala. Atividade recente NÃO substitui a validação real em dois celulares e não altera turnos, HP ou resultado oficial.</p>',
       '<p id="lobby-3x3-player-presence" class="lobby-events" aria-live="polite">Aguardando diagnóstico de conexão...</p>',
       '<p id="lobby-3x3-recovery-state" class="lobby-events" role="status" aria-live="polite">Verificando a etapa atual do ataque...</p>',
@@ -3373,24 +3531,6 @@
       '<select id="lobby-3x3-receiver"></select>',
       '<button id="lobby-3x3-transfer" type="button" hidden>Alakazaz: transferir 1 ficha</button>',
       '<p id="lobby-3x3-transfer-history" class="lobby-events" aria-live="polite">Nenhuma transferência realizada.</p>',
-      '</section>',
-      '</section>',
-      '</section>',
-      '</section>',
-      '</section>',
-      '</section>',
-      '<section id="lobby-burst-order-preview" hidden>',
-      '<strong>🔁 Ordem de inspeção — Burst (somente teste)</strong>',
-      '<p>A resposta do defensor é conferida antes do ataque. PASSAR não vira carta de resposta; Rex e Amuleto são passivos, não contra-ataques.</p>',
-      '<button id="lobby-burst-order-prepare" type="button" hidden>Preparar sequência de verificação no servidor</button>',
-      '<p id="lobby-burst-order-history" class="lobby-events" aria-live="polite">Nenhuma sequência preparada.</p>',
-      '<section id="lobby-burst-equipment-effects-panel">',
-      '<strong>🛡️ Aplicação experimental dos equipamentos</strong>',
-      '<p>Após PASSAR, preparar a ordem inversa e iniciar o HP de teste com Local: Anel Precioso (−15 HP), Bastão da Sabedoria (+40 Sabedoria), Bomba de Fogo (+5 HP atual/máximo). Outros equipamentos aguardam implementação. Só altera o estado do treino, nunca o combate oficial.</p>',
-      '<button id="lobby-burst-equipment-effect-apply" type="button" hidden>Aplicar efeito ao HP/atributos de TESTE</button>',
-      '<p id="lobby-burst-equipment-effects-history" class="lobby-events">Nenhum efeito de treinamento resolvido.</p>',
-      '</section>',
-      '</section>',
       '</section>',
       '<section id="lobby-hp-ledger" class="lobby-combat" hidden>',
       '<strong>❤️ ENERGIA ACUMULADA — 1x1 (TESTE)</strong>',
@@ -4369,6 +4509,13 @@
       note("Conferência PRIVADA: "+(verified.equipment_name||"slot sem equipamento")+
         ". Nenhuma carta revelada ao atacante, nenhum efeito/HP aplicado.");
     });
+    $("lobby-3x3-bomb-205-reserve").onclick=()=>action(()=>actOnBomb2053x3("reserve"));
+    $("lobby-3x3-bomb-205-target").onchange=()=>{
+      $("lobby-3x3-bomb-205-choose").disabled=busy||!$("lobby-3x3-bomb-205-target").value;
+    };
+    $("lobby-3x3-bomb-205-choose").onclick=()=>action(()=>actOnBomb2053x3("target"));
+    $("lobby-3x3-bomb-205-protect").onclick=()=>action(()=>actOnBomb2053x3("duardin_proteger"));
+    $("lobby-3x3-bomb-205-pass").onclick=()=>action(()=>actOnBomb2053x3("pass"));
     $("lobby-3x3-vento-choose").onclick=()=>action(async()=>{
       if(!room||!match||room.mode!=="3x3"||match.current_player!==userId)return;
       const selected=Number($("lobby-3x3-vento-choice").value);
@@ -4831,6 +4978,8 @@
     });
     $("lobby-turn-pass").onclick = () => action(async () => {
       if (!room || !match || match.status !== "active" || match.current_player !== userId) return;
+      if (globalThis.CHAOTIC_DUARDIN_3X3_BOMB_205_STAGING===true&&bomb205Enabled3x3()
+        &&(!currentBomb205Read3x3()||pendingBomb2053x3()))return;
       const expectedRoomId=room.id,expectedView=viewGeneration,expectedTurn=match.turn_no;
       if (room.mode==="3x3")
         await require3x3Phase(expectedTurn,["ready","damage_settled"]);
