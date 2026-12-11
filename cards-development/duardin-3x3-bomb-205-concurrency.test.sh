@@ -1,15 +1,20 @@
 #!/usr/bin/env bash
 set -euo pipefail
 if [[ $# -lt 2 || $# -gt 3 || "$(docker inspect --format '{{.HostConfig.NetworkMode}}' "$1")" != none ]]; then
-  echo "Usage: bash $0 POSTGRES_CONTAINER_WITHOUT_NETWORK TEST_DATABASE [reservation|viper]" >&2
+  echo "Usage: bash $0 POSTGRES_CONTAINER_WITHOUT_NETWORK TEST_DATABASE [reservation|viper|blast-pass|blast-protect]" >&2
   exit 2
 fi
 
 container=$1
 mode=${3:-reservation}
+blast_reaction=pass
 case "$mode" in
   reservation) fixture=duardin-3x3-bomb-205.test.sql; flag=bomb_205_3x3_concurrency ;;
   viper) fixture=duardin-3x3-bomb-205-viper.test.sql; flag=bomb_viper_concurrency ;;
+  blast-pass|blast-protect)
+    fixture=duardin-3x3-bomb-205-blast.test.sql
+    flag=bomb_blast_concurrency
+    if [[ "$mode" == blast-protect ]]; then blast_reaction=duardin_proteger; fi ;;
   *) echo "Unknown fixture: $mode" >&2; exit 2 ;;
 esac
 pg=(docker exec -i "$container" psql -X -qAt -U postgres -d "$2" -v ON_ERROR_STOP=1)
@@ -45,10 +50,14 @@ trap cleanup EXIT
 for file in duardin-113-114-integration.test.sql duardin-3x3-bomb-205.test.sql; do
   docker cp "$fixture_dir/$file" "$container:$container_dir/$file"
 done
-if [[ "$mode" == viper ]]; then
-  docker cp "$fixture_dir/$fixture" "$container:$container_dir/$fixture"
+if [[ "$mode" != reservation ]]; then
+  docker cp "$fixture_dir/duardin-3x3-bomb-205-viper.test.sql" "$container:$container_dir/"
 fi
-"${pg[@]}" -v "$flag=1" -v lobby="$lobby" -v host="$host" -v guest="$guest" -f "$container_dir/$fixture" >/dev/null
+if [[ "$mode" == blast-* ]]; then
+  docker cp "$fixture_dir/$fixture" "$container:$container_dir/"
+fi
+"${pg[@]}" -v "$flag=1" -v lobby="$lobby" -v host="$host" -v guest="$guest" \
+  -v blast_reaction="$blast_reaction" -f "$container_dir/$fixture" >/dev/null
 
 wait_for_session(){
   local session=$1 predicate=$2
@@ -79,6 +88,26 @@ race(){
   [[ "$receipt" == *"$expected"* ]]
   test "$receipt" = "$(cat "$receipts/second")"
 }
+
+if [[ "$mode" == blast-* ]]; then
+  race "$host" "select public.chaotic_respond_preview_3x3_bomb_205('$lobby',1,1,'$blast_reaction');" '"status": "settled"'
+  state=$("${pg[@]}" -v lobby="$lobby" -v host="$host" <<'SQL'
+select
+ (select count(*) from chaotic_internal.duardin_3x3_bomb_205_pending where lobby_id=:'lobby' and resolution_choice is not null),
+ (select count(*) from public.chaotic_preview_3x3_training_outcomes where lobby_id=:'lobby' and bomb_205_blast_no=1),
+ (select winner_id is null from public.chaotic_preview_3x3_training_outcomes where lobby_id=:'lobby'),
+ (select hp_remaining from public.chaotic_preview_3x3_hp_wallets where lobby_id=:'lobby' and actor_id=:'host' and position=4),
+ (select remaining_tokens from public.chaotic_preview_3x3_allies where lobby_id=:'lobby' and actor_id=:'host' and position=4);
+SQL
+)
+  if [[ "$mode" == blast-protect ]]; then
+    test "$state" = '1|1|f|25|1'
+  else
+    test "$state" = '1|1|t|0|2'
+  fi
+  echo "PASS: concurrent Bomb 205 $blast_reaction returned identical receipts and one terminal result."
+  exit
+fi
 
 if [[ "$mode" == viper ]]; then
   race "$host" "select row_to_json(public.chaotic_apply_preview_3x3_training_fallen_allies('$lobby',1));" '"hp_before":10'

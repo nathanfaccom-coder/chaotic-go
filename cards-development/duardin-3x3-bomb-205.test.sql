@@ -5,11 +5,12 @@
 create function pg_temp.seed_3x3_bomb_205(
  r uuid,h uuid,g uuid,gear_name text default 'Bomba de Fogo',slot integer default 4,
  attack_id text default '105',hp integer default 5,source_energy integer default 25,
- terminal boolean default true,other_team_terminal boolean default false
+ terminal boolean default true,other_team_terminal boolean default false,host_leader_slot integer default null
 ) returns void language plpgsql as $setup$
 begin
  perform pg_temp.seed_duardin_fallen_allies(r,h,g,slot=>slot,target_hp=>hp,
-  source_hp=>source_energy,defender_terminal=>terminal,attacker_terminal=>other_team_terminal,p_catalog_id=>attack_id);
+  source_hp=>source_energy,defender_terminal=>terminal,attacker_terminal=>other_team_terminal,
+  host_protector_slot=>host_leader_slot,p_catalog_id=>attack_id);
  delete from public.chaotic_preview_3x3_private_equipment_checks where lobby_id=r;
  if gear_name is not null then
   update public.chaotic_game_nodes set data=jsonb_set(

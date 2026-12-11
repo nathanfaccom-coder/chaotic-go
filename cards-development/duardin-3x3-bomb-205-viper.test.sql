@@ -27,17 +27,20 @@ $red$;
 \else
 create function pg_temp.prepare_3x3_bomb_viper(
  r uuid,h uuid,g uuid,hp integer default 5,hp_att integer default 25,
- choice text default 'pass',terminal boolean default true,attacker_terminal boolean default false
+ choice text default 'pass',terminal boolean default true,attacker_terminal boolean default false,
+ host_leader_slot integer default null,owner_slot integer default 4
 ) returns void language plpgsql as $seed$
 begin
- perform pg_temp.seed_3x3_bomb_205(r,h,g,attack_id=>'106',hp=>hp,source_energy=>hp_att,
-  terminal=>terminal,other_team_terminal=>attacker_terminal);
+ perform pg_temp.seed_3x3_bomb_205(r,h,g,slot=>owner_slot,attack_id=>'106',hp=>hp,source_energy=>hp_att,
+  terminal=>terminal,other_team_terminal=>attacker_terminal,host_leader_slot=>host_leader_slot);
  perform public.chaotic_reserve_preview_3x3_bomb_205(r,1,'gear-205');
  perform public.chaotic_preview_duardin_fallen_allies_protection(r,1,choice);
  perform set_config('request.jwt.claim.sub',h::text,true);
 end;
 $seed$;
 
+\if :{?bomb_viper_seed_only}
+\else
 \if :{?bomb_viper_concurrency}
 select pg_temp.prepare_3x3_bomb_viper(:'lobby',:'host',:'guest');
 commit;
@@ -191,7 +194,11 @@ set constraints all immediate;
 select 'PASS: 9 Bomb 205 / Viper 106 cases for HP bonus, real knockout, living targets, reflection, protection and rollback' as result;
 \endif
 \endif
+\endif
 \if :{?bomb_viper_concurrency}
 \else
+\if :{?bomb_viper_seed_only}
+\else
 rollback;
+\endif
 \endif
