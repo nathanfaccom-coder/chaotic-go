@@ -51,12 +51,22 @@ declare
  card_slot integer;
  points integer;
  instance text:='owned-fixture-'||t::text;
- attack_name text:=case attack_id when '105' then 'Vento Forte' else 'Armadilha de Víbora' end;
- damage integer:=case attack_id when '105' then 5 else 15 end;
- cost integer:=case attack_id when '105' then 1 else 3 end;
+ attack_name text;
+ damage integer;
+ cost integer;
+ source_elements jsonb;
+ acid boolean:=attack_id='101';
 begin
  select * into src from public.chaotic_preview_3x3_hp_wallets where lobby_id=r and actor_id=g and position=4;
  select * into dst from public.chaotic_preview_3x3_hp_wallets where lobby_id=r and actor_id=h and position=4;
+ select card_name,base_damage,attack_cost into strict attack_name,damage,cost
+ from public.chaotic_preview_card_reference where kind='attack' and card_id=attack_id;
+ if acid then
+  select creature_elements into strict source_elements from public.chaotic_preview_card_reference
+  where kind='creature' and card_name=src.creature_name;
+ else
+  source_elements:=case when src.creature_name='Duardin' then '["fogo","terra"]'::jsonb else '["terra"]'::jsonb end;
+ end if;
  if dst.hp_remaining is distinct from host_hp then
   update public.chaotic_preview_3x3_hp_wallets set hp_remaining=host_hp,damage_events=damage_events+1
   where lobby_id=r and actor_id=h and position=4;
@@ -97,22 +107,22 @@ begin
   (lobby_id,turn_no,actor_id,attack_instance_id,card_slot,catalog_attack_id,
    attack_cost,points_available,can_afford,points_after_if_paid,hand_verified)
   values(r,t,g,instance,card_slot,attack_id,cost,points,true,points-cost,true);
- if attack_id='105' then perform public.chaotic_spend_preview_3x3_attack(r,t);
- else perform public.chaotic_spend_preview_3x3_viper(r,t);end if;
+ if attack_id='106' then perform public.chaotic_spend_preview_3x3_viper(r,t);
+ else perform public.chaotic_spend_preview_3x3_attack(r,t);end if;
  perform public.chaotic_open_preview_3x3_defense_window(r,t);
  insert into public.chaotic_preview_3x3_elemental_inspections
   (lobby_id,turn_no,attacker_id,defender_id,attacker_slot,defender_slot,attack_instance_id,catalog_attack_id,
    attack_name,base_damage,fire_component,water_component,earth_component,air_component,special_resolution,
    attacker_hp_at_contact,defender_hp_at_contact)
-  values(r,t,g,h,4,4,instance,attack_id,attack_name,damage,0,0,0,0,'none',src.hp_remaining,host_hp);
+  values(r,t,g,h,4,4,instance,attack_id,attack_name,damage,5*acid::integer,5*acid::integer,0,0,
+   'none',src.hp_remaining,host_hp);
  insert into public.chaotic_preview_3x3_creature_element_checks
   (lobby_id,turn_no,attacker_id,defender_id,attacker_slot,defender_slot,
    attacker_creature_instance_id,defender_creature_instance_id,attacker_creature_name,defender_creature_name,
    attacker_base_elements,defender_base_elements,fire_base_match,water_base_match,earth_base_match,air_base_match)
   values(r,t,g,h,4,4,src.creature_instance_id,dst.creature_instance_id,src.creature_name,dst.creature_name,
-   case when src.creature_name='Duardin' then '["fogo","terra"]'::jsonb else '["terra"]'::jsonb end,
-   case when dst.creature_name='Duardin' then '["fogo","terra"]'::jsonb else '["terra"]'::jsonb end,
-   false,false,false,false);
+   source_elements,case when dst.creature_name='Duardin' then '["fogo","terra"]'::jsonb else '["terra"]'::jsonb end,
+   acid and source_elements?'fogo',acid and source_elements?'agua',false,false);
  perform set_config('request.jwt.claim.sub',h::text,true);
  if arm_host then
   perform public.chaotic_reserve_preview_3x3_bomb_205(r,t,'gear-host-205');
@@ -121,6 +131,8 @@ begin
  end if;
  if defense_choice is null then
   perform public.chaotic_pass_preview_3x3_defense(r,t);
+ elsif acid then
+  perform public.chaotic_preview_duardin_101_protection(r,t,defense_choice);
  elsif attack_id='105' then
   perform public.chaotic_preview_duardin_105_choose(r,t,defense_choice);
  else
@@ -128,7 +140,8 @@ begin
  end if;
  perform set_config('request.jwt.claim.sub',g::text,true);
  if reflection_choice is not null then
-  if attack_id='105' then perform public.chaotic_preview_duardin_105_reflection(r,t,reflection_choice);
+  if acid then perform public.chaotic_preview_duardin_101_reflection(r,t,reflection_choice);
+  elsif attack_id='105' then perform public.chaotic_preview_duardin_105_reflection(r,t,reflection_choice);
   else perform public.chaotic_preview_duardin_fallen_allies_reflection(r,t,reflection_choice);end if;
  end if;
 end;

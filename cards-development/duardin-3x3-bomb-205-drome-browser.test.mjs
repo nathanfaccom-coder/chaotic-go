@@ -13,11 +13,12 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
 
 const [container, database, scenario='combat'] = process.argv.slice(2);
-assert.ok(container && database && ['combat','poison','reflection','vento','borrowed','borrowed-reflection'].includes(scenario),
- 'Pass a disposable container, database, and an optional combat, poison, reflection, vento, borrowed or borrowed-reflection scenario');
+assert.ok(container && database && ['combat','poison','reflection','vento','borrowed','borrowed-reflection','acid'].includes(scenario),
+ 'Pass a disposable container, database, and an optional combat, poison, reflection, vento, borrowed, borrowed-reflection or acid scenario');
 const poison = scenario==='poison';
 const reflection = scenario==='reflection';
 const vento = scenario==='vento';
+const acid = scenario==='acid';
 const borrowedReflection = scenario==='borrowed-reflection';
 const borrowed = scenario==='borrowed'||borrowedReflection;
 const docker = (args, input) => execFileSync('docker', args, {input, encoding:'utf8'}).trim();
@@ -62,6 +63,8 @@ const rpcSignatures = new Map([
  ['chaotic_preview_duardin_fallen_allies_reflection',['p_expected_turn','p_choice']],
  ['chaotic_preview_duardin_105_reflection',['p_expected_turn','p_choice']],
  ['chaotic_apply_preview_3x3_training_base_105',['p_expected_turn']],
+ ['chaotic_apply_preview_3x3_training_acid_101',['p_expected_turn']],
+ ['chaotic_preview_duardin_101_reflection',['p_expected_turn','p_choice']],
  ['chaotic_apply_preview_3x3_training_fallen_allies',['p_expected_turn']]
 ]);
 const requiredRows = new Set(['chaotic_lobbies','chaotic_match_turns','chaotic_preview_3x3_attack_projections',
@@ -98,7 +101,7 @@ function rpc(actor, method, args){
  if(method.includes('reserve_preview_3x3_bomb')||method.includes('target_preview_3x3_bomb')
   ||method.includes('respond_preview_3x3_bomb')||method==='chaotic_continue_preview_3x3_bomb_205_turn'
   ||method==='chaotic_pass_turn_with_duardin_106'
-  ||method==='chaotic_settle_preview_3x3_duardin_borrowed_105_base')mutations.push(method);
+  ||method==='chaotic_settle_preview_3x3_duardin_borrowed_105_base'||method==='chaotic_apply_preview_3x3_training_acid_101')mutations.push(method);
  if(method==='chaotic_preview_duardin_105_knockouts'){
   return roleSql(actor,`select coalesce(jsonb_agg(k),'[]'::jsonb) from public.${method}(${sqlText(lobby)}) k`);
  }
@@ -112,7 +115,7 @@ function html(side){
  const side=${JSON.stringify(side)}, actor=${JSON.stringify(actor)}, lobby=${JSON.stringify(lobby)};
  window.fixturePageKey=${JSON.stringify(randomUUID())};
  window.CHAOTIC_DUARDIN_106_STAGING=true;
- window.CHAOTIC_DUARDIN_105_STAGING=${JSON.stringify(reflection||vento)};
+ window.CHAOTIC_DUARDIN_105_STAGING=${JSON.stringify(reflection||vento||acid)};
  window.CHAOTIC_DUARDIN_BORROWED_105_STAGING=${JSON.stringify(borrowed)};
  window.CHAOTIC_DUARDIN_106_TURN_STAGING=${JSON.stringify(poison)};
  window.CHAOTIC_DUARDIN_3X3_BOMB_205_STAGING=true;
@@ -172,7 +175,8 @@ try{
   docker(['cp',fileURLToPath(new URL(fixture,import.meta.url)),container+':'+fixtureDir+'/'+fixture]);
  const seedFlag={
   combat:'bomb_drome_browser',poison:'bomb_poison_concurrency',reflection:'bomb_reflection_concurrency',
-  vento:'bomb_vento_concurrency',borrowed:'bomb_borrowed_concurrency','borrowed-reflection':'bomb_borrowed_reflection_concurrency'
+  vento:'bomb_vento_concurrency',borrowed:'bomb_borrowed_concurrency','borrowed-reflection':'bomb_borrowed_reflection_concurrency',
+  acid:'bomb_acid_concurrency'
  }[scenario];
  const seedFlags=['-v',seedFlag+'=1',...(reflection?['-v','bomb_reflection_browser=1']:[])];
  psql('',[...pgVars,...seedFlags,'-f',fixtureDir+'/'+fixtures.at(-1)]);
@@ -269,7 +273,7 @@ try{
    where lobby_id=${sqlText(lobby)} and turn_no=2 and hp_after=0;`),'1');
   assert.deepEqual(browserErrors,[]);
   console.log('PASS: two Chromium sessions recovered a poison-triggered Bomb and advanced the turn without repeating the tick.');
- }else if(reflection||vento||borrowed){
+ }else if(reflection||vento||borrowed||acid){
   const striker=reflection?guest:host;
   const bombOwner=borrowedReflection?host:guest;
   const target=borrowedReflection?guest:host;
@@ -299,13 +303,14 @@ try{
   await wait(target,ref('status')+"?.textContent.includes('Empate')");
   await navigate(bombOwner);
   await wait(bombOwner,ref('status')+"?.textContent.includes('Empate')");
-  if(borrowed){
-   const text=borrowedReflection?'a reflexão de Duardin':'carta original devolvida';
+  if(borrowed||acid){
+   const text=acid?'Ácido Gástrico':borrowedReflection?'a reflexão de Duardin':'carta original devolvida';
    const knockout="document.getElementById('lobby-3x3-knockout-history')?.textContent.includes("+JSON.stringify(text)+")";
    await Promise.all([wait(guest,knockout),wait(host,knockout)]);
   }
   assert.deepEqual(mutations,[
    ...(borrowed?['chaotic_settle_preview_3x3_duardin_borrowed_105_base']:[]),
+   ...(acid?['chaotic_apply_preview_3x3_training_acid_101']:[]),
    'chaotic_target_preview_3x3_bomb_205','chaotic_respond_preview_3x3_bomb_205'
   ]);
   assert.equal(psql(`select count(*) from chaotic_internal.duardin_3x3_bomb_205_pending
