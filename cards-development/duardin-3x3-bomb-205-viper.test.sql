@@ -58,12 +58,13 @@ declare
  source_elements jsonb;
  acid boolean:=attack_id='101';
  fire boolean:=attack_id='104';
+ vine boolean:=attack_id='107';
 begin
  select * into src from public.chaotic_preview_3x3_hp_wallets where lobby_id=r and actor_id=g and position=4;
  select * into dst from public.chaotic_preview_3x3_hp_wallets where lobby_id=r and actor_id=h and position=4;
  select card_name,base_damage,attack_cost into strict attack_name,damage,cost
  from public.chaotic_preview_card_reference where kind='attack' and card_id=attack_id;
- if acid then
+ if acid or vine then
   select creature_elements into strict source_elements from public.chaotic_preview_card_reference
   where kind='creature' and card_name=src.creature_name;
  else
@@ -116,7 +117,7 @@ begin
   (lobby_id,turn_no,attacker_id,defender_id,attacker_slot,defender_slot,attack_instance_id,catalog_attack_id,
    attack_name,base_damage,fire_component,water_component,earth_component,air_component,special_resolution,
    attacker_hp_at_contact,defender_hp_at_contact)
-  values(r,t,g,h,4,4,instance,attack_id,attack_name,damage,5*(acid or fire)::integer,5*acid::integer,0,0,
+  values(r,t,g,h,4,4,instance,attack_id,attack_name,damage,5*(acid or fire)::integer,5*acid::integer,5*vine::integer,0,
    case when fire then 'six_sided_base_multiplier' else 'none' end,src.hp_remaining,host_hp);
  insert into public.chaotic_preview_3x3_creature_element_checks
   (lobby_id,turn_no,attacker_id,defender_id,attacker_slot,defender_slot,
@@ -124,7 +125,7 @@ begin
    attacker_base_elements,defender_base_elements,fire_base_match,water_base_match,earth_base_match,air_base_match)
   values(r,t,g,h,4,4,src.creature_instance_id,dst.creature_instance_id,src.creature_name,dst.creature_name,
    source_elements,case when dst.creature_name='Duardin' then '["fogo","terra"]'::jsonb else '["terra"]'::jsonb end,
-   acid and source_elements?'fogo',acid and source_elements?'agua',false,false);
+   acid and source_elements?'fogo',acid and source_elements?'agua',vine and source_elements?'terra',false);
  perform set_config('request.jwt.claim.sub',h::text,true);
  if arm_host then
   perform public.chaotic_reserve_preview_3x3_bomb_205(r,t,'gear-host-205');

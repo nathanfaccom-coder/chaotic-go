@@ -13,13 +13,14 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
 
 const [container, database, scenario='combat'] = process.argv.slice(2);
-assert.ok(container && database && ['combat','poison','reflection','vento','borrowed','borrowed-reflection','acid','fire'].includes(scenario),
- 'Pass a disposable container, database, and an optional combat, poison, reflection, vento, borrowed, borrowed-reflection, acid or fire scenario');
+assert.ok(container && database && ['combat','poison','reflection','vento','borrowed','borrowed-reflection','acid','fire','vine'].includes(scenario),
+ 'Pass a disposable container, database, and an optional combat, poison, reflection, vento, borrowed, borrowed-reflection, acid, fire or vine scenario');
 const poison = scenario==='poison';
 const reflection = scenario==='reflection';
 const vento = scenario==='vento';
 const acid = scenario==='acid';
 const fire = scenario==='fire';
+const vine = scenario==='vine';
 const borrowedReflection = scenario==='borrowed-reflection';
 const borrowed = scenario==='borrowed'||borrowedReflection;
 const docker = (args, input) => execFileSync('docker', args, {input, encoding:'utf8'}).trim();
@@ -31,7 +32,7 @@ assert.equal(psql('select count(*) from public.chaotic_lobbies;'), '0');
 const fixtures = ['duardin-113-114-integration.test.sql','duardin-3x3-bomb-205.test.sql',
  'duardin-3x3-bomb-205-viper.test.sql',
  ...(borrowedReflection?['duardin-3x3-bomb-205-borrowed.test.sql']:[]),
- ...(fire?['duardin-3x3-bomb-205-acid.test.sql']:[]),
+ ...(fire||vine?['duardin-3x3-bomb-205-acid.test.sql']:[]),
  'duardin-3x3-bomb-205-'+(scenario==='combat'?'drome':scenario)+'.test.sql'];
 const fixtureDir = docker(['exec',container,'mktemp','-d']);
 const profile = mkdtempSync(join(tmpdir(),'drome-bomb-'));
@@ -70,6 +71,9 @@ const rpcSignatures = new Map([
  ['chaotic_preview_duardin_104_protection',['p_expected_turn','p_choice']],
  ['chaotic_preview_duardin_104_reflection',['p_expected_turn','p_choice']],
  ['chaotic_apply_preview_3x3_training_fire_104',['p_expected_turn']],
+ ['chaotic_preview_duardin_107_protection',['p_expected_turn','p_choice']],
+ ['chaotic_preview_duardin_107_reflection',['p_expected_turn','p_choice']],
+ ['chaotic_apply_preview_3x3_training_vine_107',['p_expected_turn']],
  ['chaotic_apply_preview_3x3_training_fallen_allies',['p_expected_turn']]
 ]);
 const requiredRows = new Set(['chaotic_lobbies','chaotic_match_turns','chaotic_preview_3x3_attack_projections',
@@ -82,6 +86,7 @@ if(borrowed){
   'chaotic_preview_3x3_borrowed_105_knockouts'])
   requiredRows.add(table);
 }
+if(vine)requiredRows.add('chaotic_preview_3x3_training_attack_locks');
 const rows = (table,actor) => JSON.parse(psql(
  `select coalesce(jsonb_agg(t),'[]'::jsonb) from public.${table} t where ${table==='chaotic_lobbies'?'id':'lobby_id'}=${sqlText(lobby)}
  ${table==='chaotic_preview_3x3_private_equipment_checks'?' and defender_id='+sqlText(actor):''}
@@ -108,7 +113,8 @@ function rpc(actor, method, args){
   ||method==='chaotic_pass_turn_with_duardin_106'
   ||method==='chaotic_settle_preview_3x3_duardin_borrowed_105_base'||method==='chaotic_apply_preview_3x3_training_acid_101'
   ||method==='chaotic_apply_preview_3x3_training_fire_104'
-  ||(method==='chaotic_preview_duardin_104_protection'&&args.p_choice))mutations.push(method);
+  ||method==='chaotic_apply_preview_3x3_training_vine_107'
+  ||(['chaotic_preview_duardin_104_protection','chaotic_preview_duardin_107_protection'].includes(method)&&args.p_choice))mutations.push(method);
  if(method==='chaotic_preview_duardin_105_knockouts'){
   return roleSql(actor,`select coalesce(jsonb_agg(k),'[]'::jsonb) from public.${method}(${sqlText(lobby)}) k`);
  }
@@ -122,6 +128,7 @@ function html(side){
  const side=${JSON.stringify(side)}, actor=${JSON.stringify(actor)}, lobby=${JSON.stringify(lobby)};
  window.fixturePageKey=${JSON.stringify(randomUUID())};
  window.CHAOTIC_DUARDIN_106_STAGING=true;
+ window.CHAOTIC_DUARDIN_107_STAGING=${JSON.stringify(vine)};
  window.CHAOTIC_DUARDIN_104_STAGING=${JSON.stringify(fire)};
  window.CHAOTIC_DUARDIN_105_STAGING=${JSON.stringify(reflection||vento||acid)};
  window.CHAOTIC_DUARDIN_BORROWED_105_STAGING=${JSON.stringify(borrowed)};
@@ -184,7 +191,7 @@ try{
  const seedFlag={
   combat:'bomb_drome_browser',poison:'bomb_poison_concurrency',reflection:'bomb_reflection_concurrency',
   vento:'bomb_vento_concurrency',borrowed:'bomb_borrowed_concurrency','borrowed-reflection':'bomb_borrowed_reflection_concurrency',
-  acid:'bomb_acid_concurrency',fire:'bomb_fire_concurrency'
+  acid:'bomb_acid_concurrency',fire:'bomb_fire_concurrency',vine:'bomb_vine_concurrency'
  }[scenario];
  const seedFlags=['-v',seedFlag+'=1',...(reflection?['-v','bomb_reflection_browser=1']:[])];
  psql('',[...pgVars,...seedFlags,'-f',fixtureDir+'/'+fixtures.at(-1)]);
@@ -281,19 +288,22 @@ try{
    where lobby_id=${sqlText(lobby)} and turn_no=2 and hp_after=0;`),'1');
   assert.deepEqual(browserErrors,[]);
   console.log('PASS: two Chromium sessions recovered a poison-triggered Bomb and advanced the turn without repeating the tick.');
- }else if(reflection||vento||borrowed||acid||fire){
+ }else if(reflection||vento||borrowed||acid||fire||vine){
   const striker=reflection?guest:host;
   const bombOwner=borrowedReflection?host:guest;
   const target=borrowedReflection?guest:host;
   const strikeButton=borrowed?'lobby-3x3-borrowed-settle-base':'lobby-3x3-training-damage';
   let fireDie;
-  if(fire){
+  if(fire||vine){
    await wait(guest,visible('lobby-3x3-defense-pass'));
    await click(guest,'lobby-3x3-defense-pass');
    await wait(guest,'Boolean('+refuse+')');
    assert.deepEqual(mutations,[]);
-   fireDie=await evaluate(guest,`Number(document.querySelector('[role="dialog"]').textContent.match(/Dado: ([1-6])/)?.[1])`);
-   assert.ok(Number.isInteger(fireDie)&&fireDie>=1&&fireDie<=6);
+   const preview=await evaluate(guest,`document.querySelector('[role="dialog"]').textContent`);
+   if(fire){
+    fireDie=Number(preview.match(/Dado: ([1-6])/)?.[1]);
+    assert.ok(Number.isInteger(fireDie)&&fireDie>=1&&fireDie<=6);
+   }else assert.match(preview,/Dano: 10/);
    await evaluate(guest,refuse+'.click()');
    await wait(guest,"document.getElementById('lobby-notice')?.textContent.includes('Reação Duardin reservada')");
    await navigate(host);
@@ -306,6 +316,10 @@ try{
   }
   await wait(bombOwner,visible(suffix+'targeting'));
   if(fire)await wait(host,`document.getElementById('lobby-notice')?.textContent.includes('dado do servidor ${fireDie} × 5')`);
+  if(vine){
+   await wait(host,"document.getElementById('lobby-notice')?.textContent.includes('Terra natural +5')");
+   await wait(host,"document.getElementById('lobby-3x3-training-attack-locks')?.textContent.includes('de comprar carta no próximo turno próprio')");
+  }
   if(borrowed){
    await wait(host,"document.getElementById('lobby-notice')?.textContent.includes('Conclua a Bomba de Fogo')");
    assert.equal(await evaluate(host,visible('lobby-3x3-borrowed-reveal-panel')),false);
@@ -324,8 +338,8 @@ try{
   await wait(target,ref('status')+"?.textContent.includes('Empate')");
   await navigate(bombOwner);
   await wait(bombOwner,ref('status')+"?.textContent.includes('Empate')");
-  if(borrowed||acid||fire){
-   const text=fire?'Fogo Primordial 2.0':acid?'Ácido Gástrico':borrowedReflection?'a reflexão de Duardin':'carta original devolvida';
+  if(borrowed||acid||fire||vine){
+   const text=vine?'Armadilha de Vinha':fire?'Fogo Primordial 2.0':acid?'Ácido Gástrico':borrowedReflection?'a reflexão de Duardin':'carta original devolvida';
    const knockout="document.getElementById('lobby-3x3-knockout-history')?.textContent.includes("+JSON.stringify(text)+")";
    await Promise.all([wait(guest,knockout),wait(host,knockout)]);
   }
@@ -333,6 +347,7 @@ try{
    ...(borrowed?['chaotic_settle_preview_3x3_duardin_borrowed_105_base']:[]),
    ...(acid?['chaotic_apply_preview_3x3_training_acid_101']:[]),
    ...(fire?['chaotic_preview_duardin_104_protection','chaotic_apply_preview_3x3_training_fire_104']:[]),
+   ...(vine?['chaotic_preview_duardin_107_protection','chaotic_apply_preview_3x3_training_vine_107']:[]),
    'chaotic_target_preview_3x3_bomb_205','chaotic_respond_preview_3x3_bomb_205'
   ]);
   assert.equal(psql(`select count(*) from chaotic_internal.duardin_3x3_bomb_205_pending
