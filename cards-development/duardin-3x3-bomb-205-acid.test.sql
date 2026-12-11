@@ -8,7 +8,8 @@ create function pg_temp.prepare_3x3_paid_attack_with_bombs(
  host_last boolean default true,guest_last boolean default true,host_leader_slot integer default null,
  reaction text default null,reflection_response text default null,
  defender_equipment text default 'gear-205',attacker_equipment text default 'gear-host-205',
- attack_id text default '101',hold_defense boolean default false,target_creature text default null,host_fallen integer default 0
+ attack_id text default '101',hold_defense boolean default false,target_creature text default null,host_fallen integer default 0,
+ host_creature text default null,finish_attack boolean default true
 ) returns void language plpgsql as $setup$
 declare
  turn integer;
@@ -19,11 +20,11 @@ begin
  if guest_bomb then
   perform pg_temp.prepare_3x3_bomb_viper(r,h,g,hp=>guest_initial,hp_att=>host_initial,
    terminal=>guest_last,attacker_terminal=>host_last,host_leader_slot=>host_leader_slot,target_creature=>target_creature,
-   choice=>case when target_creature='Rex' then null else 'pass' end,host_fallen=>host_fallen);
+   choice=>case when target_creature='Rex' then null else 'pass' end,host_fallen=>host_fallen,host_creature=>host_creature);
  else
   perform pg_temp.seed_3x3_bomb_205(r,h,g,gear_name=>null,attack_id=>'106',hp=>guest_initial,
    source_energy=>host_initial,terminal=>guest_last,other_team_terminal=>host_last,host_leader_slot=>host_leader_slot,
-   target_creature=>target_creature,host_fallen=>host_fallen);
+   target_creature=>target_creature,host_fallen=>host_fallen,host_creature=>host_creature);
   perform public.chaotic_inspect_preview_3x3_private_defender_equipment(r,1);
   perform public.chaotic_pass_preview_3x3_defense(r,1);
   perform set_config('request.jwt.claim.sub',h::text,true);
@@ -61,7 +62,9 @@ begin
   update public.chaotic_game_nodes set data=jsonb_set(data,'{equipamentos,3}',coalesce(to_jsonb(attacker_equipment),'null'))
   where user_id=h and node_path='decks/3x3_slot_1';
  end if;
- perform pg_temp.prepare_3x3_second_bomb_attack(r,g,h,guest_hp,attack_id,false,reaction,reflection_response,t=>7,hold_defense=>hold_defense);
+ if finish_attack then
+  perform pg_temp.prepare_3x3_second_bomb_attack(r,g,h,guest_hp,attack_id,false,reaction,reflection_response,t=>7,hold_defense=>hold_defense);
+ end if;
 end;
 $setup$;
 

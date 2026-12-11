@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 if [[ $# -lt 2 || $# -gt 3 || "$(docker inspect --format '{{.HostConfig.NetworkMode}}' "$1")" != none ]]; then
-  echo "Usage: bash $0 POSTGRES_CONTAINER_WITHOUT_NETWORK TEST_DATABASE [reservation|viper|blast-pass|blast-protect|poison|reflection|vento|borrowed|borrowed-reflection|acid|fire|vine|sonar|hands-111|hands-112|fallen-113|fallen-114]" >&2
+  echo "Usage: bash $0 POSTGRES_CONTAINER_WITHOUT_NETWORK TEST_DATABASE [reservation|viper|blast-pass|blast-protect|poison|reflection|vento|borrowed|borrowed-reflection|acid|fire|vine|sonar|hands-111|hands-112|fallen-113|fallen-114|hand-108|hand-109|hand-115]" >&2
   exit 2
 fi
 
@@ -17,6 +17,7 @@ case "$mode" in
   borrowed-reflection) fixture=duardin-3x3-bomb-205-borrowed-reflection.test.sql; flag=bomb_borrowed_reflection_concurrency ;;
   hands-111|hands-112) fixture=duardin-3x3-bomb-205-hands.test.sql; flag=bomb_hands_concurrency ;;
   fallen-113|fallen-114) fixture=duardin-3x3-bomb-205-fallen.test.sql; flag=bomb_fallen_bomb_concurrency ;;
+  hand-108|hand-109|hand-115) fixture=duardin-3x3-bomb-205-hand-effects.test.sql; flag=bomb_hand_effect_concurrency ;;
   sonar) fixture=duardin-3x3-bomb-205-sonar.test.sql; flag=bomb_sonar_concurrency ;;
   vine) fixture=duardin-3x3-bomb-205-vine.test.sql; flag=bomb_vine_concurrency ;;
   fire) fixture=duardin-3x3-bomb-205-fire.test.sql; flag=bomb_fire_concurrency ;;
@@ -70,11 +71,12 @@ fi
 if [[ "$mode" == borrowed-reflection ]]; then
   docker cp "$fixture_dir/duardin-3x3-bomb-205-borrowed.test.sql" "$container:$container_dir/"
 fi
-if [[ "$mode" == fire || "$mode" == vine || "$mode" == sonar || "$mode" == hands-* || "$mode" == fallen-* ]]; then
+if [[ "$mode" == fire || "$mode" == vine || "$mode" == sonar || "$mode" == hands-* || "$mode" == fallen-* || "$mode" == hand-* ]]; then
   docker cp "$fixture_dir/duardin-3x3-bomb-205-acid.test.sql" "$container:$container_dir/"
 fi
 fixture_vars=()
 if [[ "$mode" == hands-* || "$mode" == fallen-* ]]; then fixture_vars=(-v "attack_id=${mode#*-}"); fi
+if [[ "$mode" == hand-* ]]; then fixture_vars=(-v "attack_id=${mode#*-}" -v hold_defense=false); fi
 "${pg[@]}" "${fixture_vars[@]}" -v "$flag=1" -v lobby="$lobby" -v host="$host" -v guest="$guest" \
   -v blast_reaction="$blast_reaction" -f "$container_dir/$fixture" >/dev/null
 
@@ -107,6 +109,30 @@ race(){
   [[ "$receipt" == *"$expected"* ]]
   test "$receipt" = "$(cat "$receipts/second")"
 }
+
+if [[ "$mode" == hand-* ]]; then
+  attack_id=${mode#hand-}
+  case "$attack_id" in
+    108) rpc=chaotic_apply_preview_3x3_training_speed_108; host_hand=3; guest_hand=2; discarded=0 ;;
+    109) rpc=chaotic_apply_preview_3x3_training_tornado_109; host_hand=2; guest_hand=2; discarded=0 ;;
+    115) rpc=chaotic_apply_preview_3x3_training_sopro_115; host_hand=2; guest_hand=1; discarded=1 ;;
+  esac
+  race "$host" "select row_to_json(public.$rpc('$lobby',7));" '"damage_dealt":0'
+  state=$("${pg[@]}" -v lobby="$lobby" -v guest="$guest" -v host="$host" -v attack_id="$attack_id" <<'SQL'
+select
+ (select count(*) from public.chaotic_preview_3x3_training_damage_events where lobby_id=:'lobby' and turn_no=7
+    and catalog_attack_id=:'attack_id' and hp_before=hp_after and effects_fully_resolved),
+ (select count(*) from public.chaotic_preview_3x3_attack_hand where lobby_id=:'lobby' and actor_id=:'host' and card_state='hand'),
+ (select count(*) from public.chaotic_preview_3x3_attack_hand where lobby_id=:'lobby' and actor_id=:'guest' and card_state='hand'),
+ (select count(*) from public.chaotic_preview_3x3_attack_hand where lobby_id=:'lobby' and actor_id=:'guest' and spent_reason='discard'),
+ (select count(*) from chaotic_internal.duardin_3x3_bomb_205_pending where lobby_id=:'lobby'),
+ (select spent_points from public.chaotic_preview_3x3_attack_wallets where lobby_id=:'lobby' and actor_id=:'host');
+SQL
+)
+  test "$state" = "1|$host_hand|$guest_hand|$discarded|0|3"
+  echo "PASS: concurrent $attack_id calls returned the same zero-damage receipt with one private hand effect."
+  exit
+fi
 
 if [[ "$mode" == fallen-* ]]; then
   attack_id=${mode#fallen-}

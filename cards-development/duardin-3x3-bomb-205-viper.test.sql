@@ -28,11 +28,13 @@ $red$;
 create function pg_temp.prepare_3x3_bomb_viper(
  r uuid,h uuid,g uuid,hp integer default 5,hp_att integer default 25,
  choice text default 'pass',terminal boolean default true,attacker_terminal boolean default false,
- host_leader_slot integer default null,owner_slot integer default 4,target_creature text default null,host_fallen integer default 0
+ host_leader_slot integer default null,owner_slot integer default 4,target_creature text default null,
+ host_fallen integer default 0,host_creature text default null
 ) returns void language plpgsql as $seed$
 begin
  perform pg_temp.seed_3x3_bomb_205(r,h,g,slot=>owner_slot,attack_id=>'106',hp=>hp,source_energy=>hp_att,
-  terminal=>terminal,other_team_terminal=>attacker_terminal,host_leader_slot=>host_leader_slot,target_creature=>target_creature,host_fallen=>host_fallen);
+  terminal=>terminal,other_team_terminal=>attacker_terminal,host_leader_slot=>host_leader_slot,target_creature=>target_creature,
+  host_fallen=>host_fallen,host_creature=>host_creature);
  perform public.chaotic_reserve_preview_3x3_bomb_205(r,1,'gear-205');
  if choice is null then
   perform public.chaotic_pass_preview_3x3_defense(r,1);
@@ -70,7 +72,7 @@ begin
  select * into dst from public.chaotic_preview_3x3_hp_wallets where lobby_id=r and actor_id=h and position=4;
  select card_name,base_damage,attack_cost into strict attack_name,damage,cost
  from public.chaotic_preview_card_reference where kind='attack' and card_id=attack_id;
- if acid or vine or sonar then
+ if acid or vine or sonar or attack_id='109' then
   select creature_elements into strict source_elements from public.chaotic_preview_card_reference
   where kind='creature' and card_name=src.creature_name;
  else

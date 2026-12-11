@@ -9,7 +9,7 @@ create function pg_temp.seed_duardin_fallen_allies(
  leader_tokens integer default 2,host_protector_slot integer default null,
  defender_terminal boolean default false,attacker_terminal boolean default false,
  defender_has_duardin boolean default true,defender_visible boolean default true,
- p_catalog_id text default '113',p_fallen integer default 0,target_creature text default null
+ p_catalog_id text default '113',p_fallen integer default 0,target_creature text default null,host_creature text default null
 ) returns void language plpgsql as $seed$
 declare
  t constant integer:=1;
@@ -20,9 +20,13 @@ declare
  cost integer:=case p_catalog_id when '113' then 0 when '105' then 1 when '106' then 3 else 2 end;
  card_name text:=case p_catalog_id when '105' then 'Vento Forte' when '106' then 'Armadilha de Víbora'
   when '113' then 'PURGATÓRIO' else 'ESQUELETO' end;
- attacker_name text:=case when host_protector_slot=4 then 'Duardin' else 'Johnes' end;
+ attacker_name text:=case when host_protector_slot=4 then 'Duardin' else coalesce(host_creature,'Johnes') end;
  attacker_elements jsonb:=case when host_protector_slot=4 then '["fogo","terra"]'::jsonb else '["terra"]'::jsonb end;
 begin
+ if host_creature is not null and host_protector_slot is distinct from 4 then
+  select c.creature_elements into strict attacker_elements from public.chaotic_preview_card_reference c
+  where c.kind='creature' and c.card_name=attacker_name;
+ end if;
  insert into auth.users(id,instance_id,role,aud,email,created_at,updated_at)
  select id,'00000000-0000-0000-0000-000000000000','authenticated','authenticated',id::text||'@example.invalid',now(),now()
  from unnest(array[host,guest]) u(id);
