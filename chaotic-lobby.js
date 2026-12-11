@@ -8,6 +8,7 @@
   // Latest privacy-safe, server-owned 3x3 attack checkpoint. No local replay.
   let resumePhase3x3 = null;
   let duardin1x1Reaction = null;
+  let bomb205State = null;
   // Original attack cards stay intact. Only these catalog IDs currently
   // have experimental 3x3 damage endpoints; projection still supports all.
   const resolvableTrainingAttacks3x3=new Set(["101","104","105","107","108","109","110","111","112","113","114","115"]);
@@ -301,6 +302,7 @@
       &&["ready","damage_settled"].includes(resumePhase3x3.phase));
     $("lobby-turn-pass").hidden = !active || match.current_player !== userId ||
       !verifiedTurnStage || hold3x3 ||
+      (globalThis.CHAOTIC_DUARDIN_1X1_BOMB_205_STAGING===true&&currentBomb205()?.status.startsWith("awaiting_")) ||
       (room.mode==="1x1"&&burstWindows.some(x=>x.turn_no===match.turn_no
         &&x.attacker_id===userId&&
         (x.status==="awaiting_defender"||
@@ -937,13 +939,59 @@
       :"Nenhuma auditoria registrada. Dano final ainda não disponível.";
     updateClashUI();
   }
+  function currentBomb205(){
+    if(room?.mode!=="1x1"||room.status!=="ready"||new Date(room.expires_at).getTime()<=Date.now()
+      ||bomb205State?.lobbyId!==room.id||bomb205State.view!==viewGeneration
+      ||bomb205State.receipt.turn_no!==match?.turn_no)return null;
+    const receipt=bomb205State.receipt;
+    return receipt.status==="settled"||match.status==="active"?receipt:null;
+  }
+  function renderBomb205(){
+    const bomb=currentBomb205();
+    const status=$("lobby-hp-bomb-205-status");
+    status.hidden=!bomb;
+    const canTarget=bomb?.status==="awaiting_target"&&bomb.owner_id===userId;
+    const canProtect=bomb?.status==="awaiting_choice"&&bomb.target_id===userId;
+    $("lobby-hp-bomb-205-target").hidden=!canTarget;
+    $("lobby-hp-bomb-205-protect").hidden=!canProtect;
+    $("lobby-hp-bomb-205-pass").hidden=!canProtect;
+    if(!bomb){status.textContent="";return;}
+    if(bomb.status==="awaiting_target"){
+      status.textContent=canTarget?"Bomba de Fogo revelada. Escolha o campeão adversário para causar 25 de dano."
+        :"Aguardando o adversário escolher o alvo da Bomba de Fogo.";
+    }else if(bomb.status==="awaiting_choice"){
+      status.textContent=canProtect?"Bomba de Fogo: Duardin pode impedir 25 de dano."
+        :"Aguardando a escolha de Duardin contra a Bomba de Fogo.";
+    }else{
+      const effect=bomb.damage_prevented?"Duardin impediu 25 de dano da Bomba de Fogo. "
+        :"Bomba de Fogo: "+bomb.hp_before+" → "+bomb.hp_after+" HP. ";
+      status.textContent=effect+(bomb.draw?"Empate no treino por nocaute dos dois campeões."
+        :bomb.winner_id===userId?"Você venceu o treino.":"O adversário venceu o treino.");
+    }
+  }
+  async function respondBomb205(choice){
+    if(globalThis.CHAOTIC_DUARDIN_1X1_BOMB_205_STAGING!==true)return;
+    const bomb=currentBomb205();
+    const targeting=choice==="target";
+    if(!bomb||(targeting
+      ?bomb.status!=="awaiting_target"||bomb.owner_id!==userId
+      :bomb.status!=="awaiting_choice"||bomb.target_id!==userId||!["duardin_proteger","pass"].includes(choice)))return;
+    const lobbyId=room.id,turn=match.turn_no,view=viewGeneration;
+    const receipt=await rpc("chaotic_respond_preview_1x1_bomb_205",{
+      p_lobby_id:lobbyId,p_expected_turn:turn,p_choice:choice,p_target_id:targeting?bomb.target_id:null
+    });
+    if(!isActionContextCurrent(lobbyId,turn,view))return;
+    bomb205State={lobbyId,view,receipt};
+    renderBomb205();
+    if(receipt.status==="settled")await refreshRoom();
+  }
   async function refreshHpLedger(){
     const panel=$("lobby-hp-ledger");
     if(!panel)return;
     const poison=$("lobby-hp-viper-status");
     if(poison)poison.hidden=true;
     panel.hidden=!room||!match||room.mode!=="1x1";
-    if(panel.hidden){hpWallets=[];hpEvents=[];duardin1x1Reaction=null;return;}
+    if(panel.hidden){hpWallets=[];hpEvents=[];duardin1x1Reaction=null;bomb205State=null;return;}
     const lobbyId=room.id,turn=match.turn_no,view=viewGeneration;
     const wallet=await api.from("chaotic_preview_hp_wallets")
       .select("actor_id,creature_instance_id,location_id,hp_max,hp_remaining,projected_hits")
@@ -1008,7 +1056,13 @@
         "; HP real inalterado)."
       ).join("\n")
       :"Nenhum dano acumulado de teste.";
-    updateClashUI();
+    if(globalThis.CHAOTIC_DUARDIN_1X1_BOMB_205_STAGING===true){
+      const receipt=await rpc("chaotic_get_preview_1x1_bomb_205",{p_lobby_id:lobbyId});
+      if(!isActionContextCurrent(lobbyId,turn,view))return;
+      bomb205State=receipt?{lobbyId,view,receipt}:null;
+      renderBomb205();
+      updateMatchUI();
+    }else updateClashUI();
   }
   async function refreshEffectCandidates(){
     const panel=$("lobby-effect-candidates-preview");
@@ -3344,6 +3398,10 @@
       '<button id="lobby-hp-prepare" type="button" hidden>Iniciar HP de teste das duas criaturas</button>',
       '<p id="lobby-hp-summary" class="lobby-events">HP experimental ainda não iniciado.</p>',
       '<p id="lobby-hp-viper-status" class="lobby-events" aria-live="polite" hidden></p>',
+      '<p id="lobby-hp-bomb-205-status" class="lobby-events" aria-live="polite" hidden></p>',
+      '<button id="lobby-hp-bomb-205-target" type="button" hidden>Escolher campeão adversário</button>',
+      '<button id="lobby-hp-bomb-205-protect" type="button" hidden>Proteger Duardin (1 ficha)</button>',
+      '<button id="lobby-hp-bomb-205-pass" type="button" hidden>Receber dano da Bomba de Fogo</button>',
       '<button id="lobby-hp-apply" type="button" hidden>Acumular dano hipotético deste turno</button>',
       '<p id="lobby-duardin-1x1-status" aria-live="polite" hidden></p>',
       '<button id="lobby-duardin-1x1-protect" type="button" hidden>Proteger Duardin (1 ficha)</button>',
@@ -4665,6 +4723,10 @@
         note("Aguardando a resposta ao reflexo do Duardin.");
         return;
       }
+      if(r.status==="awaiting_bomb_target"){
+        note("Nocaute registrado. Aguardando a escolha de alvo da Bomba de Fogo.");
+        return;
+      }
       note("HP de TESTE atualizado: "+r.hp_before+" → "+r.hp_after+
         ".");
     });
@@ -4687,6 +4749,10 @@
         note("Reflexão escolhida. Aguardando a resposta do adversário.");
         return;
       }
+      if(r.status==="awaiting_bomb_target"){
+        note("Nocaute registrado. Aguardando a escolha de alvo da Bomba de Fogo.");
+        return;
+      }
       if(r.training_outcome)await refreshRoom();
       const prevented=r.duardin_prevented_damage||r.reflected_prevented_damage;
       note(prevented?"Duardin protegeu contra "+prevented+" de dano de treino."
@@ -4696,6 +4762,9 @@
     $("lobby-duardin-1x1-protect").onclick=()=>respondDuardin1x1("duardin_proteger");
     $("lobby-duardin-1x1-reflect").onclick=()=>respondDuardin1x1("duardin_refletir");
     $("lobby-duardin-1x1-pass").onclick=()=>respondDuardin1x1("pass");
+    $("lobby-hp-bomb-205-target").onclick=()=>action(()=>respondBomb205("target"));
+    $("lobby-hp-bomb-205-protect").onclick=()=>action(()=>respondBomb205("duardin_proteger"));
+    $("lobby-hp-bomb-205-pass").onclick=()=>action(()=>respondBomb205("pass"));
     $("lobby-effect-candidate-capture").onclick = () => action(async()=>{
       if(!room||!match||room.mode!=="1x1"||match.status!=="active"
         ||match.current_player!==userId)return;
@@ -4784,6 +4853,11 @@
       match=nextTurn;
       updateMatchUI();
       await refreshHistory();
+      if(mode==="1x1"&&globalThis.CHAOTIC_DUARDIN_1X1_BOMB_205_STAGING===true
+        &&currentBomb205()?.status==="awaiting_target"){
+        note("Nocaute registrado. Aguardando a escolha de alvo da Bomba de Fogo.");
+        return;
+      }
       note(nextTurn.status==="finished"?"Treino encerrado. Consulte o resultado.":"Turno registrado. O outro jogador já pode agir.");
     });
     $("lobby-turn-stop").onclick = () => action(async () => {

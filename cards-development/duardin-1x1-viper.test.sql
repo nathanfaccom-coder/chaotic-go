@@ -2,7 +2,7 @@
 begin;
 
 create function pg_temp.seed_viper_1x1(
- r uuid,h uuid,g uuid,p_host text default 'Johnes',p_guest text default 'Duardin'
+ r uuid,h uuid,g uuid,p_host text default 'Johnes',p_guest text default 'Duardin',p_bomb_on text default null
 ) returns void language plpgsql as $setup$
 declare
  player uuid;
@@ -23,6 +23,12 @@ begin
     'nome',champion,'tribo','Azul','tipoClasse',case when champion='Duardin' then 'Líder' else 'Subordinado' end,
     'stats','{"c":70,"p":50,"s":65,"v":40,"e":60}'::jsonb))),
    (player,'decks/1x1_1',jsonb_build_object('criaturas',jsonb_build_array(null,null,null,null,null,instance)));
+  if p_bomb_on=(case when player=h then 'host' else 'guest' end) then
+   update public.chaotic_game_nodes set data=data||'[{"id":"fire-bomb","tipoCarta":"Equipamento","nome":"Bomba de Fogo"}]'::jsonb
+   where user_id=player and node_path='album';
+   update public.chaotic_game_nodes set data=data||'{"equipamentos":[null,null,null,null,null,"fire-bomb"]}'::jsonb
+   where user_id=player and node_path='decks/1x1_1';
+  end if;
   perform set_config('request.jwt.claim.sub',player::text,true);
   perform public.chaotic_declare_combat_action(r,t,'creature',1,6);
   perform public.chaotic_place_preview_creature(r,t);
@@ -62,17 +68,16 @@ begin
  if spent->>'spent_cost' is distinct from (case when p_slot=3 then '1' else '3' end)
  then raise exception 'Expected authentic payment, got %',spent;end if;
  perform public.chaotic_open_preview_burst(r,t);
- if p_ready then
-  perform set_config('request.jwt.claim.sub',g::text,true);
-  perform public.chaotic_pass_preview_burst(r,t);
-  perform set_config('request.jwt.claim.sub',h::text,true);
-  perform public.chaotic_open_preview_burst_priority(r,t);
-  perform public.chaotic_pass_preview_burst_priority(r,t);
-  perform set_config('request.jwt.claim.sub',g::text,true);
-  perform public.chaotic_pass_preview_burst_priority(r,t);
-  perform set_config('request.jwt.claim.sub',h::text,true);
-  perform public.chaotic_prepare_preview_burst_order(r,t);
- end if;
+ if not p_ready then return;end if;
+ perform set_config('request.jwt.claim.sub',g::text,true);
+ perform public.chaotic_pass_preview_burst(r,t);
+ perform set_config('request.jwt.claim.sub',h::text,true);
+ perform public.chaotic_open_preview_burst_priority(r,t);
+ perform public.chaotic_pass_preview_burst_priority(r,t);
+ perform set_config('request.jwt.claim.sub',g::text,true);
+ perform public.chaotic_pass_preview_burst_priority(r,t);
+ perform set_config('request.jwt.claim.sub',h::text,true);
+ perform public.chaotic_prepare_preview_burst_order(r,t);
  hit:=public.chaotic_calculate_individual_preview(r,t);
  if hit.cost_status is distinct from 'test_spent' or hit.preview_subtotal is distinct from
   (case when p_slot=3 then 5 else 15 end)
@@ -261,12 +266,21 @@ declare
  h uuid:=gen_random_uuid();
  g uuid:=gen_random_uuid();
  ticks_enabled boolean:=to_regprocedure('public.chaotic_preview_duardin_1x1_viper_turn(uuid,integer)') is not null;
+ calculation_blocked boolean:=false;
 begin
  perform pg_temp.seed_viper_1x1(r,h,g);
  begin
   perform pg_temp.prepare_viper_1x1_hit(r,h,g,p_ready=>false);
-  perform pg_temp.expect_viper_1x1_error(
-   format('select public.chaotic_apply_preview_hp_projection(%L,3)',r),'inspeção Burst incompleta');
+  begin
+   perform public.chaotic_calculate_individual_preview(r,3);
+  exception when raise_exception then
+   if sqlerrm<>'Aguarde o defensor passar sua resposta Burst' then raise;end if;
+   calculation_blocked:=true;
+  end;
+  if not calculation_blocked then
+   perform pg_temp.expect_viper_1x1_error(
+    format('select public.chaotic_apply_preview_hp_projection(%L,3)',r),'inspeção Burst incompleta');
+  end if;
   if exists(select 1 from public.chaotic_preview_1x1_viper_statuses where lobby_id=r)
   then raise exception 'An unresolved Burst registered poison';end if;
   raise exception using errcode='ZV106';
