@@ -621,7 +621,7 @@
     if(!log)return;
     if(!room||!match){individualDamage=[];log.textContent="Nenhuma simulação individual.";return;}
     const {data,error}=await api.from("chaotic_preview_individual_damage")
-      .select("turn_no,attacker_id,catalog_attack_id,attack_name,attacker_name,defender_name,defender_energy_initial,base_damage,elemental_bonus,attribute_bonus,equipment_bonus,attack_cost,cost_status,immunity_reason,attacker_equipment_revealed,defender_equipment_revealed,location_id,location_elemental_bonus,location_damage_delta,location_energy_bonus,preview_subtotal,preview_energy_remaining,calculation_status")
+      .select("turn_no,attacker_id,defender_id,catalog_attack_id,attack_name,attacker_name,defender_name,defender_energy_initial,base_damage,elemental_bonus,attribute_bonus,equipment_bonus,attack_cost,cost_status,immunity_reason,attacker_equipment_revealed,defender_equipment_revealed,location_id,location_elemental_bonus,location_damage_delta,location_energy_bonus,preview_subtotal,preview_energy_remaining,calculation_status")
       .eq("lobby_id",room.id).order("turn_no",{ascending:false}).limit(12);
     if(error)throw new Error(error.message);
     individualDamage=data||[];
@@ -2379,6 +2379,8 @@
           113:"PURGATÓRIO",114:"ESQUELETO",115:"SOPRO"}[x.catalog_attack_id]||"Ataque original")+
         ": c"+x.defender_slot+" HP de TREINO "+
         x.hp_before+" → "+x.hp_after+" ("+x.damage_dealt+" de dano). "+
+        (x.duardin_prevented_damage>0
+          ?"Duardin protegeu c"+x.defender_slot+" e anulou "+x.duardin_prevented_damage+" de dano. ":"")+
         (x.catalog_attack_id==="104"
           ?"Dado do servidor: "+x.fire_die_roll+" (5 × "+x.fire_die_roll+" = "+x.base_damage+"). ":"")+
         (x.catalog_attack_id==="108"
@@ -2411,15 +2413,16 @@
         "HP oficial não alterado.").join("\n")
       :"Nenhum dano de HP de treinamento 3x3 aplicado.";
     $("lobby-3x3-defense-history").textContent=defenseWindows3x3.length
-      ?defenseWindows3x3.slice().sort((a,b)=>a.turn_no-b.turn_no).map(x=>
-        "T"+x.turn_no+" · "+(x.attacker_id===userId?"Seu":"Do adversário")+
-        " ataque pago no treino. "+(x.status==="awaiting_defender"
-          ?"Defensor precisa responder; o atacante NÃO pode passar o turno."
-          :"Defensor PASSOU; o atacante pode passar o turno. Reações futuras não executadas.")+
-        " HP oficial e efeitos das cartas originais intactos. "+
-        (trainingDamage3x3.some(e=>e.turn_no===x.turn_no)
-          ?"O HP DE TREINO deste turno sofreu dano-base registrado."
-          :"HP de treino sem dano registrado neste turno.")).join("\n")
+      ?defenseWindows3x3.slice().sort((a,b)=>a.turn_no-b.turn_no).map(x=>{
+        const damage=trainingDamage3x3.find(e=>e.turn_no===x.turn_no);
+        return "T"+x.turn_no+" · "+(x.attacker_id===userId?"Seu":"Do adversário")+
+          " ataque pago no treino. "+(x.status==="awaiting_defender"
+            ?"Defensor precisa responder; o atacante NÃO pode passar o turno."
+            :damage?.duardin_prevented_damage>0?"Proteção aplicada.":"Defensor PASSOU pela janela de treino.")+
+          " HP oficial e efeitos das cartas originais intactos. "+
+          (damage?damage.damage_dealt+" de dano de treino aplicado neste turno."
+            :"HP de treino sem dano registrado neste turno.");
+      }).join("\n")
       :"Nenhuma janela de resposta defensiva 3x3 aberta.";
     $("lobby-3x3-spend-history").textContent=attackSpends3x3.length
       ?attackSpends3x3.slice().sort((a,b)=>a.turn_no-b.turn_no).map(x=>
@@ -2643,7 +2646,8 @@
     dynamicElementChecks3x3=Array.isArray(safeInspect?.dynamic_checks)
       ?safeInspect.dynamic_checks:[];
     const trainingDmg=await api.from("chaotic_preview_3x3_training_damage_events")
-      .select("turn_no,attacker_id,defender_id,attacker_slot,defender_slot,attack_instance_id,catalog_attack_id,fire_die_roll,speed_drew_card,sopro_discarded_card,tornado_shuffled_count,tornado_drawn_count,base_damage,bonus_damage,elemental_bonus_damage,immunity_prevented_damage,defeated_allies_count,hp_before,hp_after,damage_dealt,optional_reveal_pending,effects_fully_resolved,official_match_modified")
+      .select("turn_no,attacker_id,defender_id,attacker_slot,defender_slot,attack_instance_id,catalog_attack_id,fire_die_roll,speed_drew_card,sopro_discarded_card,tornado_shuffled_count,tornado_drawn_count,base_damage,bonus_damage,elemental_bonus_damage,immunity_prevented_damage,defeated_allies_count,hp_before,hp_after,damage_dealt,optional_reveal_pending,effects_fully_resolved,official_match_modified"+
+        (globalThis.CHAOTIC_DUARDIN_105_STAGING===true?",duardin_prevented_damage":""))
       .eq("lobby_id",requestedRoomId).order("turn_no",{ascending:false}).limit(40);
     if(!isCurrent3x3Request())return;
     if(trainingDmg.error)throw new Error(trainingDmg.error.message);

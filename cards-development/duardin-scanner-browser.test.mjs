@@ -22,9 +22,11 @@ const pg=(sql,...args)=>execFileSync('docker',['exec','-i',container,'psql','-Xq
 }).trim();
 assert.equal(pg('select count(*) from auth.users'),'0');
 const owner=randomUUID(),encounter=randomUUID();
-const rooms={protect:{id:randomUUID(),host:randomUUID()},reflect:{id:randomUUID(),host:randomUUID()},team:{id:randomUUID()}};
+const rooms={protect:{id:randomUUID(),host:randomUUID()},reflect:{id:randomUUID(),host:randomUUID()},
+ team:{id:randomUUID()},'team-reflect':{id:randomUUID()},'team-draw':{id:randomUUID()}};
 const fixtureVars=Object.entries({owner,encounter,team_room:rooms.team.id,protect_room:rooms.protect.id,
- reflect_room:rooms.reflect.id,protect_host:rooms.protect.host,reflect_host:rooms.reflect.host})
+ reflect_room:rooms.reflect.id,protect_host:rooms.protect.host,reflect_host:rooms.reflect.host,
+ team_reflect_room:rooms['team-reflect'].id,team_draw_room:rooms['team-draw'].id})
  .flatMap(([key,value])=>['-v',key+'='+value]);
 const sql=value=>value===null?'null':typeof value==='number'?String(value):"'"+value.replaceAll("'","''")+"'";
 const authorize=fromMap
@@ -199,11 +201,24 @@ const arenaTables=new Set([
  'chaotic_lobbies','chaotic_match_turns','chaotic_combat_declarations','chaotic_preview_board',
  'chaotic_preview_loadouts','chaotic_preview_clashes','chaotic_preview_individual_damage',
  'chaotic_preview_hp_wallets','chaotic_preview_hp_events','chaotic_preview_room_locations',
- 'chaotic_preview_mugic_token_wallets','chaotic_preview_duardin_1x1_reactions'
+ 'chaotic_preview_mugic_token_wallets','chaotic_preview_duardin_1x1_reactions',
+ 'chaotic_preview_3x3_contact_intents','chaotic_preview_3x3_attack_projections',
+ 'chaotic_preview_3x3_attack_spends','chaotic_preview_3x3_defense_windows',
+ 'chaotic_preview_3x3_elemental_inspections','chaotic_preview_3x3_private_equipment_checks',
+ 'chaotic_preview_3x3_training_damage_events','chaotic_preview_3x3_training_knockouts',
+ 'chaotic_preview_3x3_training_outcomes'
 ]);
 const arenaMethods={
  chaotic_apply_preview_hp_projection:['p_expected_turn'],
- chaotic_respond_preview_duardin_1x1:['p_expected_turn','p_choice']
+ chaotic_respond_preview_duardin_1x1:['p_expected_turn','p_choice'],
+ chaotic_get_preview_3x3_safe_state:[],
+ chaotic_get_preview_3x3_safe_inspections:[],
+ chaotic_get_preview_3x3_resume_status:[],
+ chaotic_preview_duardin_105_knockouts:[],
+ chaotic_preview_duardin_105_options:['p_expected_turn'],
+ chaotic_preview_duardin_105_choose:['p_expected_turn','p_choice'],
+ chaotic_preview_duardin_105_reflection:['p_expected_turn','p_choice'],
+ chaotic_apply_preview_3x3_training_base_105:['p_expected_turn']
 };
 const signed=actor=>`set request.jwt.claim.sub=${sql(actor)}; set role authenticated;`;
 async function readBody(req){
@@ -216,12 +231,14 @@ function arenaPage(base,actor,room){
  <script src="/cartas.js"></script><script>
  window.fixturePageKey=${JSON.stringify(randomUUID())};
  window.CHAOTIC_DUARDIN_1X1_STAGING=true;
+ window.CHAOTIC_DUARDIN_105_STAGING=true;
  window.ChaoticAuthUser={id:${JSON.stringify(actor)}};
  const call=async(kind,body)=>(await fetch(${JSON.stringify(base)}+'/'+kind,{method:'POST',body:JSON.stringify(body)})).json();
  function from(table){
-  return {select(){return this;},eq(){return this;},order(){return this;},limit(){return this;},
-   maybeSingle(){return call('rows',{table,single:true});},
-   then(ok,fail){return call('rows',{table,single:false}).then(ok,fail);}};
+  let columns;
+  return {select(keys){columns=keys;return this;},eq(){return this;},order(){return this;},limit(){return this;},
+   maybeSingle(){return call('rows',{table,columns,single:true});},
+   then(ok,fail){return call('rows',{table,columns,single:false}).then(ok,fail);}};
  }
  window.ChaoticAuth={getClient:()=>({from,rpc:(method,args)=>call('rpc',{method,args}),
   channel:()=>({on(){return this;},subscribe(){return this;}}),removeChannel(){}})};
@@ -260,10 +277,10 @@ const server=createServer(async(req,res)=>{
    return res.end(journey?pg(`${signed(owner)} select data from public.chaotic_game_nodes
     where user_id=${sql(owner)} and node_path=${node};`)||'null':'null');
   }
-  const arena=/^\/arena\/(protect|reflect)\/(host|guest)(?:\/(rows|rpc))?$/.exec(path);
+  const arena=/^\/arena\/(protect|reflect|team|team-reflect|team-draw)\/(host|guest)(?:\/(rows|rpc))?$/.exec(path);
   if(journey&&arena){
    const [,scenario,side,kind]=arena;
-   const {id,host}=rooms[scenario],actor=side==='host'?host:owner;
+   const {id,host=rooms.protect.host}=rooms[scenario],actor=side==='host'?host:owner;
    if(!kind){
     res.setHeader('Content-Type','text/html; charset=utf-8');
     res.setHeader('Cache-Control','no-store');
@@ -274,18 +291,33 @@ const server=createServer(async(req,res)=>{
    let data;
    if(kind==='rows'){
     const table=body.table;
-    const filter=(table==='chaotic_lobbies'?'id':'lobby_id')+'='+sql(id);
+    const filter=(table==='chaotic_lobbies'?'id':'lobby_id')+'='+sql(id)
+     +(table==='chaotic_preview_3x3_private_equipment_checks'?' and defender_id='+sql(actor):'');
     const rows=arenaTables.has(table)?JSON.parse(pg(
      `${table==='chaotic_preview_duardin_1x1_reactions'?signed(actor):''}
       select coalesce(jsonb_agg(t),'[]') from public.${table} t where ${filter};`
     )):[];
-    data=body.single?rows[0]??null:rows;
+    const projected=body.columns&&body.columns!=='*'?rows.map(row=>
+     Object.fromEntries(body.columns.split(',').map(key=>[key,row[key]]))):rows;
+    data=body.single?projected[0]??null:projected;
    }else{
-    assert.ok(Object.hasOwn(arenaMethods,body.method),body.method);
     assert.equal(body.args.p_lobby_id,id);
-    const args=[sql(id),...arenaMethods[body.method].map(key=>sql(body.args[key]))].join(',');
-    data=JSON.parse(pg(`${signed(actor)} select public.${body.method}(${args});`));
-    arenaCalls.push({scenario,side,method:body.method,choice:body.args.p_choice??null});
+    if(body.method==='chaotic_ping_preview_3x3_player'){
+     data={self_ready:true,peer_ready:true,peer_active:true};
+    }else if(body.method==='chaotic_get_preview_3x3_borrowed_attacks'){
+     data={borrowed_attacks:[]};
+    }else{
+     assert.ok(Object.hasOwn(arenaMethods,body.method),body.method);
+     const args=[sql(id),...arenaMethods[body.method].map(key=>sql(body.args[key]??null))].join(',');
+     const rpc=`public.${body.method}(${args})`;
+     const query=body.method==='chaotic_preview_duardin_105_knockouts'
+      ?`select coalesce(jsonb_agg(k),'[]') from ${rpc} k;`:`select to_jsonb(${rpc});`;
+     data=JSON.parse(pg(`${signed(actor)} ${query}`));
+     if(body.method.startsWith('chaotic_apply_preview')||body.method.startsWith('chaotic_respond_preview')
+       ||body.method==='chaotic_preview_duardin_105_choose'||body.args.p_choice){
+      arenaCalls.push({scenario,side,method:body.method,choice:body.args.p_choice??null});
+     }
+    }
    }
    res.setHeader('Content-Type','application/json');
    return res.end(JSON.stringify({data,error:null}));
@@ -337,7 +369,8 @@ async function waitFor(sessionId,expression){
   if(await evaluate(sessionId,expression))return;
   await delay(75);
  }
- const status=await evaluate(sessionId,`['lobby-notice','lobby-duardin-1x1-status','lobby-hp-summary'].map(id=>document.getElementById(id)?.textContent)`);
+ const status=await evaluate(sessionId,`['lobby-notice','lobby-duardin-1x1-status','lobby-hp-summary',
+  'lobby-3x3-defense-history','lobby-3x3-training-damage-history','lobby-3x3-training-outcome'].map(id=>document.getElementById(id)?.textContent)`);
  throw Error('Timed out waiting for '+expression+': '+JSON.stringify(status));
 }
 async function openArena(sessionId,scenario,side){
@@ -370,6 +403,82 @@ async function playArena(host,guest,scenario,button){
   (select remaining_tokens from public.chaotic_preview_mugic_token_wallets where lobby_id=${roomSql} and actor_id=${sql(owner)});`);
  assert.equal(count,scenario==='protect'?'1|15|1':'1|0|0');
 }
+const choiceButton=label=>`[...document.querySelectorAll('[role="dialog"] button')].find(b=>b.textContent.startsWith(${JSON.stringify(label)}))`;
+const hasText=(id,value)=>`document.getElementById(${JSON.stringify(id)})?.textContent.includes(${JSON.stringify(value)})`;
+const click=(tab,id)=>evaluate(tab,`document.getElementById(${JSON.stringify(id)}).click()`);
+async function playTeam(host,guest,scenario){
+ const againstAlly=scenario==='team';
+ const guard=scenario==='team-reflect';
+ const room=sql(rooms[scenario].id);
+ const defend='lobby-3x3-defense-pass';
+ const damage='lobby-3x3-training-damage';
+ const protect=choiceButton('Proteção');
+ const reflect=choiceButton('Contra-ataque');
+ const pass=choiceButton('Receber o dano normalmente');
+ const dialogText="document.querySelector('[role=dialog]')?.textContent";
+ const mutationCount=arenaCalls.length;
+ await Promise.all([openArena(host,scenario,'host'),openArena(guest,scenario,'guest')]);
+ assert.equal(await evaluate(host,visible(damage)),false);
+ await waitFor(guest,visible(defend));
+ await click(guest,defend);
+ await waitFor(guest,dialogText+".includes('Dano: 5 · Alvo c"+(againstAlly?5:4)+"')");
+ assert.equal(await evaluate(guest,'Boolean('+reflect+')'),!againstAlly);
+ await openArena(guest,scenario,'guest');
+ await waitFor(guest,visible(defend));
+ assert.equal(arenaCalls.length,mutationCount);
+ await click(guest,defend);
+ const firstChoice=againstAlly?protect:reflect;
+ await waitFor(guest,'Boolean('+firstChoice+')');
+ await evaluate(guest,firstChoice+'.click()');
+ await waitFor(guest,hasText('lobby-notice','Reação Duardin reservada'));
+ await openArena(host,scenario,'host');
+ await waitFor(host,visible(damage));
+ assert.equal(pg(`select min(remaining_tokens),max(remaining_tokens) from public.chaotic_preview_3x3_allies
+  where lobby_id=${room} and position=4;`),'2|2');
+ await click(host,damage);
+ if(!againstAlly){
+  await waitFor(host,dialogText+".includes('dano refletido')");
+  assert.equal(await evaluate(host,dialogText+".includes('Dano: 10 · Alvo c4')"),true);
+  assert.equal(await evaluate(host,'Boolean('+reflect+')'),false);
+  await openArena(host,scenario,'host');
+  await waitFor(host,visible(damage));
+  await click(host,damage);
+  const response=guard?protect:pass;
+  await waitFor(host,'Boolean('+response+')');
+  await evaluate(host,response+'.click()');
+ }
+ const damageHistory=hasText('lobby-3x3-training-damage-history',againstAlly?'15 → 15':'5 → 0');
+ await waitFor(host,againstAlly?damageHistory:damageHistory+'||'+hasText('lobby-3x3-training-outcome','RESULTADO SOMENTE'));
+ assert.equal(pg(`select hp_before,hp_after,duardin_prevented_damage from public.chaotic_preview_3x3_training_damage_events
+  where lobby_id=${room};`),againstAlly?'15|15|5':'5|0|0');
+ assert.equal(pg(`select count(*),coalesce(sum(prevented_damage),0),coalesce(sum(hp_after),0)
+  from chaotic_internal.duardin_105_reflections where lobby_id=${room};`),
+  againstAlly?'0|0|0':guard?'1|10|10':'1|0|0');
+ assert.equal(pg(`select string_agg(remaining_tokens::text,',' order by actor_id=${sql(owner)})
+  from public.chaotic_preview_3x3_allies where lobby_id=${room} and position=4;`),
+  againstAlly?'2,1':guard?'1,0':'2,0');
+ assert.equal(pg(`select count(*) from chaotic_internal.duardin_105_intents i
+  join chaotic_internal.duardin_capture_receipts c on c.owner_id=i.defender_id
+   and i.leader_instance='duardin-'||c.instance_id
+  where i.lobby_id=${room} and i.state='settled' and c.capture_id=${sql(encounter)};`),'1');
+ await Promise.all([openArena(host,scenario,'host'),openArena(guest,scenario,'guest')]);
+ const hostResult=againstAlly?hasText('lobby-3x3-training-damage-history','Duardin protegeu c5'):
+  hasText('lobby-3x3-training-outcome',guard?'Sua equipe deixou':'Empate.');
+ const guestResult=againstAlly?hostResult:hasText('lobby-3x3-training-outcome',guard?'Equipe adversária deixou':'Empate.');
+ await Promise.all([waitFor(host,hostResult),waitFor(guest,guestResult)]);
+ if(againstAlly){
+  for(const tab of [host,guest]){
+   assert.equal(await evaluate(tab,hasText('lobby-3x3-defense-history','Proteção aplicada.')),true);
+  }
+ }else{
+  assert.equal(await evaluate(host,hasText('lobby-3x3-knockout-history','reflexão de Duardin')),!guard);
+ }
+ assert.deepEqual(arenaCalls.slice(mutationCount).map(x=>[x.side,x.method,x.choice]),[
+  ['guest','chaotic_preview_duardin_105_choose',againstAlly?'duardin_proteger':'duardin_refletir'],
+  ...(!againstAlly?[['host','chaotic_preview_duardin_105_reflection',guard?'duardin_proteger':'pass']]:[]),
+  ['host','chaotic_apply_preview_3x3_training_base_105',null]
+ ]);
+}
 let fixtureDir;
 try {
  const sessionId=await newTab();
@@ -388,7 +497,7 @@ try {
  assert.equal(pg(`select count(*) from chaotic_internal.duardin_capture_receipts where owner_id='${owner}' and claimed_at is not null`),'1');
  if(journey){
   fixtureDir=docker('exec',container,'mktemp','-d');
-  for(const name of ['duardin-journey.fixture.sql','duardin-1x1-viper.test.sql']){
+  for(const name of ['duardin-journey.fixture.sql','duardin-journey-3x3.fixture.sql','duardin-1x1-viper.test.sql']){
    docker('cp',new URL(name,import.meta.url).pathname,container+':'+fixtureDir+'/'+name);
   }
   pg('',...fixtureVars,'-f',fixtureDir+'/duardin-journey.fixture.sql');
@@ -403,6 +512,8 @@ try {
   ]);
   console.log('PASS: the radar capture entered both native formats from decks saved in Chromium.');
   console.log('PASS: both 1x1 sessions recovered optional protection and the draw from lethal reflected damage without replaying mutations.');
+  for(const scenario of ['team','team-reflect','team-draw'])await playTeam(host,sessionId,scenario);
+  console.log('PASS: the same captured Duardin protected an ally and reflected a lethal 3x3 hit. Both browsers restored the guarded reflection and the draw without replay.');
  }
  if(discardFromAlbum){
   assert.equal(pg(`select count(*) from chaotic_internal.duardin_capture_receipts where owner_id='${owner}' and discarded_at is not null`),'1');
@@ -422,7 +533,8 @@ try {
   server.close();
   try{
    if(journey)pg(`begin;
-    delete from public.chaotic_lobbies where id in (:'protect_room',:'reflect_room',:'team_room');
+    delete from public.chaotic_preview_3x3_attack_spends where lobby_id in (:'team_room',:'team_reflect_room',:'team_draw_room');
+    delete from public.chaotic_lobbies where id in (:'protect_room',:'reflect_room',:'team_room',:'team_reflect_room',:'team_draw_room');
     delete from auth.users where id in (:'owner',:'protect_host',:'reflect_host');
     commit;`,...fixtureVars);
    else pg(`delete from auth.users where id='${owner}';`);
