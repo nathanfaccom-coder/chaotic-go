@@ -1371,6 +1371,47 @@ window.modoAlvo = null; // Guarda o que você está mirando
 
 window.conjuradorMugicAtual = null; // Guarda quem vai lançar a magia
 
+let explosoesLocaisEmAndamento = 0;
+
+function temBombaRevelada(criatura) {
+    return criatura?.equipamentoRevelado && criatura.equipamento?.nome === 'Bomba de Fogo';
+}
+
+async function aplicarExplosaoBomba(fullId) {
+    const alvo = obterCriaturaNoSlot(fullId);
+    const local = !window.salaBatalhaAtual || window.salaBatalhaAtual === 'sala_simulada';
+    if (!alvo || (local && (alvo.morrendo || alvo.hpAtual <= 0))) {
+        window.checarFimDeJogo?.();
+        return;
+    }
+
+    if (local) explosoesLocaisEmAndamento++;
+    let nocauteou = false;
+    try {
+        const resposta = window.resolverReacaoDanoLocal(fullId, 25, 'equipment');
+        const dano = resposta ? (await resposta).incomingDamage : 25;
+        if (obterCriaturaNoSlot(fullId) !== alvo || (local && (alvo.morrendo || alvo.hpAtual <= 0))) return;
+
+        alvo.hpAtual = Math.max(0, alvo.hpAtual - dano);
+        window.mostrarMensagemScanner(`💥 KABOOM! A Bomba de Fogo explodiu em ${alvo.nome}, causando ${dano} de dano!`);
+        if (!local) window.enviarAcaoRede({ tipo: 'dano', alvo: fullId, valor: dano });
+
+        const elAlvo = document.getElementById(fullId);
+        if (elAlvo) {
+            elAlvo.style.animation = 'shake 0.5s';
+            setTimeout(() => { elAlvo.style.animation = ''; }, 500);
+        }
+        atualizarTelaBatalha();
+
+        nocauteou = alvo.hpAtual === 0;
+        if (nocauteou) setTimeout(() => {
+            if (obterCriaturaNoSlot(fullId) === alvo) window.encerrarCombateMorte(fullId);
+        }, 1000);
+    } finally {
+        if (local) explosoesLocaisEmAndamento--;
+        if (!nocauteou && (local || obterCriaturaNoSlot(fullId) === alvo)) window.checarFimDeJogo?.();
+    }
+}
 
 
 window.lidarComCliqueTabuleiro = async function(fullId) {
@@ -1379,40 +1420,26 @@ window.lidarComCliqueTabuleiro = async function(fullId) {
     if (window.modoAlvo) {
 
         let alvo = obterCriaturaNoSlot(fullId);
-        if (!alvo) { window.modoAlvo = null; window.retomarCronometro(); window.mostrarMensagemScanner("Mira desativada."); return; }
+        if (!alvo) {
+            const cancelouBombaLocal = window.modoAlvo.tipo === 'bomba_fogo'
+                && (!window.salaBatalhaAtual || window.salaBatalhaAtual === 'sala_simulada');
+            window.modoAlvo = null;
+            window.retomarCronometro();
+            window.mostrarMensagemScanner("Mira desativada.");
+            if (cancelouBombaLocal) window.checarFimDeJogo?.();
+            return;
+        }
         // ==========================================
         // 💣 INTERCEPTADOR DA BOMBA DE FOGO
         // ==========================================
         if (window.modoAlvo.tipo === 'bomba_fogo') {
-            window.modoAlvo = null; // Desliga a mira
-            
-            let danoBomba = 25;
-            const respostaBomba = window.resolverReacaoDanoLocal(fullId,danoBomba,"equipment");
-            if (respostaBomba) danoBomba = (await respostaBomba).incomingDamage;
-            if (obterCriaturaNoSlot(fullId) !== alvo) return;
-            alvo.hpAtual -= danoBomba;
-            if (alvo.hpAtual < 0) alvo.hpAtual = 0;
-
-            window.mostrarMensagemScanner(`💥 KABOOM! A Bomba de Fogo explodiu em ${alvo.nome}, causando ${danoBomba} de dano!`);
-            
-            // O truque de Arquitetura: Reutilizamos a rede de "Dano" normal para o oponente processar o impacto sozinho!
-            if (window.salaBatalhaAtual && window.salaBatalhaAtual !== "sala_simulada") {
-                window.enviarAcaoRede({ tipo: 'dano', alvo: fullId, valor: danoBomba }); 
+            if ((!window.salaBatalhaAtual || window.salaBatalhaAtual === 'sala_simulada') && (alvo.morrendo || alvo.hpAtual <= 0)) {
+                window.mostrarMensagemScanner('Escolha um campeão vivo para a Bomba de Fogo.');
+                return;
             }
-
-            let elAlvo = document.getElementById(fullId);
-            if(elAlvo) {
-                elAlvo.style.animation = "shake 0.5s";
-                setTimeout(() => { elAlvo.style.animation = ""; }, 500);
-            }
-
-            atualizarTelaBatalha();
-            
-           // Depois que o dano for causado, checamos se matou alguém e liberamos o jogo para continuar!
-            if (alvo.hpAtual === 0) setTimeout(() => window.encerrarCombateMorte(fullId), 1000);
-            else if (typeof window.checarFimDeJogo === 'function') window.checarFimDeJogo();
-            
-            return; 
+            window.modoAlvo = null;
+            await aplicarExplosaoBomba(fullId);
+            return;
         }
 
         // ==========================================
@@ -3161,11 +3188,8 @@ window.encerrarCombateMorte = function(idMorto) {
     if(!morto || morto.morrendo) return; 
     morto.morrendo = true;
 
-    // 🔥 DETETIVE DE BOMBA: Verifica se ele morreu com a bomba nas mãos!
-    let donoBombaMortal = null;
-    if (morto.equipamento && morto.equipamentoRevelado && morto.equipamento.nome === "Bomba de Fogo") {
-        donoBombaMortal = morto.dono; // Salva de quem é a bomba para dar o direito de mira!
-    }
+    const donoBombaMortal = temBombaRevelada(morto) ? morto.dono : null;
+    const combatentes = [window.estadoCombate?.atacante, window.estadoCombate?.defensor].filter(Boolean);
 
     window.mostrarMensagemScanner(`💀 ${morto.nome} FOI DESTRUÍDO! O tabuleiro será redefinido.`);
     
@@ -3182,7 +3206,8 @@ window.encerrarCombateMorte = function(idMorto) {
         if (morto.equipamento) arrayCemiterio.push(morto.equipamento.nome);
     }
 
-    window.animarExplosaoCodigo(idMorto, () => {
+    window.animarExplosaoCodigo(idMorto, async () => {
+        if (obterCriaturaNoSlot(idMorto) !== morto) return;
         setarCriaturaNoSlot(idMorto, null);
         let estavamosEmCombateReal = window.estadoCombate && window.estadoCombate.ativo;
 
@@ -3224,12 +3249,31 @@ window.encerrarCombateMorte = function(idMorto) {
         atualizarTelaBatalha();
         if (typeof window.atualizarSeusContadoresDeAtaque === 'function') window.atualizarSeusContadoresDeAtaque();
 
-        if (donoBombaMortal === 'jogador') {
+        const local = !window.salaBatalhaAtual || window.salaBatalhaAtual === 'sala_simulada';
+        const haAlvoVivo = local && [...Object.values(campoJogador), ...Object.values(window.campoOponente || {})]
+            .some(criatura => criatura?.hpAtual > 0 && !criatura.morrendo);
+        if (donoBombaMortal === 'jogador' && (!local || haAlvoVivo)) {
             window.modoAlvo = { tipo: 'bomba_fogo', origem: idMorto };
             window.atualizarInterfaceMira("A Bomba de Fogo vai explodir! Clique em QUALQUER criatura para causar 25 de dano.");
             return; 
         } else if (donoBombaMortal === 'oponente') {
-            window.mostrarMensagemScanner("💣 Oponente está mirando a Bomba de Fogo...");
+            if (local) {
+                const vivos = [
+                    ...combatentes,
+                    ...Object.keys(campoJogador).map(slot => 'jog-' + slot),
+                    ...Object.keys(window.campoOponente || {}).map(slot => 'op-' + slot)
+                ].filter(id => {
+                    const criatura = obterCriaturaNoSlot(id);
+                    return criatura?.hpAtual > 0 && !criatura.morrendo;
+                });
+                const alvo = vivos.find(id => obterCriaturaNoSlot(id).dono === 'jogador') || vivos[0];
+                if (alvo) {
+                    await aplicarExplosaoBomba(alvo);
+                    return;
+                }
+            } else {
+                window.mostrarMensagemScanner("💣 Oponente está mirando a Bomba de Fogo...");
+            }
         }
 
         if (typeof window.checarFimDeJogo === 'function') window.checarFimDeJogo();
@@ -5587,6 +5631,11 @@ window.animarExplosaoCodigo = function(idElemento, callback) {
 window.checarFimDeJogo = function() {
     // 🔥 JUNTA A MESA INTEIRA PRIMEIRO (Para não confundir de quem é a cadeira)
     let todasNaMesa = [...Object.values(campoJogador), ...(window.campoOponente ? Object.values(window.campoOponente) : [])];
+
+    if ((!window.salaBatalhaAtual || window.salaBatalhaAtual === 'sala_simulada') && (
+        explosoesLocaisEmAndamento > 0 || window.modoAlvo?.tipo === 'bomba_fogo'
+        || todasNaMesa.some(criatura => criatura?.hpAtual <= 0 && temBombaRevelada(criatura))
+    )) return;
     
     // 🔥 FILTRO DE DONO: Conta os vivos pela tag "dono", não importa onde estejam pisando!
     let vivasJogador = todasNaMesa.filter(c => c && c.hpAtual > 0 && c.dono === 'jogador').length;
