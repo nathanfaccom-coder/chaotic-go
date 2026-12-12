@@ -6,7 +6,8 @@ create function pg_temp.prepare_borrowed_vento_on_revealed_bomb(
  r uuid,h uuid,g uuid,attacker_hp integer default 25,
  bomb_hp integer default 5,guest_last boolean default true,choice text default 'pass',
  equipment text default 'gear-205',host_leader_slot integer default null,
- reveal_bomb boolean default true,arm_borrower boolean default false,host_last boolean default null
+ reveal_bomb boolean default true,arm_borrower boolean default false,host_last boolean default null,
+ hold_defense boolean default false
 ) returns uuid language plpgsql as $setup$
 declare loan uuid:=gen_random_uuid();
 begin
@@ -19,7 +20,7 @@ begin
    source_energy=>attacker_hp,terminal=>guest_last,other_team_terminal=>coalesce(host_last,host_leader_slot is null),
    host_leader_slot=>host_leader_slot);
   perform public.chaotic_inspect_preview_3x3_private_defender_equipment(r,1);
-  perform public.chaotic_pass_preview_3x3_defense(r,1);
+  perform pg_temp.decline_viper_if_offered(r,1);
   perform set_config('request.jwt.claim.sub',h::text,true);
   perform public.chaotic_apply_preview_3x3_training_fallen_allies(r,1);
  end if;
@@ -69,6 +70,7 @@ begin
  perform public.chaotic_prepare_preview_3x3_borrowed_105(r,loan,3);
  perform public.chaotic_open_preview_3x3_borrowed_105_priority(r,3);
  perform set_config('request.jwt.claim.sub',g::text,true);
+ if hold_defense then return loan;end if;
  if choice is null then
   perform public.chaotic_pass_preview_3x3_borrowed_105_priority(r,3);
  else
@@ -99,7 +101,7 @@ end;
 $red$;
 \else
 \if :{?bomb_borrowed_concurrency}
-select pg_temp.prepare_borrowed_vento_on_revealed_bomb(:'lobby',:'host',:'guest');
+select pg_temp.prepare_borrowed_vento_on_revealed_bomb(:'lobby',:'host',:'guest',hold_defense=>true);
 commit;
 \else
 do $terminal$
@@ -200,7 +202,10 @@ declare r uuid; h uuid; g uuid; loan uuid; s record;
 begin
  for s in select * from (values ('another-205',true),(null,true),('gear-205',false)) v(equipment,revealed) loop
   r:=gen_random_uuid();h:=gen_random_uuid();g:=gen_random_uuid();
-  loan:=pg_temp.prepare_borrowed_vento_on_revealed_bomb(r,h,g,equipment=>s.equipment,reveal_bomb=>s.revealed,choice=>null);
+  loan:=pg_temp.prepare_borrowed_vento_on_revealed_bomb(r,h,g,equipment=>s.equipment,reveal_bomb=>s.revealed,hold_defense=>true);
+  update public.chaotic_preview_3x3_allies set remaining_tokens=0 where lobby_id=r and actor_id=g;
+  perform public.chaotic_pass_preview_3x3_borrowed_105_priority(r,3);
+  perform set_config('request.jwt.claim.sub',h::text,true);
   perform pg_temp.expect_3x3_bomb_error(format(
    'select public.chaotic_settle_preview_3x3_duardin_borrowed_105_base(%L,3)',r),'Equipamento ainda precisa');
   if s.equipment is null then

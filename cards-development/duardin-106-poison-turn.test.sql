@@ -12,7 +12,11 @@ begin
   leader_tokens=>tokens,defender_has_duardin=>leader,defender_terminal=>other_defeated,
   defender_visible=>face_up,p_catalog_id=>'106');
  perform set_config('request.jwt.claim.sub',g::text,true);
- perform public.chaotic_pass_preview_3x3_defense(r,1);
+ if public.chaotic_preview_duardin_fallen_allies_protection(r,1)->>'status'='awaiting_choice' then
+  perform public.chaotic_preview_duardin_fallen_allies_protection(r,1,'pass');
+ else
+  perform public.chaotic_pass_preview_3x3_defense(r,1);
+ end if;
  perform set_config('request.jwt.claim.sub',h::text,true);
  perform public.chaotic_apply_preview_3x3_training_fallen_allies(r,1);
  perform public.chaotic_pass_turn(r,1);
@@ -238,7 +242,7 @@ begin
   lobby_id,turn_no,attacker_id,defender_id,defender_slot,defender_creature_instance_id,source_deck_slot,equipment_status
  ) values(r,7,h,g,5,'G5',1,'no_equipment_in_slot');
  perform set_config('request.jwt.claim.sub',g::text,true);
- perform public.chaotic_pass_preview_3x3_defense(r,7);
+ perform public.chaotic_preview_duardin_fallen_allies_protection(r,7,'pass');
  perform set_config('request.jwt.claim.sub',h::text,true);
  perform public.chaotic_apply_preview_3x3_training_fallen_allies(r,7);
  perform public.chaotic_pass_turn(r,7);

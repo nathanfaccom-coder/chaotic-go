@@ -73,6 +73,9 @@ with native_functions(signature, expected) as (
  select 'chaotic_internal.guard_duardin_owned_defense_choice()', 'absent',
   case when to_regprocedure('chaotic_internal.guard_duardin_owned_defense_choice()') is null then 'absent' else 'present' end
  union all
+ select 'chaotic_internal.guard_duardin_borrowed_defense_choice()', 'absent',
+  case when to_regprocedure('chaotic_internal.guard_duardin_borrowed_defense_choice()') is null then 'absent' else 'present' end
+ union all
  select 'authenticated SELECT on public.chaotic_match_turns', 'true',
   has_table_privilege(to_regrole('authenticated'),to_regclass('public.chaotic_match_turns'),'SELECT')::text
  union all

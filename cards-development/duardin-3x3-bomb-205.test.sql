@@ -155,7 +155,9 @@ begin
     where lobby_id=r and actor_id=g and position=4;
    when 'attacker' then perform set_config('request.jwt.claim.sub',h::text,true);
    when 'outsider' then perform set_config('request.jwt.claim.sub',gen_random_uuid()::text,true);
-   when 'closed-window' then perform public.chaotic_pass_preview_3x3_defense(r,1);
+   when 'closed-window' then
+    perform public.chaotic_inspect_preview_3x3_private_defender_equipment(r,1);
+    perform public.chaotic_pass_preview_3x3_defense(r,1);
    else null;
   end case;
   command:=format('select public.chaotic_reserve_preview_3x3_bomb_205(%L,%s,%L)',r,

@@ -313,6 +313,7 @@ SQL
 fi
 
 if [[ "$mode" == borrowed ]]; then
+  race "$guest" "select public.chaotic_preview_duardin_borrowed_105_protection('$lobby',3,'pass');" '"choice": "pass"'
   race "$host" "select public.chaotic_settle_preview_3x3_duardin_borrowed_105_base('$lobby',3);" '"borrowed_card_returned": true'
   "${pg[@]}" -c "set request.jwt.claim.sub='$guest'; set role authenticated; select public.chaotic_target_preview_3x3_bomb_205('$lobby',3,'$host',4,1);" >/dev/null
   race "$host" "select public.chaotic_respond_preview_3x3_bomb_205('$lobby',3,1,'pass');" '"draw": true'
@@ -325,11 +326,13 @@ select
  (select count(*) from chaotic_internal.duardin_3x3_bomb_205_pending where lobby_id=:'lobby' and borrowed_custody_id is not null and hp_after=0),
  (select count(*) from public.chaotic_preview_3x3_training_outcomes where lobby_id=:'lobby' and winner_id is null),
  (select count(*) from public.chaotic_preview_3x3_training_damage_events where lobby_id=:'lobby' and turn_no=3),
- (select spent_points from public.chaotic_preview_3x3_attack_wallets where lobby_id=:'lobby' and actor_id=:'host');
+ (select spent_points from public.chaotic_preview_3x3_attack_wallets where lobby_id=:'lobby' and actor_id=:'host'),
+ (select count(*) from chaotic_internal.duardin_borrowed_105_reactions where lobby_id=:'lobby' and turn_no=3 and choice='pass' and settled),
+ (select remaining_tokens from public.chaotic_preview_3x3_allies where lobby_id=:'lobby' and actor_id=:'guest' and position=4);
 SQL
 )
-  test "$state" = '1|1|1|1|1|0|4'
-  echo 'PASS: concurrent borrowed 105 and Bomb responses returned identical receipts with one payment, return, knockout, blast and draw.'
+  test "$state" = '1|1|1|1|1|0|4|1|2'
+  echo 'PASS: concurrent borrowed 105 decline, settlement and Bomb returned identical receipts with one payment, return, knockout, blast and draw.'
   exit
 fi
 
@@ -411,6 +414,7 @@ SQL
 fi
 
 if [[ "$mode" == viper ]]; then
+  race "$guest" "select public.chaotic_preview_duardin_fallen_allies_protection('$lobby',1,'pass');" '"choice": "pass"'
   race "$host" "select row_to_json(public.chaotic_apply_preview_3x3_training_fallen_allies('$lobby',1));" '"hp_before":10'
   race "$guest" "select public.chaotic_target_preview_3x3_bomb_205('$lobby',1,'$host',5);" '"status": "target_selected"'
   state=$("${pg[@]}" -v lobby="$lobby" -v host="$host" -v guest="$guest" <<'SQL'
@@ -421,11 +425,13 @@ select
  (select spent_points from public.chaotic_preview_3x3_attack_wallets where lobby_id=:'lobby' and actor_id=:'host'),
  (select hp_remaining from public.chaotic_preview_3x3_hp_wallets where lobby_id=:'lobby' and actor_id=:'guest' and position=4),
  (select count(*) from chaotic_internal.duardin_3x3_bomb_205_pending where lobby_id=:'lobby' and target_id=:'host' and target_slot=5),
- (select count(*) from public.chaotic_preview_3x3_training_outcomes where lobby_id=:'lobby');
+ (select count(*) from public.chaotic_preview_3x3_training_outcomes where lobby_id=:'lobby'),
+ (select count(*) from chaotic_internal.duardin_fallen_allies_intents where lobby_id=:'lobby' and turn_no=1 and choice='pass' and settled),
+ (select remaining_tokens from public.chaotic_preview_3x3_allies where lobby_id=:'lobby' and actor_id=:'guest' and position=4);
 SQL
 )
-  test "$state" = '1|1|1|3|0|1|0'
-  echo 'PASS: concurrent Viper settlement and Bomb targeting returned identical receipts with one bonus, one knockout and one target.'
+  test "$state" = '1|1|1|3|0|1|0|1|2'
+  echo 'PASS: concurrent Viper decline, settlement and Bomb targeting returned identical receipts with one bonus, one knockout and one target.'
   exit
 fi
 

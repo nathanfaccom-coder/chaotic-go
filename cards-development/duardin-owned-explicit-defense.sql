@@ -11,7 +11,7 @@ as $fn$
   when p_attack_id='107' then public.chaotic_preview_duardin_107_protection(p_lobby_id,p_turn_no,p_choice)
   when p_attack_id='110' then public.chaotic_preview_duardin_110_protection(p_lobby_id,p_turn_no,p_choice)
   when p_attack_id in ('111','112') then public.chaotic_preview_duardin_attack_lock_protection(p_lobby_id,p_turn_no,p_choice)
-  when p_attack_id in ('113','114') then public.chaotic_preview_duardin_fallen_allies_protection(p_lobby_id,p_turn_no,p_choice)
+  when p_attack_id in ('106','113','114') then public.chaotic_preview_duardin_fallen_allies_protection(p_lobby_id,p_turn_no,p_choice)
  end;
 $fn$;
 revoke all on function chaotic_internal.duardin_owned_defense_response(uuid,integer,text,text) from public,anon,authenticated,service_role;
@@ -26,7 +26,7 @@ begin
  select s.catalog_attack_id into attack_id from public.chaotic_preview_3x3_attack_spends s
  where s.lobby_id=old.lobby_id and s.turn_no=old.turn_no and s.actor_id=old.attacker_id
   and s.attack_instance_id=old.attack_instance_id;
- if attack_id is null or attack_id not in ('101','104','107','110','111','112','113','114') then
+ if attack_id is null or attack_id not in ('101','104','106','107','110','111','112','113','114') then
   return new;
  end if;
 
@@ -35,7 +35,8 @@ begin
   where g.lobby_id=old.lobby_id and g.turn_no=old.turn_no and g.defender_id=old.defender_id
    and g.defender_slot=old.defender_slot
    and not ((g.equipment_status='no_equipment_in_slot' and g.equipment_instance_id is null)
-    or chaotic_internal.vento_105_has_revealed_bomb(g))) then
+    or case when attack_id='106' then coalesce(chaotic_internal.duardin_3x3_bomb_205_verified(g,old,attack_id),false)
+            else chaotic_internal.vento_105_has_revealed_bomb(g) end)) then
   return new;
  end if;
 

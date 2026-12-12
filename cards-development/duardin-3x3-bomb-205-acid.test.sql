@@ -26,7 +26,7 @@ begin
    source_energy=>host_initial,terminal=>guest_last,other_team_terminal=>host_last,host_leader_slot=>host_leader_slot,
    target_creature=>target_creature,host_fallen=>host_fallen,host_creature=>host_creature);
   perform public.chaotic_inspect_preview_3x3_private_defender_equipment(r,1);
-  perform public.chaotic_pass_preview_3x3_defense(r,1);
+  perform pg_temp.decline_viper_if_offered(r,1);
   perform set_config('request.jwt.claim.sub',h::text,true);
  end if;
  perform public.chaotic_apply_preview_3x3_training_fallen_allies(r,1);
