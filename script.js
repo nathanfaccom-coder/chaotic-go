@@ -446,6 +446,7 @@ function voltarAoRadar() {
         document.getElementById("painel-viagem").style.display = "none";
         document.getElementById("tela-mapa").style.display = "flex";
         document.getElementById("painel-botoes-fisicos").style.display = "flex";
+        void atualizarMarcadoresDuardin();
         
         // Em vez de gerar um novo no mesmo lugar (como antes), apenas deixamos o mapa ativo
         // O motor de spawn passivo cuidará de gerar novos quando o jogador andar
@@ -483,7 +484,14 @@ async function iniciarMinigameDuardin(monstro) {
     const captura = {id: monstro.duardinEncounterId, alvos: [], quadro: -1};
     capturaDuardin = captura;
     try {
-        const desafio = await rpcCapturaDuardin('chaotic_begin_duardin_scanner', {p_encounter_id: captura.id});
+        const args = {p_encounter_id: captura.id};
+        const method = monstro.duardinMapEncounter ? 'chaotic_begin_duardin_map_encounter' : 'chaotic_begin_duardin_scanner';
+        if (monstro.duardinMapEncounter) {
+            const posicao = marcadorJogador?.getLatLng();
+            args.p_player_latitude = posicao?.lat ?? null;
+            args.p_player_longitude = posicao?.lng ?? null;
+        }
+        const desafio = await rpcCapturaDuardin(method, args);
         if (capturaDuardin !== captura) return;
         mostrarCenaScanner(monstro);
         if (desafio.status !== 'active') {
@@ -689,6 +697,7 @@ function finalizarMinigame(vitoria) {
         setTimeout(() => {
             document.getElementById("tela-minigame").style.display = "none";
             document.getElementById("tela-mapa").style.display = "flex";
+            if (monstroAtual?.id === 17) void atualizarMarcadoresDuardin();
         }, 2000);
     }
 }
@@ -698,6 +707,8 @@ function finalizarMinigame(vitoria) {
 // ==========================================
 
 let marcadoresMonstros = [];
+const marcadoresDuardin = new Map();
+let consultandoMarcadoresDuardin = false;
 let ultimaLatSpawn = 0;
 let ultimaLonSpawn = 0;
 
@@ -711,6 +722,34 @@ function calcularDistancia(lat1, lon1, lat2, lon2) {
     const a = Math.sin(dp/2) * Math.sin(dp/2) + Math.cos(p1) * Math.cos(p2) * Math.sin(dl/2) * Math.sin(dl/2);
     const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
     return R * c; // Retorna em metros
+}
+
+async function atualizarMarcadoresDuardin() {
+    if (window.CHAOTIC_DUARDIN_CAPTURE_STAGING !== true || !mapaScanner || consultandoMarcadoresDuardin) return;
+    consultandoMarcadoresDuardin = true;
+    try {
+        const encontros = await rpcCapturaDuardin('chaotic_list_duardin_map_encounters', {});
+        const disponiveis = new Set(encontros.map(encontro => encontro.encounter_id));
+        for (const [id, marcador] of marcadoresDuardin) {
+            if (disponiveis.has(id)) continue;
+            mapaScanner.removeLayer(marcador);
+            marcadoresDuardin.delete(id);
+        }
+
+        const duardin = MONSTROS.find(monstro => monstro.id === 17);
+        for (const {encounter_id, latitude, longitude} of encontros) {
+            if (marcadoresDuardin.has(encounter_id)) continue;
+            const icon = L.icon({iconUrl: duardin.iconeMapa, iconSize: [45, 45], iconAnchor: [22, 22]});
+            const marcador = L.marker([latitude, longitude], {icon, title: duardin.nome, alt: duardin.nome})
+                .addTo(mapaScanner);
+            marcador.on('click', () => iniciarMinigame({...duardin, duardinEncounterId: encounter_id, duardinMapEncounter: true}));
+            marcadoresDuardin.set(encounter_id, marcador);
+        }
+    } catch (error) {
+        console.error('Encontros de Duardin:', error);
+    } finally {
+        consultandoMarcadoresDuardin = false;
+    }
 }
 
 function criarMarcadorMonstro(latM, lonM, sorteado, ehPassivo = false) {
@@ -1167,6 +1206,7 @@ window.iniciarGPS = function() {
     document.getElementById("meu-mapa").style.display = "none";
 
     let tempoUltimoSpawn = Date.now();
+    let proximaConsultaDuardin = 0;
     seguirJogador = true; // Ao abrir o mapa, ele foca em você
 
     // Pede permissão para usar o Giroscópio (Obrigatório para segurança dos iPhones novos)
@@ -1295,6 +1335,10 @@ spawnMonstrosNaArea(lat, lon, false);
                 ultimaLonSpawn = lon;
                 tempoUltimoSpawn = Date.now();
             }
+        }
+        if (document.getElementById("tela-mapa").style.display === "flex" && Date.now() >= proximaConsultaDuardin) {
+            proximaConsultaDuardin = Date.now() + 15000;
+            void atualizarMarcadoresDuardin();
         }
     }, (err) => {
         console.error("Erro no GPS: ", err);

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
-if [[ $# -ne 2 || "$(docker inspect --format '{{.HostConfig.NetworkMode}}' "$1")" != none ]]; then
-  echo "Usage: bash $0 POSTGRES_CONTAINER_WITHOUT_NETWORK TEST_DATABASE" >&2
+if [[ $# -lt 2 || $# -gt 3 || "${3:-map}" != map || "$(docker inspect --format '{{.HostConfig.NetworkMode}}' "$1")" != none ]]; then
+  echo "Usage: bash $0 POSTGRES_CONTAINER_WITHOUT_NETWORK TEST_DATABASE [map]" >&2
   exit 2
 fi
 pg=(docker exec -i "$1" psql -X -qAt -U postgres -d "$2" -v ON_ERROR_STOP=1)
@@ -66,3 +66,24 @@ SQL
 )
 test "$state" = '1|1|0'
 echo 'PASS: concurrent fourth hits returned one winning receipt and issued one unpublished DNA card.'
+
+if [[ "${3:-}" == map ]]; then
+  marker=$("${pg[@]}" -c 'select gen_random_uuid()')
+  "${pg[@]}" -c "set role service_role;
+    select public.chaotic_allow_duardin_map_encounter('$marker','$owner',now()+interval '1 hour',0,0);" >/dev/null
+  attempt="select public.chaotic_begin_duardin_map_encounter('$marker',0,0)-'server_time';"
+  "${pg[@]}" -c "set application_name='$first'; begin; $authenticate $attempt select pg_sleep(3); commit;" >"$receipts/first" &
+  first_pid=$!
+  wait_for_session "$first" "wait_event='PgSleep'"
+  "${pg[@]}" -c "set application_name='$second'; $authenticate $attempt" >"$receipts/second" &
+  second_pid=$!
+  wait_for_session "$second" "wait_event_type='Lock'"
+  wait "$first_pid"
+  wait "$second_pid"
+  first_pid=
+  second_pid=
+  snapshot=$(head -n 1 "$receipts/first")
+  [[ "$snapshot" == *'"status": "active"'* ]]
+  test "$snapshot" = "$(cat "$receipts/second")"
+  echo 'PASS: concurrent radar openings started one scanner and returned the same schedule and deadline.'
+fi

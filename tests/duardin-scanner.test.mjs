@@ -7,7 +7,7 @@ const source=readFileSync(new URL('../script.js',import.meta.url),'utf8');
 const block=(from,to)=>source.slice(source.indexOf(from),source.indexOf(to,source.indexOf(from)+from.length));
 const dnaSource=block('function gerarDNA(', 'window.abrirDetalheCarta');
 const buttons=block('document.getElementById("btn-acao-dir").onclick', 'window.cancelarExclusao');
-const scannerSource=block('function mostrarCenaScanner(', 'let marcadoresMonstros');
+const scannerSource=block('function mostrarCenaScanner(', 'function criarMarcadorMonstro(');
 const encounter='6ba64adb-36d1-447f-badc-32bd2e6ee703';
 const monster={id:17,nome:'Duardin',tribo:'Azul',cartaBlank:'duardin.png',disponivelCaptura:false,duardinEncounterId:encounter};
 const previous={id:50,nome:'Johnes'};
@@ -45,7 +45,7 @@ function fixture({enabled=true,status='active',beginDelay=0}={}){
    throw new Error('Unexpected scanner RPC: '+method);
   }})}};
  const context={window,document,MONSTROS:[monster,{id:1,statsMax:{coragem:90,poder:55,sabedoria:70,velocidade:40,energia:70}}],
-  CENARIOS:{},localParaViagem:'',monstroAtual:null,tipoDeCartaAtual:'',capturaDuardin:null,
+  CENARIOS:{},localParaViagem:'',monstroAtual:null,tipoDeCartaAtual:'',capturaDuardin:null,mapaScanner:null,
   inventario:window.inventario,albumRef:'album',circulosParaAcertar:0,tempoRestante:0,
   timerInterval:null,miraInterval:null,
   mudarMusicaFundo(){},mostrarMensagemScanner:message=>messages.push(message),
@@ -66,6 +66,9 @@ function fixture({enabled=true,status='active',beginDelay=0}={}){
 
 test('Duardin requires the staging switch and a server-issued encounter',async()=>{
  const f=fixture({enabled:false});
+ f.context.mapaScanner={};
+ await f.context.atualizarMarcadoresDuardin();
+ f.context.mapaScanner=null;
  f.context.iniciarMinigame(monster);
  await flush();
  assert.deepEqual(f.calls,[]);
