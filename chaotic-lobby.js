@@ -4247,7 +4247,7 @@
       const expectedRoomId=room.id,expectedView=viewGeneration,expectedTurn=match.turn_no;
       const args={p_lobby_id:expectedRoomId,p_expected_turn:expectedTurn};
       if(globalThis.CHAOTIC_DUARDIN_BORROWED_105_STAGING===true){
-        const reactions=await import("./cards-development/duardin-priority.mjs");
+        const reactions=await import("./cards-development/duardin-priority.mjs?v=release-134");
         const choice=await reactions.runDuardinBorrowed105Priority({rpc,
           choose:data=>reactions.showDuardin105Choice(document,data),
           requireCurrent:()=>requireActionContext(expectedRoomId,expectedTurn,expectedView),
@@ -4281,7 +4281,7 @@
       const expectedRoomId=room.id,expectedView=viewGeneration,expectedTurn=match.turn_no;
       const staging=globalThis.CHAOTIC_DUARDIN_BORROWED_105_STAGING===true;
       if(staging){
-        const reactions=await import("./cards-development/duardin-priority.mjs");
+        const reactions=await import("./cards-development/duardin-priority.mjs?v=release-134");
         const ready=await reactions.runDuardinBorrowed105Reflection({rpc,
           choose:data=>reactions.showDuardin105Choice(document,data),
           requireCurrent:()=>requireActionContext(expectedRoomId,expectedTurn,expectedView),
@@ -4642,7 +4642,7 @@
       const fallenAlliesReaction=["113","114"].includes(attackId)&&globalThis.CHAOTIC_DUARDIN_FALLEN_ALLIES_STAGING===true;
       const existingReaction=(attackId==="105"||attackId==="101")&&globalThis.CHAOTIC_DUARDIN_105_STAGING===true;
       if(fireReaction||vineReaction||sonarReaction||attackLockReaction||fallenAlliesReaction||viperReaction||existingReaction){
-        const reactions=await import("./cards-development/duardin-priority.mjs");
+        const reactions=await import("./cards-development/duardin-priority.mjs?v=release-134");
         const runReflection={101:reactions.runDuardin101Reflection,104:reactions.runDuardin104Reflection,
           105:reactions.runDuardin105Reflection,106:reactions.runDuardin106Reflection,107:reactions.runDuardin107Reflection,
           110:reactions.runDuardin110Reflection,111:reactions.runDuardinAttackLockReflection,
@@ -4734,7 +4734,7 @@
       const existingReaction=globalThis.CHAOTIC_DUARDIN_105_STAGING===true&&allies3x3.some(x=>
         x.actor_id===userId&&x.creature_name==="Duardin"&&x.remaining_tokens>0);
       if(fireReaction||vineReaction||sonarReaction||attackLockReaction||fallenAlliesReaction||viperReaction||existingReaction){
-        const reactions=await import("./cards-development/duardin-priority.mjs");
+        const reactions=await import("./cards-development/duardin-priority.mjs?v=release-134");
         const runPriority=viperReaction?reactions.runDuardin106Priority
           :fallenAlliesReaction?reactions.runDuardinFallenAlliesPriority
           :attackLockReaction?reactions.runDuardinAttackLockPriority
@@ -5034,7 +5034,7 @@
         });
       }else if((mode==="3x3"&&globalThis.CHAOTIC_DUARDIN_106_TURN_STAGING===true)
         ||(mode==="1x1"&&globalThis.CHAOTIC_DUARDIN_1X1_VIPER_TURN_STAGING===true)){
-        const reactions=await import("./cards-development/duardin-priority.mjs");
+        const reactions=await import("./cards-development/duardin-priority.mjs?v=release-134");
         nextTurn=await reactions.runDuardin106PoisonTurn({rpc,
           choose:data=>reactions.showDuardin105Choice(document,data),
           requireCurrent:()=>requireActionContext(expectedRoomId,expectedTurn,expectedView),

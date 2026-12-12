@@ -1,4 +1,4 @@
-import {eligibleDamageReactions,planDamageReaction,mountDamageReactionMenu} from './duardin.mjs';
+import {eligibleDamageReactions,planDamageReaction,mountDamageReactionMenu} from './duardin.mjs?v=release-134';
 // Adaptador para treino local; servidor autoritativo não deve confiar nele.
 export function snapshotCreature(id,c) {
   return c?{id,catalogId:c.nome==='Duardin'?17:null,controller:c.dono,hp:Number(c.hpAtual),tokens:Number(c.fichasHabilidade),revealed:c.revelada===true&&!c.morrendo}:null;

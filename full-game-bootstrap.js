@@ -30,7 +30,7 @@
       importer.hidden=false;
       importer.onclick=async()=>{
         try{
-          const {openLegacyImporter}=await import("./legacy-import.js?v=release-133");
+          const {openLegacyImporter}=await import("./legacy-import.js?v=release-134");
           openLegacyImporter();
         }catch(err){inform("Não foi possível abrir a importação: "+err.message,true);}
       };
@@ -41,26 +41,26 @@
         const previous=backup.textContent;
         backup.disabled=true;backup.textContent="Preparando backup...";
         try{
-          const {downloadPlayerBackup}=await import("./player-backup.js?v=release-133");
+          const {downloadPlayerBackup}=await import("./player-backup.js?v=release-134");
           const result=await downloadPlayerBackup();
           status.textContent="Backup exportado ("+result.nodes+" registros). Guarde o arquivo em local seguro.";
         }catch(err){inform("Falha ao exportar backup: "+err.message,true);}
         finally{backup.disabled=false;backup.textContent=previous;}
       };
     } // legado: compatibilidade com entrada-drome
-    const bridge=await import("./supabase-game-bridge.js?v=release-133");
+    const bridge=await import("./supabase-game-bridge.js?v=release-134");
     // O jogo completo utiliza rotinas que dependem do antigo Firebase para multiplayer;
     // apenas os dados privados do jogador e decks são migrados nesta etapa.
-    await import("./script.js?v=release-133");
+    await import("./script.js?v=release-134");
     window.ChaoticMenuReady = true;
     // A migração de dados legados não pode bloquear os controles do menu.
     Promise.resolve().then(() => bridge.migratePreviousTest())
       .catch(e => console.warn("Importação automática não concluída; dados anteriores preservados:", e));
 
-    await import("./batalha.js?v=release-133");
-    await import("./training-history.js?v=release-133");
-    await import("./official-rewards.js?v=release-133");
-    await import("./chaotic-lobby.js?v=release-133");
+    await import("./batalha.js?v=release-134");
+    await import("./training-history.js?v=release-134");
+    await import("./official-rewards.js?v=release-134");
+    await import("./chaotic-lobby.js?v=release-134");
     inform("Conta conectada. Decks e progresso carregados. Treino 3x3 disponível por sala privada; outros modos em desenvolvimento.");
   }catch(e){
     console.error(e);

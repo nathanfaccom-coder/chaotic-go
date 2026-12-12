@@ -1,4 +1,4 @@
-import {createLocalReactionEngine,showLocalReactionDialog,singleFlight,battleOutcomePresentation,chooseLocalOpponentReaction} from "./cards-development/duardin-local.mjs";
+import {createLocalReactionEngine,showLocalReactionDialog,singleFlight,battleOutcomePresentation,chooseLocalOpponentReaction} from "./cards-development/duardin-local.mjs?v=release-134";
 // ==========================================
 // CONFIGURAÇÕES DE DESIGN
 // ==========================================

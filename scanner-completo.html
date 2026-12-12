@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Chaotic GO - Scanner</title>
-    <link rel="stylesheet" href="style.css?v=release-133">
+    <link rel="stylesheet" href="style.css?v=release-134">
     <link rel="stylesheet" href="entrada-drome.css"> 
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
@@ -12,7 +12,8 @@
 
 <script>
   if ('serviceWorker' in navigator) {
-    Promise.resolve() // Não usar cache legado na migração de teste;
+    navigator.serviceWorker.register('sw.js?v=release-134', { updateViaCache: 'none' })
+      .catch(err => console.log('Erro no sinal do Service Worker:', err));
   }
 </script>
 </head>
@@ -465,13 +466,14 @@
     </div>
 
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.57.0/dist/umd/supabase.js"></script>
-    <script src="supabase-config.js?v=release-133"></script>
-    <script src="auth-client.js?v=release-133"></script>
-    <script src="cartas.js?v=release-133"></script>
-    <script src="efeitos.js?v=release-133"></script> 
+    <script src="supabase-config.js?v=release-134"></script>
+    <script src="auth-client.js?v=release-134"></script>
+    <script src="cartas.js?v=release-134"></script>
+    <script src="efeitos.js?v=release-134"></script>
     <script>window.chaoticAPI = {};</script>
-    <script src="entrada-drome.js?v=release-133" defer></script>
-    <script type="module" src="full-game-bootstrap.js?v=release-133"></script>
+    <script src="entrada-drome.js?v=release-134" defer></script>
+    <script src="card-stats-alignment.js?v=release-134" defer></script>
+    <script type="module" src="full-game-bootstrap.js?v=release-134"></script>
     
 </body>
 </html>

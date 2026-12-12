@@ -1,0 +1,157 @@
+// Run with Node and Chromium. Pass the deployed 0.1.133 Git revision.
+import assert from 'node:assert/strict';
+import {execFileSync, spawn} from 'node:child_process';
+import {once} from 'node:events';
+import {existsSync, mkdtempSync, readFileSync, rmSync} from 'node:fs';
+import {createServer} from 'node:http';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {setTimeout as delay} from 'node:timers/promises';
+import {fileURLToPath} from 'node:url';
+
+const [deployedRef]=process.argv.slice(2);
+assert.ok(deployedRef,'Pass the deployed 0.1.133 Git revision.');
+const repo=fileURLToPath(new URL('..',import.meta.url));
+const scope='/chaotic-go/';
+const cache133='chaotic-go-release-20261116-133';
+const candidate=readFileSync(join(repo,'index.html'),'utf8').match(/VERSÃO 0\.1\.(\d+)/)?.[1];
+const candidateCache=readFileSync(join(repo,'sw.js'),'utf8').match(/chaotic-go-release-\d{8}-\d+/)?.[0];
+assert.ok(candidate&&candidateCache?.endsWith('-'+candidate));
+assert.notEqual(candidate,'133','The upgrade needs a new release');
+const files=[
+ 'index.html','scanner-completo.html','style.css','logo.png','manifest.json','sw.js',
+ 'cartas.js','efeitos.js','entrada-drome.js','card-stats-alignment.js','supabase-config.js','auth-client.js',
+ 'full-game-bootstrap.js','supabase-game-bridge.js','script.js','batalha.js','chaotic-lobby.js',
+ 'cards-development/duardin-priority.mjs','cards-development/duardin-local.mjs','cards-development/duardin.mjs'
+];
+const old=new Map(files.filter(path=>!path.startsWith('cards-development/')).map(path=>[
+ path,execFileSync('git',['show',`${deployedRef}:${path}`],{cwd:repo})
+]));
+const mime={html:'text/html',css:'text/css',png:'image/png',json:'application/json',js:'text/javascript',mjs:'text/javascript'};
+let deployed=false;
+const server=createServer((req,res)=>{
+ const {pathname}=new URL(req.url,'http://127.0.0.1');
+ const path=pathname.slice(scope.length);
+ if(!pathname.startsWith(scope)||!files.includes(path))return res.writeHead(404).end();
+ const local=join(repo,path);
+ const body=deployed?existsSync(local)&&readFileSync(local):old.get(path);
+ if(!body)return res.writeHead(404).end();
+ const extension=path.split('.').pop();
+ res.setHeader('Content-Type',mime[extension]);
+ res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:");
+ res.setHeader('X-Fixture-Release',deployed?candidate:'133');
+ res.setHeader('Cache-Control',['js','mjs'].includes(extension)&&path!=='sw.js'?'public, max-age=3600':'no-store');
+ if(req.headers.authorization)return res.end('/* authorized response */');
+ return res.end(body);
+});
+server.listen(0,'127.0.0.1');
+await once(server,'listening');
+const origin=`http://127.0.0.1:${server.address().port}${scope}`;
+const profile=mkdtempSync(join(tmpdir(),'duardin-pwa-'));
+const chrome=spawn(process.env.DUARDIN_TEST_CHROMIUM||'chromium',[
+ '--headless','--disable-gpu','--disable-background-networking','--no-first-run','--no-sandbox','--no-proxy-server',
+ '--remote-debugging-pipe','--user-data-dir='+profile
+],{stdio:['ignore','ignore','ignore','pipe','pipe']});
+let buffer='',seq=0,sessionId;
+const pending=new Map();
+chrome.stdio[4].setEncoding('utf8').on('data',chunk=>{
+ buffer+=chunk;
+ while(buffer.includes('\0')){
+  const end=buffer.indexOf('\0'),message=JSON.parse(buffer.slice(0,end));
+  buffer=buffer.slice(end+1);
+  pending.get(message.id)?.(message);
+ }
+});
+function send(method,params={},target=sessionId){
+ return new Promise((resolve,reject)=>{
+  const id=++seq,timer=setTimeout(()=>reject(Error('CDP '+method)),6000);
+  pending.set(id,m=>{clearTimeout(timer);pending.delete(id);if(m.error)reject(Error(m.error.message));else resolve(m.result);});
+  chrome.stdio[3].write(JSON.stringify({id,method,params,sessionId:target})+'\0');
+ });
+}
+async function evaluate(expression){
+ const result=await send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});
+ if(result.exceptionDetails)throw Error(result.exceptionDetails.exception?.description||result.exceptionDetails.text);
+ return result.result.value;
+}
+async function until(expression){
+ for(let i=0;i<100;i++){
+  if(await evaluate(expression))return;
+  await delay(100);
+ }
+ throw Error('Timed out waiting for '+expression);
+}
+async function visit(path){
+ await send('Page.navigate',{url:origin+path});
+ await until(`location.href===${JSON.stringify(origin+path)} && document.readyState==='complete'`);
+}
+const bootstrap="document.querySelector('script[type=module][src*=full-game-bootstrap]').src";
+const fromServer=expression=>evaluate(`fetch(${expression}).then(r=>r.headers.get('X-Fixture-Release'))`);
+try{
+ const {targetId}=await send('Target.createTarget',{url:'about:blank'});
+ ({sessionId}=await send('Target.attachToTarget',{targetId,flatten:true}));
+ await visit('index.html');
+ await until("navigator.serviceWorker.controller?.scriptURL.endsWith('sw.js?v=release-133')");
+ await until(`caches.has(${JSON.stringify(cache133)})`);
+ await evaluate("caches.open('other-application').then(()=>true)");
+ await visit('scanner-completo.html');
+ assert.match(await evaluate(bootstrap),/v=release-133$/);
+ assert.equal(await fromServer(bootstrap),'133');
+ assert.equal(await fromServer("'supabase-game-bridge.js?v=release-7'"),'133');
+
+ deployed=true;
+ await visit('scanner-completo.html');
+ assert.equal(await fromServer(bootstrap),candidate,'A direct scanner update reused the cached 0.1.133 bootstrap');
+ assert.equal(new URL(await evaluate(bootstrap)).search,'?v=release-'+candidate);
+ for(const asset of ['style.css','entrada-drome.js','card-stats-alignment.js']){
+  const tags=await evaluate(`[...document.querySelectorAll('script[src],link[href]')].map(el=>el.src||el.href)
+   .filter(url=>new URL(url).pathname.endsWith(${JSON.stringify('/'+asset)}))`);
+  assert.deepEqual(tags,[origin+asset+'?v=release-'+candidate]);
+ }
+ await until(`navigator.serviceWorker.controller?.scriptURL.endsWith('sw.js?v=release-${candidate}')`);
+ await until(`caches.keys().then(keys=>keys.includes(${JSON.stringify(candidateCache)})&&!keys.includes(${JSON.stringify(cache133)}))`);
+ const imports=await evaluate(`(async()=>{
+  const base=location.href;
+  async function follow(source,name,parent=base){
+   const match=source.match(new RegExp('\\\\./([^" ]*'+name+'\\\\?v=release-\\\\d+)'));
+   if(!match)throw Error('Unversioned import '+name);
+   const url=new URL(match[1],parent);
+   const response=await fetch(url);
+   return {url:url.href,text:await response.text(),release:response.headers.get('X-Fixture-Release')};
+  }
+  const boot=await (await fetch(${bootstrap})).text();
+  const script=await follow(boot,'script.js');
+  const lobby=await follow(boot,'chaotic-lobby.js');
+  const battle=await follow(boot,'batalha.js');
+  const bridge=await follow(script.text,'supabase-game-bridge.js');
+  const local=await follow(battle.text,'duardin-local.mjs');
+  const rules=await follow(local.text,'duardin.mjs',local.url);
+  const priority=await follow(lobby.text,'duardin-priority.mjs');
+  return [script,lobby,battle,bridge,local,rules,priority].map(({url,release})=>[url.split('?')[1],release]);
+ })()`);
+ assert.deepEqual(imports,Array.from({length:7},()=>['v=release-'+candidate,candidate]));
+
+ await evaluate(`Promise.all([
+  fetch('style.css',{headers:{Authorization:'Bearer fixture'},cache:'no-store'}),
+  fetch('style.css?private=fixture',{cache:'no-store'})
+ ]).then(()=>true)`);
+ const cached=await evaluate(`caches.open(${JSON.stringify(candidateCache)}).then(async cache=>
+  (await cache.keys()).map(r=>new URL(r.url).pathname+new URL(r.url).search).sort())`);
+ assert.deepEqual(cached,['logo.png','manifest.json','style.css'].map(path=>scope+path));
+ assert.equal(await evaluate("caches.has('other-application')"),true);
+ assert.notEqual(await evaluate("caches.match('style.css').then(r=>r.text())"),'/* authorized response */');
+ await visit('index.html');
+ assert.equal(await evaluate("document.querySelector('.versao').textContent.trim()"),'VERSÃO 0.1.'+candidate);
+ console.log(`PASS: a warm 0.1.133 PWA opened the direct scanner on 0.1.${candidate}, refreshed the Duardin module chain and replaced only its public cache.`);
+}finally{
+ try{
+  if(chrome.exitCode===null&&chrome.signalCode===null){
+   const closed=once(chrome,'exit');
+   try{await send('Browser.close',{},null);}catch{chrome.kill();}
+   await closed;
+  }
+ }finally{
+  server.close();
+  rmSync(profile,{recursive:true,force:true,maxRetries:8,retryDelay:100});
+ }
+}
