@@ -248,9 +248,7 @@ begin
   end if;
   perform set_config('request.jwt.claim.sub',g::text,true);
   perform pg_temp.expect_3x3_bomb_error(format('select public.chaotic_preview_duardin_attack_lock_protection(%L,7)',r),s.message);
-  perform public.chaotic_pass_preview_3x3_defense(r,7);
-  perform set_config('request.jwt.claim.sub',h::text,true);
-  perform pg_temp.expect_3x3_bomb_error(format('select public.chaotic_apply_preview_3x3_training_attack_lock(%L,7)',r),s.message);
+  perform pg_temp.expect_3x3_invalid_equipment(r,7,h,format('select public.chaotic_apply_preview_3x3_training_attack_lock(%L,7)',r),s.message);
   if exists(select 1 from chaotic_internal.duardin_attack_lock_intents where lobby_id=r)
    or exists(select 1 from public.chaotic_preview_3x3_training_damage_events where lobby_id=r and turn_no=7)
    or exists(select 1 from public.chaotic_preview_3x3_training_attack_locks where lobby_id=r and inflicted_turn=7)

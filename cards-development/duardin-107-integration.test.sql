@@ -205,6 +205,10 @@ begin
   perform pg_temp.expect_107_error(format(
    'select public.chaotic_apply_preview_3x3_training_vine_107(%L,1)',room),'Apenas o atacante');
   perform set_config('request.jwt.claim.sub',guest::text,true);
+  if to_regprocedure('chaotic_internal.guard_duardin_owned_defense_choice()') is not null then
+   perform pg_temp.expect_107_error(
+    format('select public.chaotic_pass_preview_3x3_defense(%L,1)',room),'Atualize o Chaotic GO');
+  end if;
   opts:=public.chaotic_preview_duardin_107_protection(room,1);
   if opts->>'status' is distinct from 'awaiting_choice'
    or opts->>'raw_damage' is distinct from (5+5*scenario.earth::integer)::text

@@ -185,6 +185,15 @@ begin
    then raise exception 'Unsupported equipment reached reservation: %',err;end if;
    continue;
   end if;
+  if scenario=1 and to_regprocedure('chaotic_internal.guard_duardin_owned_defense_choice()') is not null then
+   err:=null;
+   begin perform public.chaotic_pass_preview_3x3_defense(room,t);
+   exception when raise_exception then err:=sqlerrm;end;
+   if err is null or err not like 'Atualize o Chaotic GO%'
+    or (select status from public.chaotic_preview_3x3_defense_windows where lobby_id=room and turn_no=t) is distinct from 'awaiting_defender'
+    or exists(select 1 from chaotic_internal.duardin_101_intents where lobby_id=room)
+   then raise exception 'Legacy pass skipped the Ácido Gástrico choice: %',err;end if;
+  end if;
   opts:=public.chaotic_preview_duardin_101_protection(room,t);
   if choice is null then
    if opts->>'status' is distinct from 'unavailable'

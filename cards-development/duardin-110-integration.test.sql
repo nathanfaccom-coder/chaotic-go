@@ -239,6 +239,10 @@ begin
   perform pg_temp.expect_110_error(
    format('select public.chaotic_preview_duardin_110_protection(%L,1)',room),'Somente o defensor');
   perform set_config('request.jwt.claim.sub',guest::text,true);
+  if expected>0 and to_regprocedure('chaotic_internal.guard_duardin_owned_defense_choice()') is not null then
+   perform pg_temp.expect_110_error(
+    format('select public.chaotic_pass_preview_3x3_defense(%L,1)',room),'Atualize o Chaotic GO');
+  end if;
   offer:=public.chaotic_preview_duardin_110_protection(room,1);
   if expected=0 then
    if offer->>'status' is distinct from 'unavailable'

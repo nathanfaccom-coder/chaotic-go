@@ -2,6 +2,27 @@
 \set bomb_205_3x3_seed_only 1
 \ir duardin-3x3-bomb-205.test.sql
 
+create function pg_temp.expect_3x3_invalid_equipment(r uuid,t integer,attacker uuid,settlement text,message text)
+returns void language plpgsql as $fixture$
+declare rejected text;
+begin
+ begin
+  perform public.chaotic_pass_preview_3x3_defense(r,t);
+ exception when raise_exception then
+  rejected:=sqlerrm;
+ end;
+ if rejected is null then
+  perform set_config('request.jwt.claim.sub',attacker::text,true);
+  perform pg_temp.expect_3x3_bomb_error(settlement,message);
+ elsif position(message in rejected)=0 or not exists(
+  select 1 from public.chaotic_preview_3x3_defense_windows
+  where lobby_id=r and turn_no=t and status='awaiting_defender' and defender_passed_at is null
+ ) then
+  raise exception 'Invalid equipment changed the defense window: %',rejected;
+ end if;
+end;
+$fixture$;
+
 \if :{?bomb_viper_red}
 do $red$
 declare
@@ -68,6 +89,7 @@ declare
  vine boolean:=attack_id='107';
  sonar boolean:=attack_id='110';
  decline_105 boolean:=false;
+ offer jsonb;
 begin
  select * into src from public.chaotic_preview_3x3_hp_wallets where lobby_id=r and actor_id=g and position=4;
  select * into dst from public.chaotic_preview_3x3_hp_wallets where lobby_id=r and actor_id=h and position=4;
@@ -163,7 +185,14 @@ begin
  if decline_105 then
   perform public.chaotic_preview_duardin_105_decline(r,t);
  elsif defense_choice is null then
-  perform public.chaotic_pass_preview_3x3_defense(r,t);
+  if to_regprocedure('chaotic_internal.duardin_owned_defense_response(uuid,integer,text,text)') is not null then
+   offer:=chaotic_internal.duardin_owned_defense_response(r,t,attack_id);
+  end if;
+  if offer->>'status'='awaiting_choice' then
+   perform chaotic_internal.duardin_owned_defense_response(r,t,attack_id,'pass');
+  else
+   perform public.chaotic_pass_preview_3x3_defense(r,t);
+  end if;
  elsif acid then
   perform public.chaotic_preview_duardin_101_protection(r,t,defense_choice);
  elsif attack_id='105' then

@@ -189,6 +189,13 @@ begin
    format('select public.chaotic_preview_duardin_104_protection(%L,1)',room),'Somente o defensor');
   perform set_config('request.jwt.claim.sub',guest::text,true);
   perform pg_temp.seed_104_die(face);
+  if to_regprocedure('chaotic_internal.guard_duardin_owned_defense_choice()') is not null then
+   perform pg_temp.expect_104_error(
+    format('select public.chaotic_pass_preview_3x3_defense(%L,1)',room),'Atualize o Chaotic GO');
+   if exists(select 1 from chaotic_internal.duardin_104_intents where lobby_id=room)
+   then raise exception 'Rejected legacy defense persisted a Fogo Primordial roll';end if;
+   perform pg_temp.seed_104_die(face);
+  end if;
   opts:=public.chaotic_preview_duardin_104_protection(room,1);
   if opts->>'status' is distinct from 'awaiting_choice'
    or opts->>'fire_die_roll' is distinct from face::text

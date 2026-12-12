@@ -242,7 +242,7 @@ begin
  ) v(host_bomb,defender_gear,attacker_gear,stale,duplicate,e) loop
   r:=gen_random_uuid();h:=gen_random_uuid();g:=gen_random_uuid();
   perform pg_temp.prepare_3x3_paid_attack_with_bombs(r,h,g,host_bomb=>s.host_bomb,defender_equipment=>s.defender_gear,
-   attacker_equipment=>s.attacker_gear);
+   attacker_equipment=>s.attacker_gear,hold_defense=>true);
   if s.stale then
    update public.chaotic_game_nodes set data=jsonb_set(data,'{equipamentos,3}','null')
    where user_id=g and node_path='decks/3x3_slot_1';
@@ -252,7 +252,8 @@ begin
     '[{"id":"gear-205","tipoCarta":"Equipamento","nome":"Bomba de Fogo"}]'::jsonb
    where user_id=g and node_path='album';
   end if;
-  perform pg_temp.expect_3x3_bomb_error(format('select public.chaotic_apply_preview_3x3_training_acid_101(%L,7)',r),s.e);
+  perform set_config('request.jwt.claim.sub',g::text,true);
+  perform pg_temp.expect_3x3_invalid_equipment(r,7,h,format('select public.chaotic_apply_preview_3x3_training_acid_101(%L,7)',r),s.e);
   if exists(select 1 from public.chaotic_preview_3x3_training_damage_events where lobby_id=r and turn_no=7)
    or exists(select 1 from chaotic_internal.duardin_3x3_bomb_205_pending where lobby_id=r)
    or (select hp_remaining from public.chaotic_preview_3x3_hp_wallets where lobby_id=r and actor_id=g and position=4)<>10

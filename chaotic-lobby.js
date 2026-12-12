@@ -4731,8 +4731,7 @@
       const attackLockReaction=["111","112"].includes(attackId)&&globalThis.CHAOTIC_DUARDIN_ATTACK_LOCK_STAGING===true;
       const viperReaction=attackId==="106"&&resolvableTrainingAttacks3x3.has(attackId);
       const fallenAlliesReaction=["113","114"].includes(attackId)&&globalThis.CHAOTIC_DUARDIN_FALLEN_ALLIES_STAGING===true;
-      const existingReaction=globalThis.CHAOTIC_DUARDIN_105_STAGING===true&&allies3x3.some(x=>
-        x.actor_id===userId&&x.creature_name==="Duardin"&&x.remaining_tokens>0);
+      const existingReaction=(attackId==="101"||attackId==="105")&&globalThis.CHAOTIC_DUARDIN_105_STAGING===true;
       if(fireReaction||vineReaction||sonarReaction||attackLockReaction||fallenAlliesReaction||viperReaction||existingReaction){
         const reactions=await import("./cards-development/duardin-priority.mjs?v=release-134");
         const runPriority=viperReaction?reactions.runDuardin106Priority

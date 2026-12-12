@@ -293,6 +293,11 @@ begin
     format('select public.chaotic_apply_preview_3x3_training_fallen_allies(%L,1)',room),'Apenas o atacante');
    perform set_config('request.jwt.claim.sub',guest::text,true);
    offer:=public.chaotic_preview_duardin_fallen_allies_protection(room,1);
+   if model in ('113','114') and offer->>'status'='awaiting_choice'
+    and to_regprocedure('chaotic_internal.guard_duardin_owned_defense_choice()') is not null then
+    perform pg_temp.expect_fallen_allies_error(
+     format('select public.chaotic_pass_preview_3x3_defense(%L,1)',room),'Atualize o Chaotic GO');
+   end if;
    if s.duardin and s.tokens>0 and expected_damage>0 then
     if offer->>'raw_damage' is distinct from expected_damage::text
      or offer->>'target_slot' is distinct from s.slot::text

@@ -111,7 +111,11 @@ do $plain$
 declare r uuid:=gen_random_uuid(); h uuid:=gen_random_uuid(); g uuid:=gen_random_uuid();
  hit public.chaotic_preview_3x3_training_damage_events;
 begin
- perform pg_temp.prepare_3x3_paid_attack_with_bombs(r,h,g,guest_hp=>5,attack_id=>'104');
+ perform pg_temp.prepare_3x3_paid_attack_with_bombs(r,h,g,guest_hp=>5,attack_id=>'104',hold_defense=>true);
+ update public.chaotic_preview_3x3_allies set remaining_tokens=0 where lobby_id=r and actor_id=g;
+ perform set_config('request.jwt.claim.sub',g::text,true);
+ perform public.chaotic_pass_preview_3x3_defense(r,7);
+ perform set_config('request.jwt.claim.sub',h::text,true);
  perform pg_temp.seed_fire_bomb_die(5);
  hit:=public.chaotic_apply_preview_3x3_training_fire_104(r,7);
  perform pg_temp.seed_fire_bomb_die(1);
@@ -243,9 +247,7 @@ begin
   end if;
   perform set_config('request.jwt.claim.sub',g::text,true);
   perform pg_temp.expect_3x3_bomb_error(format('select public.chaotic_preview_duardin_104_protection(%L,7)',r),s.message);
-  perform public.chaotic_pass_preview_3x3_defense(r,7);
-  perform set_config('request.jwt.claim.sub',h::text,true);
-  perform pg_temp.expect_3x3_bomb_error(format('select public.chaotic_apply_preview_3x3_training_fire_104(%L,7)',r),s.message);
+  perform pg_temp.expect_3x3_invalid_equipment(r,7,h,format('select public.chaotic_apply_preview_3x3_training_fire_104(%L,7)',r),s.message);
   if exists(select 1 from chaotic_internal.duardin_104_intents where lobby_id=r)
    or exists(select 1 from public.chaotic_preview_3x3_training_damage_events where lobby_id=r and turn_no=7)
    or exists(select 1 from chaotic_internal.duardin_3x3_bomb_205_pending where lobby_id=r)

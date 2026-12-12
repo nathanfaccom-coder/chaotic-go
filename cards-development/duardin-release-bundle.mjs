@@ -71,5 +71,5 @@ $combat_preflight$;`,
 };
 
 process.stdout.write(renderDuardinBundle(combatMigrations,captureMigrations,{
- migrations:['duardin-105-explicit-defense.sql','duardin-client-capabilities.sql']
+ migrations:['duardin-105-explicit-defense.sql','duardin-owned-explicit-defense.sql','duardin-client-capabilities.sql']
 }));

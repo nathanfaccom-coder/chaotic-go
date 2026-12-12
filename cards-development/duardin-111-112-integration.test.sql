@@ -264,6 +264,10 @@ begin
     format('select public.chaotic_apply_preview_3x3_training_attack_lock(%L,1)',room),'Apenas o atacante');
    perform set_config('request.jwt.claim.sub',guest::text,true);
    offer:=public.chaotic_preview_duardin_attack_lock_protection(room,1);
+   if offer->>'status'='awaiting_choice' and to_regprocedure('chaotic_internal.guard_duardin_owned_defense_choice()') is not null then
+    perform pg_temp.expect_attack_lock_error(
+     format('select public.chaotic_pass_preview_3x3_defense(%L,1)',room),'Atualize o Chaotic GO');
+   end if;
    if s.duardin then
     if offer->>'raw_damage' is distinct from expected_damage::text
      or offer->>'target_slot' is distinct from s.slot::text
