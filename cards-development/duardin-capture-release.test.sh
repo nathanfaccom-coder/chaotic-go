@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# Use a disposable, empty PostgreSQL container with the native game and Duardin combat pilots installed.
+# Use a disposable, empty PostgreSQL container. Capture mode expects the combat pilots.
 set -euo pipefail
-if [[ $# -ne 2 || "$(docker inspect --format '{{.HostConfig.NetworkMode}}' "$1")" != none ]]; then
-  echo "Usage: bash $0 POSTGRES_CONTAINER_WITHOUT_NETWORK ORIGINAL_COMBAT_DATABASE" >&2
+mode=${3:-capture}
+if [[ $# -lt 2 || $# -gt 3 || ( "$mode" != capture && "$mode" != full ) ||
+  "$(docker inspect --format '{{.HostConfig.NetworkMode}}' "$1")" != none ]]; then
+  echo "Usage: bash $0 POSTGRES_CONTAINER_WITHOUT_NETWORK COMPATIBLE_DATABASE [capture|full]" >&2
   exit 2
 fi
 container=$1
@@ -56,10 +58,28 @@ select md5(
 SQL
 }
 
+expect_rollback(){
+  local reason=$1
+  local schema
+  schema=$(schema_digest "$failed")
+  if pg "$failed" <"$temp/capture.sql" >"$temp/failure.log" 2>&1; then
+    echo 'The intentional late migration failure was accepted' >&2
+    exit 1
+  fi
+  rg -q "$reason" "$temp/failure.log"
+  test "$(schema_digest "$failed")" = "$schema"
+  test "$(legacy_digest "$failed")" = "$original_data"
+}
+
 test "$(pg "$baseline" -c "select not exists(select 1 from auth.users)
   and not exists(select 1 from public.chaotic_lobbies)
   and to_regclass('chaotic_internal.duardin_capture_receipts') is null;")" = t
-node "$fixture_dir/duardin-capture-bundle.mjs" >"$temp/capture.sql"
+if [[ "$mode" == full ]]; then
+  test "$(pg "$baseline" -c "select to_regclass('chaotic_internal.duardin_105_intents') is null")" = t
+  node "$fixture_dir/duardin-release-bundle.mjs" >"$temp/capture.sql"
+else
+  node "$fixture_dir/duardin-capture-bundle.mjs" >"$temp/capture.sql"
+fi
 docker exec "$container" createdb -U postgres -T "$baseline" "$work"
 databases+=("$work")
 
@@ -79,6 +99,23 @@ docker exec "$container" pg_dump -U postgres --format=custom "$work" >"$temp/bas
 
 docker exec "$container" createdb -U postgres -T "$work" "$failed"
 databases+=("$failed")
+if [[ "$mode" == full ]]; then
+  pg "$failed" <<'SQL'
+do $test$
+declare native text:=pg_get_functiondef('public.chaotic_apply_preview_3x3_training_sopro_115(uuid,integer)'::regprocedure);
+ edited text;
+begin
+ edited:=replace(native,'Apenas o atacante no turno ativo aplica dano de treino','Apenas o atacante no turno ativo aplica dano de treino.');
+ if native=edited then raise exception 'Esperava o RPC original do SOPRO 115 no fixture';end if;
+ execute edited;
+end;
+$test$;
+SQL
+  expect_rollback 'A liquidação original do ataque 115 mudou'
+  echo 'PASS: a late native combat mismatch rolled back the whole release.'
+  docker exec "$container" dropdb -U postgres "$failed"
+  docker exec "$container" createdb -U postgres -T "$work" "$failed"
+fi
 # A still-callable native RPC with source drift passes existence checks, then hits
 # the last migration's original-definition guard after the earlier SQL has run.
 pg "$failed" <<'SQL'
@@ -92,15 +129,8 @@ begin
 end;
 $test$;
 SQL
-drifted_schema=$(schema_digest "$failed")
-if pg "$failed" <"$temp/capture.sql" >"$temp/failure.log" 2>&1; then
-  echo 'The intentional late migration failure was accepted' >&2
-  exit 1
-fi
-rg -q 'A preparação original 3x3 mudou' "$temp/failure.log"
-test "$(schema_digest "$failed")" = "$drifted_schema"
-test "$(legacy_digest "$failed")" = "$original_data"
-echo 'PASS: a late provenance failure rolled back the whole capture bundle with the original legacy rows intact.'
+expect_rollback 'A preparação original 3x3 mudou'
+echo 'PASS: a late provenance failure rolled back the whole bundle with the original legacy rows intact.'
 
 pg "$work" <"$temp/capture.sql" >/dev/null
 installed_schema=$(schema_digest "$work")
@@ -120,6 +150,11 @@ delete from public.chaotic_lobbies where id='d0500000-0000-4000-8000-00000000000
 delete from auth.users where id in ('d0500000-0000-4000-8000-000000000001','d0500000-0000-4000-8000-000000000002');
 SQL
 pg "$work" <"$fixture_dir/duardin-combat-provenance.test.sql"
+if [[ "$mode" == full ]]; then
+  pg "$work" <"$fixture_dir/duardin-105-integration.test.sql"
+  bash "$fixture_dir/duardin-1x1-concurrency.test.sh" "$container" "$work" combined-reflection
+  bash "$fixture_dir/duardin-3x3-bomb-205-concurrency.test.sh" "$container" "$work" reflection
+fi
 node "$fixture_dir/duardin-scanner-browser.test.mjs" "$container" "$work" journey
 test "$(pg "$work" -c 'select not exists(select 1 from auth.users) and not exists(select 1 from public.chaotic_lobbies)
  and not exists(select 1 from public.chaotic_game_nodes)

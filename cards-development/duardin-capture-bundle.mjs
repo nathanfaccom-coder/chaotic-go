@@ -1,6 +1,6 @@
 // Emit the post-combat Duardin capture migrations as one PostgreSQL transaction.
-import {readFileSync} from 'node:fs';
-import assert from 'node:assert/strict';
+import {pathToFileURL} from 'node:url';
+import {renderDuardinBundle} from './duardin-sql-bundle.mjs';
 
 const migrations=[
  'duardin-capture.sql',
@@ -9,19 +9,6 @@ const migrations=[
  'duardin-album.sql',
  'duardin-combat-provenance.sql'
 ];
-
-function migrationBody(file){
- const source=readFileSync(new URL(file,import.meta.url),'utf8');
- const outer=/^((?:[ \t]*--[^\n]*\n|[ \t]*\n)*)[ \t]*begin;[ \t]*\r?\n([\s\S]*?)\n[ \t]*commit;[ \t]*(?:\r?\n[ \t]*)*$/i.exec(source);
- assert.ok(outer,file+' must have exactly one outer BEGIN and COMMIT');
- const body=outer[1]+outer[2];
- const statements=body
-  .replace(/\$([a-zA-Z0-9_]*)\$[\s\S]*?\$\1\$/g,'')
-  .replace(/--[^\n]*|\/\*[\s\S]*?\*\//g,'');
- assert.ok(!/(?:^|;)\s*(?:begin|start\s+transaction|commit|end|rollback)\b/i.test(statements)
-  &&!/^\s*\\/m.test(statements),file+' has an unexpected transaction or psql command');
- return body.trim();
-}
 
 const preflight=`do $preflight$
 declare
@@ -54,12 +41,8 @@ begin
 end;
 $preflight$;`;
 
-const bundle=migrations.map(file=>'-- '+file+'\n'+migrationBody(file)).join('\n\n');
-process.stdout.write([
- 'begin;',
- "select pg_advisory_xact_lock(hashtextextended('chaotic-go:duardin:capture-bundle',0));",
- preflight,
- bundle,
- 'commit;',
- ''
-].join('\n\n'));
+export const captureMigrations={preflight,migrations};
+
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
+ process.stdout.write(renderDuardinBundle(captureMigrations));
+}
