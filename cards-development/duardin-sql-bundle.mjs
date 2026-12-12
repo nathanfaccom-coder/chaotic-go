@@ -21,6 +21,8 @@ export function renderDuardinBundle(...sections){
  ]);
  return [
   'begin;',
+  // PostgreSQL qualifies type and constraint names according to the session path.
+  'set local search_path = pg_catalog, public, pg_temp;',
   // Serialize both entry points even when the full release includes capture.
   "select pg_advisory_xact_lock(hashtextextended('chaotic-go:duardin:capture-bundle',0));",
   ...statements,

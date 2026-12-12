@@ -32,6 +32,10 @@ pg(){
   docker exec -i "$container" psql -XqAt -U postgres -d "$db" -v ON_ERROR_STOP=1 "$@"
 }
 
+release_readiness(){
+  pg "$1" -c 'set search_path = pg_catalog' -f - <"$fixture_dir/duardin-release-readiness.sql"
+}
+
 schema_digest(){
   {
     # Restore can reparse an equivalent CHECK and remove redundant parentheses.
@@ -76,6 +80,11 @@ test "$(pg "$baseline" -c "select not exists(select 1 from auth.users)
   and to_regclass('chaotic_internal.duardin_capture_receipts') is null;")" = t
 if [[ "$mode" == full ]]; then
   test "$(pg "$baseline" -c "select to_regclass('chaotic_internal.duardin_105_intents') is null")" = t
+  readiness=$(release_readiness "$baseline")
+  if [[ "$readiness" != *'|0|[]' ]]; then
+    printf 'Unexpected release prerequisites: %s\n' "$readiness" >&2
+    exit 1
+  fi
   node "$fixture_dir/duardin-release-bundle.mjs" >"$temp/capture.sql"
 else
   node "$fixture_dir/duardin-capture-bundle.mjs" >"$temp/capture.sql"
@@ -113,6 +122,14 @@ $test$;
 SQL
   expect_rollback 'A liquidação original do ataque 115 mudou'
   echo 'PASS: a late native combat mismatch rolled back the whole release.'
+  pg "$failed" -c 'alter function public.chaotic_apply_preview_3x3_training_tornado_109(uuid,integer) rename to duardin_test_missing_tornado'
+  pg "$failed" -c 'revoke select on public.chaotic_match_turns from authenticated'
+  readiness=$(release_readiness "$failed")
+  test "$(cut -d '|' -f 3 <<<"$readiness")" = 3
+  rg -q 'chaotic_apply_preview_3x3_training_sopro_115' <<<"$readiness"
+  rg -q 'chaotic_apply_preview_3x3_training_tornado_109' <<<"$readiness"
+  rg -q 'authenticated SELECT on public.chaotic_match_turns' <<<"$readiness"
+  echo 'PASS: read-only readiness detected native function drift, a missing function and a missing grant.'
   docker exec "$container" dropdb -U postgres "$failed"
   docker exec "$container" createdb -U postgres -T "$work" "$failed"
 fi
@@ -132,7 +149,8 @@ SQL
 expect_rollback 'A preparação original 3x3 mudou'
 echo 'PASS: a late provenance failure rolled back the whole bundle with the original legacy rows intact.'
 
-pg "$work" <"$temp/capture.sql" >/dev/null
+session_path=$(pg "$work" -c 'set search_path = pg_catalog' -f - -c 'show search_path' <"$temp/capture.sql" | tail -n 1)
+test "$session_path" = pg_catalog
 installed_schema=$(schema_digest "$work")
 test "$installed_schema" != "$original_schema"
 test "$(legacy_digest "$work")" = "$original_data"

@@ -1,0 +1,101 @@
+-- Read-only compatibility report for a native database before installing Duardin.
+-- The expected fingerprints come from the original-function guards in the release.
+begin read only;
+set local search_path = pg_catalog, public, pg_temp;
+
+with native_functions(signature, expected) as (
+ values
+  ('public.chaotic_apply_preview_3x3_training_acid_101(uuid,integer)', '74620d95afc8598583863b42d208fd7d'),
+  ('public.chaotic_apply_preview_3x3_training_attack_lock(uuid,integer)', '1a7720b5a7a1d7ec790aa06a30d6ba4f'),
+  ('public.chaotic_apply_preview_3x3_training_base_105(uuid,integer)', '6edf1778104ce00d6d9804d38f8f8e5a'),
+  ('public.chaotic_apply_preview_3x3_training_fallen_allies(uuid,integer)', 'a92d54d7b22326d18096813414b03cb7'),
+  ('public.chaotic_apply_preview_3x3_training_fire_104(uuid,integer)', 'f05fe2915cf93412c933c4218bf165a9'),
+  ('public.chaotic_apply_preview_3x3_training_sonar_110(uuid,integer)', '18583a7b5d5166f55d34423d9d57a291'),
+  ('public.chaotic_apply_preview_3x3_training_sopro_115(uuid,integer)', 'f75a07c8b0690d7e0771b9d0ed71c77b'),
+  ('public.chaotic_apply_preview_3x3_training_speed_108(uuid,integer)', '99bb0f3abe36c79b75ce3210e2860ef7'),
+  ('public.chaotic_apply_preview_3x3_training_tornado_109(uuid,integer)', '0d374683dbf4db2a7e5d7690b70ac715'),
+  ('public.chaotic_apply_preview_3x3_training_vine_107(uuid,integer)', '8d2dd4a208dc1ab0070234b760efe618'),
+  ('public.chaotic_apply_preview_hp_projection(uuid,integer)', '094bf0b071af764eeee4c54b5770056d'),
+  ('public.chaotic_get_preview_3x3_borrowed_105_priority(uuid)', '54b58141301fbef4d8cc366a5582a3a3'),
+  ('public.chaotic_get_preview_3x3_borrowed_attacks(uuid)', 'cfcab12e98bfcb1a3ca61adcd6d7051d'),
+  ('public.chaotic_get_preview_3x3_resume_status(uuid)', 'b0c766d591871f3fb2397750ba4b73ad'),
+  ('public.chaotic_guard_borrowed_105_optional_reveal_turn()', '00363c0f3c6dd71e98f48953579c4b2e'),
+  ('public.chaotic_guard_preview_3x3_poison_source()', '47d6dcbb5aeece6f9f5fc46ed6357453'),
+  ('public.chaotic_inspect_preview_3x3_poison_crystal_206(uuid,integer)', 'e0bfc76dc4772c6cda3a3f252e81169d'),
+  ('public.chaotic_pass_turn(uuid,integer)', '5df29c8b79cbea55ebeb761cb411e0fb'),
+  ('public.chaotic_record_preview_3x3_training_knockout()', 'e299e8de8ee8457183da7b0f0a941bfa'),
+  ('public.chaotic_resolve_preview_3x3_borrowed_105_reveal(uuid,integer,integer,boolean)', 'abf917ea512fdd8c37e7bf316ee9866b'),
+  ('public.chaotic_resolve_preview_3x3_sonar_search(uuid,integer,integer,boolean)', 'c923274a1fc2a04103f059f554a68e2c'),
+  ('public.chaotic_resolve_preview_3x3_vento_reveal(uuid,integer,integer,boolean)', '92e5888e38cf3b6c39e27b2d1ed1a9ac'),
+  ('public.chaotic_restore_3x3_loans_before_training_outcome()', '73b8d6f91b0cf8af2c89b526b9e4ec4d'),
+  ('public.chaotic_settle_preview_3x3_borrowed_105_base(uuid,integer)', 'f3f95b16a886bf0c3f02c70ff04a0a43'),
+  ('public.chaotic_spend_preview_3x3_attack(uuid,integer)', 'd91c9ae476033d6e1922eea0cc88dd90'),
+  ('public.chaotic_validate_3x3_training_outcome_source()', '990771d8309df9dee1adb368c927dbce')
+), native_relations(name) as (
+ values ('auth.users'), ('public.chaotic_game_nodes'), ('public.chaotic_preview_card_reference'),
+ ('public.chaotic_preview_mugic_token_catalog'), ('public.chaotic_preview_loadouts'),
+ ('public.chaotic_preview_3x3_hp_wallets'), ('public.chaotic_preview_3x3_training_outcomes'),
+ ('public.chaotic_preview_3x3_contact_intents'), ('public.chaotic_preview_burst_order_plans'),
+ ('public.chaotic_match_turns')
+), native_entry_points(signature) as (
+ values ('auth.uid()'), ('public.chaotic_open_preview_3x3_contact(uuid,integer,integer,integer)'),
+ ('public.chaotic_get_preview_3x3_safe_state(uuid)'), ('public.chaotic_get_preview_3x3_safe_inspections(uuid)')
+), installation_markers(name) as (
+ values ('chaotic_internal.duardin_1x1_identity'), ('chaotic_internal.duardin_3x3_identity'),
+ ('chaotic_internal.duardin_105_intents'), ('chaotic_internal.duardin_capture_receipts'),
+ ('chaotic_internal.duardin_scanner_encounters'), ('chaotic_internal.duardin_scanner_presses'),
+ ('chaotic_internal.duardin_combat_legacy_copies')
+), preparation as (
+ select pg_get_functiondef(to_regprocedure('public.chaotic_prepare_preview_3x3_allies(uuid,integer,integer)')) as definition,
+  $anchor$  card_name:=one_card->>'nome';$anchor$ as anchor
+), constraints as (
+ select c.conrelid, c.conname, c.convalidated, md5(pg_get_constraintdef(c.oid)) as fingerprint
+ from pg_constraint c
+ where c.conrelid in (to_regclass('public.chaotic_preview_3x3_training_outcomes'),
+  to_regclass('public.chaotic_preview_burst_order_plans'))
+), checks(object, expected, observed) as (
+ select signature, expected, md5(pg_get_functiondef(to_regprocedure(signature))) from native_functions
+ union all
+ select name, 'present', case when to_regclass(name) is not null then 'present' end from native_relations
+ union all
+ select signature, 'present', case when to_regprocedure(signature) is not null then 'present' end from native_entry_points
+ union all
+ select name, 'absent', case when to_regclass(name) is null then 'absent' else 'present' end from installation_markers
+ union all
+ select 'public.chaotic_discard_duardin(text)', 'absent',
+  case when to_regprocedure('public.chaotic_discard_duardin(text)') is null then 'absent' else 'present' end
+ union all
+ select 'authenticated SELECT on public.chaotic_match_turns', 'true',
+  has_table_privilege(to_regrole('authenticated'),to_regclass('public.chaotic_match_turns'),'SELECT')::text
+ union all
+ select 'RLS on public.chaotic_match_turns', 'true',
+  (select relrowsecurity::text from pg_class where oid=to_regclass('public.chaotic_match_turns'))
+ union all
+ select 'chaotic_match_member_read SELECT policy', 'present',
+  case when exists(select 1 from pg_policy where polrelid=to_regclass('public.chaotic_match_turns')
+   and polname='chaotic_match_member_read' and polcmd='r'
+   and to_regrole('authenticated')::oid=any(polroles)) then 'present' end
+ union all
+ select 'public.chaotic_prepare_preview_3x3_allies(uuid,integer,integer) anchor', '1',
+  ((length(definition)-length(replace(definition,anchor,'')))/length(anchor))::text from preparation
+ union all
+ select 'chaotic_3x3_result_contact_v0184_fk', '780c00277e0e928f22762082bf062f1f',
+  (select fingerprint from constraints
+    where conrelid=to_regclass('public.chaotic_preview_3x3_training_outcomes')
+      and conname='chaotic_3x3_result_contact_v0184_fk' and convalidated)
+ union all
+ select 'Burst expanded order validation when legacy check exists', 'valid',
+  case when not exists(
+   select 1 from constraints where conrelid=to_regclass('public.chaotic_preview_burst_order_plans')
+    and fingerprint='6c18501eb48f595d94617a93c106c181')
+  or exists(
+   select 1 from constraints where conrelid=to_regclass('public.chaotic_preview_burst_order_plans')
+    and fingerprint='749edc813f5daa8cadfe42a091752d68' and convalidated)
+  then 'valid' else 'missing' end
+)
+select current_setting('server_version') as server_version, count(*) as checked,
+ count(*) filter (where observed is distinct from expected) as mismatches,
+ coalesce(jsonb_agg(jsonb_build_object('object',object,'expected',expected,'observed',observed) order by object)
+  filter (where observed is distinct from expected),'[]'::jsonb) as differences
+from checks;
+commit;
