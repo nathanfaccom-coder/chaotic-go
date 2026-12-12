@@ -1,11 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
-if [[ $# -lt 2 || $# -gt 3 || "${3:-map}" != map || "$(docker inspect --format '{{.HostConfig.NetworkMode}}' "$1")" != none ]]; then
-  echo "Usage: bash $0 POSTGRES_CONTAINER_WITHOUT_NETWORK TEST_DATABASE [map]" >&2
+mode=${3:-}
+if [[ $# -lt 2 || $# -gt 3 || ( -n "$mode" && "$mode" != map && "$mode" != pause ) ||
+  "$(docker inspect --format '{{.HostConfig.NetworkMode}}' "$1")" != none ]]; then
+  echo "Usage: bash $0 POSTGRES_CONTAINER_WITHOUT_NETWORK TEST_DATABASE [map|pause]" >&2
   exit 2
 fi
 pg=(docker exec -i "$1" psql -X -qAt -U postgres -d "$2" -v ON_ERROR_STOP=1)
 test "$("${pg[@]}" -c 'select not exists(select 1 from auth.users)')" = t
+if [[ "$mode" == pause ]]; then
+  test "$("${pg[@]}" -c 'select enabled from chaotic_internal.duardin_capture_control where singleton')" = t
+fi
 ids=$("${pg[@]}" -F ' ' -c 'select gen_random_uuid(),gen_random_uuid(),gen_random_uuid()')
 read -r owner encounter press <<< "$ids"
 fixture_dir=$(cd -- "$(dirname -- "$0")" && pwd)
@@ -16,6 +21,9 @@ cleanup(){
   local status=$?
   if [[ -n "$first_pid" ]]; then wait "$first_pid" || true; fi
   if [[ -n "$second_pid" ]]; then wait "$second_pid" || true; fi
+  if [[ "$mode" == pause ]]; then
+    "${pg[@]}" -c 'update chaotic_internal.duardin_capture_control set enabled=true where singleton' || status=1
+  fi
   if ! "${pg[@]}" -v owner="$owner" <<'SQL'
 delete from auth.users where id=:'owner';
 SQL
@@ -67,11 +75,13 @@ SQL
 test "$state" = '1|1|0'
 echo 'PASS: concurrent fourth hits returned one winning receipt and issued one unpublished DNA card.'
 
-if [[ "${3:-}" == map ]]; then
+if [[ -n "$mode" ]]; then
   marker=$("${pg[@]}" -c 'select gen_random_uuid()')
   "${pg[@]}" -c "set role service_role;
     select public.chaotic_allow_duardin_map_encounter('$marker','$owner',now()+interval '1 hour',0,0);" >/dev/null
   attempt="select public.chaotic_begin_duardin_map_encounter('$marker',0,0)-'server_time';"
+fi
+if [[ "$mode" == map ]]; then
   "${pg[@]}" -c "set application_name='$first'; begin; $authenticate $attempt select pg_sleep(3); commit;" >"$receipts/first" &
   first_pid=$!
   wait_for_session "$first" "wait_event='PgSleep'"
@@ -86,4 +96,23 @@ if [[ "${3:-}" == map ]]; then
   [[ "$snapshot" == *'"status": "active"'* ]]
   test "$snapshot" = "$(cat "$receipts/second")"
   echo 'PASS: concurrent radar openings started one scanner and returned the same schedule and deadline.'
+fi
+
+if [[ "$mode" == pause ]]; then
+  "${pg[@]}" -c "set application_name='$first'; begin;
+    update chaotic_internal.duardin_capture_control set enabled=false where singleton;
+    select pg_sleep(5); commit;" >"$receipts/first" &
+  first_pid=$!
+  wait_for_session "$first" "wait_event='PgSleep'"
+  "${pg[@]}" -c "set application_name='$second'; $authenticate $attempt" >"$receipts/second" 2>&1 &
+  second_pid=$!
+  wait_for_session "$second" "wait_event_type='Lock'"
+  wait "$first_pid"
+  if wait "$second_pid"; then
+    echo 'Starting a new scan succeeded after a concurrent pause committed.' >&2
+    exit 1
+  fi
+  rg -q 'Captura de Duardin temporariamente suspensa' "$receipts/second"
+  test "$("${pg[@]}" -c "select started_at is null from chaotic_internal.duardin_scanner_encounters where encounter_id='$marker'")" = t
+  echo 'PASS: a radar start waited for the concurrent pause and left its marker unstarted.'
 fi

@@ -7,7 +7,8 @@ const migrations=[
  'duardin-scanner.sql',
  'duardin-scanner-map.sql',
  'duardin-album.sql',
- 'duardin-combat-provenance.sql'
+ 'duardin-combat-provenance.sql',
+ 'duardin-capture-pause.sql'
 ];
 
 const preflight=`do $preflight$
@@ -28,6 +29,7 @@ begin
  end loop;
 
  if to_regclass('chaotic_internal.duardin_capture_receipts') is not null
+  or to_regclass('chaotic_internal.duardin_capture_control') is not null
   or to_regclass('chaotic_internal.duardin_scanner_encounters') is not null
   or to_regclass('chaotic_internal.duardin_scanner_presses') is not null
   or to_regclass('chaotic_internal.duardin_combat_legacy_copies') is not null

@@ -43,6 +43,7 @@ with native_functions(signature, expected) as (
 ), installation_markers(name) as (
  values ('chaotic_internal.duardin_1x1_identity'), ('chaotic_internal.duardin_3x3_identity'),
  ('chaotic_internal.duardin_105_intents'), ('chaotic_internal.duardin_capture_receipts'),
+ ('chaotic_internal.duardin_capture_control'),
  ('chaotic_internal.duardin_scanner_encounters'), ('chaotic_internal.duardin_scanner_presses'),
  ('chaotic_internal.duardin_combat_legacy_copies')
 ), preparation as (

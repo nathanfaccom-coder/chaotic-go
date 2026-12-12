@@ -10,8 +10,9 @@ import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 
 const [container,database,mode]=process.argv.slice(2);
-assert.ok(!mode||['map','album','journey'].includes(mode),'Expected optional map, album or journey mode.');
-const journey=mode==='journey';
+assert.ok(!mode||['map','album','journey','journey-paused'].includes(mode),'Expected optional map, album, journey or journey-paused mode.');
+const pauseDuringJourney=mode==='journey-paused';
+const journey=mode==='journey'||pauseDuringJourney;
 const fromMap=mode==='map'||journey;
 const discardFromAlbum=mode==='album';
 assert.ok(container&&database,'Pass a disposable PostgreSQL container and database.');
@@ -503,6 +504,15 @@ try {
   pg('',...fixtureVars,'-f',fixtureDir+'/duardin-journey.fixture.sql');
   const host=await newTab();
   await playArena(host,sessionId,'protect','lobby-duardin-1x1-protect');
+  if(pauseDuringJourney){
+   const protectedReceipt=`select receipt from public.chaotic_preview_duardin_1x1_reactions where lobby_id='${rooms.protect.id}' and turn_no=3`;
+   const saved=pg(protectedReceipt);
+   assert.ok(saved,'The first match must already have a settled protection receipt.');
+   pg(readFileSync(new URL('duardin-capture-pause.sql',import.meta.url),'utf8'));
+   assert.equal(pg('select enabled from chaotic_internal.duardin_capture_control where singleton'),'f');
+   assert.equal(pg(protectedReceipt),saved);
+   console.log('PASS: the operator paused capture without changing an existing 1x1 receipt.');
+  }
   await playArena(host,sessionId,'reflect','lobby-duardin-1x1-reflect');
   assert.deepEqual(arenaCalls.map(x=>[x.scenario,x.side,x.method,x.choice]),[
    ['protect','host','chaotic_apply_preview_hp_projection',null],

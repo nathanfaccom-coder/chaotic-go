@@ -3,6 +3,23 @@
 begin;
 
 create schema if not exists chaotic_internal;
+create table chaotic_internal.duardin_capture_control (
+ singleton boolean primary key check (singleton),
+ enabled boolean not null
+);
+-- Direct staging fixtures start open. The release package always commits paused.
+insert into chaotic_internal.duardin_capture_control(singleton,enabled) values(true,true);
+alter table chaotic_internal.duardin_capture_control enable row level security;
+revoke all on chaotic_internal.duardin_capture_control from public,anon,authenticated,service_role;
+
+-- Keep admission and the operator's pause ordered until the transaction ends.
+create function chaotic_internal.lock_duardin_capture_admission()
+returns boolean language sql set search_path=''
+as $fn$
+ select coalesce((select enabled from chaotic_internal.duardin_capture_control where singleton for share),false);
+$fn$;
+revoke all on function chaotic_internal.lock_duardin_capture_admission() from public,anon,authenticated,service_role;
+
 create table chaotic_internal.duardin_capture_receipts (
  capture_id uuid primary key,
  owner_id uuid not null references auth.users(id) on delete cascade,
@@ -14,8 +31,8 @@ create table chaotic_internal.duardin_capture_receipts (
 alter table chaotic_internal.duardin_capture_receipts enable row level security;
 revoke all on chaotic_internal.duardin_capture_receipts from public,anon,authenticated,service_role;
 
-create function public.chaotic_authorize_duardin_capture(p_capture_id uuid,p_owner_id uuid,p_expires_at timestamptz)
-returns uuid language plpgsql security definer set search_path=''
+create function chaotic_internal.issue_duardin_capture(p_capture_id uuid,p_owner_id uuid,p_expires_at timestamptz)
+returns uuid language plpgsql set search_path=''
 as $fn$
 declare
  registered chaotic_internal.duardin_capture_receipts;
@@ -46,6 +63,19 @@ begin
  if registered.owner_id is distinct from p_owner_id or registered.expires_at is distinct from p_expires_at
  then raise exception 'Captura já autorizada com dados diferentes';end if;
  return registered.capture_id;
+end;
+$fn$;
+revoke all on function chaotic_internal.issue_duardin_capture(uuid,uuid,timestamptz)
+ from public,anon,authenticated,service_role;
+
+create function public.chaotic_authorize_duardin_capture(p_capture_id uuid,p_owner_id uuid,p_expires_at timestamptz)
+returns uuid language plpgsql security definer set search_path=''
+as $fn$
+begin
+ if not chaotic_internal.lock_duardin_capture_admission() and not exists(
+  select 1 from chaotic_internal.duardin_capture_receipts where capture_id=p_capture_id)
+ then raise exception 'Captura de Duardin temporariamente suspensa';end if;
+ return chaotic_internal.issue_duardin_capture(p_capture_id,p_owner_id,p_expires_at);
 end;
 $fn$;
 revoke all on function public.chaotic_authorize_duardin_capture(uuid,uuid,timestamptz) from public,anon,authenticated,service_role;

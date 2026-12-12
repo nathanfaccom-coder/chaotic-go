@@ -41,7 +41,8 @@ as $fn$
  from chaotic_internal.duardin_scanner_encounters e
  left join chaotic_internal.duardin_capture_receipts c on c.capture_id=e.encounter_id and c.owner_id=e.owner_id
  where e.owner_id=auth.uid() and e.latitude is not null and (
-  (e.started_at is null and e.available_until>statement_timestamp()) or
+  (e.started_at is null and e.available_until>statement_timestamp()
+   and exists(select 1 from chaotic_internal.duardin_capture_control where singleton and enabled)) or
   (e.won_at is null and e.started_at+interval '10 seconds'>statement_timestamp()) or
   (e.won_at is not null and c.claimed_at is null and c.expires_at>statement_timestamp())
  );
@@ -51,19 +52,18 @@ grant execute on function public.chaotic_list_duardin_map_encounters() to authen
 
 -- Both entry points lock the same row before calling the shared scanner.
 -- Keep locationless staging fixtures working without permitting a radar bypass.
-alter function public.chaotic_begin_duardin_scanner(uuid) set schema chaotic_internal;
-revoke all on function chaotic_internal.chaotic_begin_duardin_scanner(uuid) from public,anon,authenticated,service_role;
-
-create function public.chaotic_begin_duardin_scanner(p_encounter_id uuid)
+create or replace function public.chaotic_begin_duardin_scanner(p_encounter_id uuid)
 returns jsonb language plpgsql security definer set search_path=''
 as $fn$
-declare marker_latitude double precision;
+declare
+ capture_enabled boolean:=chaotic_internal.lock_duardin_capture_admission();
+ marker_latitude double precision;
 begin
  select e.latitude into marker_latitude from chaotic_internal.duardin_scanner_encounters e
   where e.encounter_id=p_encounter_id and e.owner_id=auth.uid() for update;
  if not found then raise exception 'Encontro do scanner não autorizado';end if;
  if marker_latitude is not null then raise exception 'Abra o encontro de Duardin pelo radar';end if;
- return chaotic_internal.chaotic_begin_duardin_scanner(p_encounter_id);
+ return chaotic_internal.chaotic_begin_duardin_scanner(p_encounter_id,capture_enabled);
 end;
 $fn$;
 revoke all on function public.chaotic_begin_duardin_scanner(uuid) from public,anon,authenticated,service_role;
@@ -75,6 +75,7 @@ create function public.chaotic_begin_duardin_map_encounter(
 returns jsonb language plpgsql security definer set search_path=''
 as $fn$
 declare
+ capture_enabled boolean:=chaotic_internal.lock_duardin_capture_admission();
  encounter chaotic_internal.duardin_scanner_encounters;
  haversine double precision;
 begin
@@ -83,6 +84,7 @@ begin
  if not found then raise exception 'Encontro do mapa não autorizado';end if;
 
  if encounter.started_at is null then
+  if not capture_enabled then raise exception 'Captura de Duardin temporariamente suspensa';end if;
   if encounter.available_until<=clock_timestamp() then raise exception 'Encontro do mapa expirado';end if;
   if p_player_latitude is null or p_player_longitude is null
    or p_player_latitude not between -90 and 90 or p_player_longitude not between -180 and 180
@@ -96,7 +98,7 @@ begin
   then raise exception 'Fora de alcance. Aproxime-se a até 1000 m de Duardin';end if;
  end if;
 
- return chaotic_internal.chaotic_begin_duardin_scanner(p_encounter_id);
+ return chaotic_internal.chaotic_begin_duardin_scanner(p_encounter_id,capture_enabled);
 end;
 $fn$;
 revoke all on function public.chaotic_begin_duardin_map_encounter(uuid,double precision,double precision)

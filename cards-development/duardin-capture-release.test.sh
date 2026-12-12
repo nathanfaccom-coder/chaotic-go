@@ -167,13 +167,16 @@ pg "$work" <<'SQL'
 delete from public.chaotic_lobbies where id='d0500000-0000-4000-8000-000000000003';
 delete from auth.users where id in ('d0500000-0000-4000-8000-000000000001','d0500000-0000-4000-8000-000000000002');
 SQL
-pg "$work" <"$fixture_dir/duardin-combat-provenance.test.sql"
+pg "$work" <"$fixture_dir/duardin-capture-pause.test.sql"
 if [[ "$mode" == full ]]; then
   pg "$work" <"$fixture_dir/duardin-105-integration.test.sql"
   bash "$fixture_dir/duardin-1x1-concurrency.test.sh" "$container" "$work" combined-reflection
   bash "$fixture_dir/duardin-3x3-bomb-205-concurrency.test.sh" "$container" "$work" reflection
 fi
-node "$fixture_dir/duardin-scanner-browser.test.mjs" "$container" "$work" journey
+pg "$work" -c 'update chaotic_internal.duardin_capture_control set enabled=true where singleton'
+pg "$work" <"$fixture_dir/duardin-combat-provenance.test.sql"
+bash "$fixture_dir/duardin-scanner-concurrency.test.sh" "$container" "$work" pause
+node "$fixture_dir/duardin-scanner-browser.test.mjs" "$container" "$work" journey-paused
 test "$(pg "$work" -c 'select not exists(select 1 from auth.users) and not exists(select 1 from public.chaotic_lobbies)
  and not exists(select 1 from public.chaotic_game_nodes)
  and not exists(select 1 from chaotic_internal.duardin_capture_receipts);')" = t

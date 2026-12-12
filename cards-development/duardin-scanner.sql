@@ -35,6 +35,8 @@ as $fn$
 begin
  if p_encounter_id is null or p_owner_id is null or p_available_until is null or not isfinite(p_available_until)
  then raise exception 'Dados inválidos para o encontro de Duardin';end if;
+ if not chaotic_internal.lock_duardin_capture_admission()
+ then raise exception 'Captura de Duardin temporariamente suspensa';end if;
  insert into chaotic_internal.duardin_scanner_encounters(encounter_id,owner_id,available_until)
  select p_encounter_id,p_owner_id,p_available_until where p_available_until>statement_timestamp()
  on conflict(encounter_id) do nothing;
@@ -47,8 +49,8 @@ $fn$;
 revoke all on function public.chaotic_allow_duardin_scanner(uuid,uuid,timestamptz) from public,anon,authenticated,service_role;
 grant execute on function public.chaotic_allow_duardin_scanner(uuid,uuid,timestamptz) to service_role;
 
-create function public.chaotic_begin_duardin_scanner(p_encounter_id uuid)
-returns jsonb language plpgsql security definer set search_path='' set timezone='UTC'
+create function chaotic_internal.chaotic_begin_duardin_scanner(p_encounter_id uuid,p_capture_enabled boolean)
+returns jsonb language plpgsql set search_path='' set timezone='UTC'
 as $fn$
 declare
  run chaotic_internal.duardin_scanner_encounters;
@@ -61,6 +63,7 @@ begin
   where e.encounter_id=p_encounter_id and e.owner_id=auth.uid() for update;
  if not found then raise exception 'Encontro do scanner não autorizado';end if;
  if run.started_at is null then
+  if not p_capture_enabled then raise exception 'Captura de Duardin temporariamente suspensa';end if;
   if run.available_until<=clock_timestamp() then raise exception 'Encontro do scanner expirado';end if;
   -- Use the scanner's percentage coordinates and provide two consecutive
   -- alignment frames for each target in a random order.
@@ -81,6 +84,13 @@ begin
   'status',case when run.won_at is not null then 'won' when sampled_at>=run.started_at+interval '10 seconds'
    then 'expired' else 'active' end);
 end;
+$fn$;
+revoke all on function chaotic_internal.chaotic_begin_duardin_scanner(uuid,boolean) from public,anon,authenticated,service_role;
+
+create function public.chaotic_begin_duardin_scanner(p_encounter_id uuid)
+returns jsonb language sql security definer set search_path=''
+as $fn$
+ select chaotic_internal.chaotic_begin_duardin_scanner(p_encounter_id,chaotic_internal.lock_duardin_capture_admission());
 $fn$;
 revoke all on function public.chaotic_begin_duardin_scanner(uuid) from public,anon,authenticated,service_role;
 grant execute on function public.chaotic_begin_duardin_scanner(uuid) to authenticated;
@@ -127,7 +137,7 @@ begin
    + ((target.position->>'y')::integer-(reticle->>'y')::integer)^2<=64;
  completed:=cardinality(hits)=4;
  if completed then
-  perform public.chaotic_authorize_duardin_capture(run.encounter_id,run.owner_id,pressed_at+interval '10 minutes');
+  perform chaotic_internal.issue_duardin_capture(run.encounter_id,run.owner_id,pressed_at+interval '10 minutes');
  end if;
  update chaotic_internal.duardin_scanner_encounters set hit_targets=hits,
   won_at=case when completed then pressed_at end where encounter_id=p_encounter_id;

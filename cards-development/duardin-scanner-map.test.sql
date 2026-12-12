@@ -36,7 +36,7 @@ declare
 begin
  insert into auth.users(id) values(owner),(outsider);
  if has_function_privilege('authenticated','public.chaotic_allow_duardin_map_encounter(uuid,uuid,timestamptz,double precision,double precision)','execute')
-  or has_function_privilege('authenticated','chaotic_internal.chaotic_begin_duardin_scanner(uuid)','execute')
+  or has_function_privilege('authenticated','chaotic_internal.chaotic_begin_duardin_scanner(uuid,boolean)','execute')
   or has_function_privilege('anon','public.chaotic_list_duardin_map_encounters()','execute')
   or has_function_privilege('anon','public.chaotic_begin_duardin_map_encounter(uuid,double precision,double precision)','execute')
  then raise exception 'Unexpected map privileges';end if;
