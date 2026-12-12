@@ -10,8 +10,10 @@ import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 
 const [container,database,mode]=process.argv.slice(2);
-assert.ok(!mode||['map','album','journey','journey-paused'].includes(mode),'Expected optional map, album, journey or journey-paused mode.');
-const pauseDuringJourney=mode==='journey-paused';
+assert.ok(!mode||['map','album','journey','journey-paused','journey-activated','legacy-activation'].includes(mode),'Unknown scanner fixture mode.');
+const legacyActivation=mode==='legacy-activation';
+const gameBootstrap=mode==='journey-activated'||legacyActivation;
+const pauseDuringJourney=mode==='journey-paused'||mode==='journey-activated';
 const journey=mode==='journey'||pauseDuringJourney;
 const fromMap=mode==='map'||journey;
 const discardFromAlbum=mode==='album';
@@ -39,8 +41,9 @@ const baseline=journey?[
 ]:[{id:'legacy',nome:'Johnes'}];
 pg(`insert into auth.users(id) values('${owner}');
  insert into public.chaotic_game_nodes(user_id,node_path,data) values('${owner}','album',${sql(JSON.stringify(baseline))});
- set role service_role; select public.${authorize};`);
+ ${legacyActivation?'':`set role service_role; select public.${authorize};`}`);
 const allowed={
+ chaotic_get_duardin_client_capabilities:[],
  chaotic_list_duardin_map_encounters:[],
  chaotic_begin_duardin_map_encounter:['p_encounter_id','p_player_latitude','p_player_longitude'],
  chaotic_begin_duardin_scanner:['p_encounter_id'],
@@ -49,7 +52,11 @@ const allowed={
  chaotic_claim_duardin_capture:['p_capture_id'],
  chaotic_discard_duardin:['p_instance_id']
 };
-const adapter=`export const db={};export const ref=(_,path)=>path; export const onValue=()=>{};
+const adapter=`export const db={};export const ref=(_,path)=>path;
+ export const onValue=(path,callback)=>{
+  if(path==='jogadores/${owner}/album')get(path).then(callback);
+  return ()=>{};
+ };
  function pathToDeck(path){
   const match=/^jogadores\\/${owner}\\/decks\\/((?:1x1|3x3|6x6)_(?:slot_)?1)$/.exec(path);
   return match&&'/deck/'+match[1];
@@ -60,7 +67,7 @@ const adapter=`export const db={};export const ref=(_,path)=>path; export const 
   const response=await fetch(target,{method:'POST',body:JSON.stringify(value)});
   if(!response.ok)throw Error(await response.text());
  }
- export const remove=set;export const installDbCompat=()=>{};
+ export const remove=set;export const installDbCompat=()=>{};export const migratePreviousTest=async()=>{};
  export const update=path=>{if(!path.endsWith('/posicao'))throw Error('Unexpected update '+path);};
  export async function get(path){
   const data=await (await fetch(pathToDeck(path)||'/album')).json();
@@ -88,8 +95,12 @@ const mapAdapter=`
 `;
 const testScript=`<pre id="test-result">pending</pre><script src="/cartas.js"></script><script>
  const fromMap=${fromMap};
- window.CHAOTIC_DUARDIN_CAPTURE_STAGING=true;window.ChaoticAuthUser={id:'${owner}'};
- window.ChaoticAuth={getClient:()=>({rpc:async (method,args)=>{
+ const user={id:'${owner}'};
+ if(!${gameBootstrap}){
+  window.CHAOTIC_DUARDIN_CAPTURE_STAGING=true;
+  window.ChaoticAuthUser=user;
+ }
+ window.ChaoticAuth={requireUser:async()=>user,getClient:()=>({rpc:async (method,args={})=>{
   const result=await (await fetch('/rpc',{method:'POST',body:JSON.stringify({method,args})})).json();
   if(fromMap&&method==='chaotic_begin_duardin_map_encounter'&&result.data){
    const started=sessionStorage.getItem('started');
@@ -102,11 +113,23 @@ const testScript=`<pre id="test-result">pending</pre><script src="/cartas.js"></
  window.Audio=class {paused=true;play(){return Promise.resolve();}pause(){}};
  window.addEventListener('error',e=>document.getElementById('test-result').textContent='FAIL '+e.message);
  </script><script type="module">
- import {iniciarMinigame} from '/script.js';
  const get=id=>document.getElementById(id);
  const until=async fn=>{for(let i=0;i<500;i++){if(fn())return; await new Promise(r=>setTimeout(r,25));}throw Error('timeout '+get('segundos').innerText+' '+get('stat-energia').innerText);};
  async function playFixture(){
  try {
+  if(${gameBootstrap}){
+   await import('/full-game-bootstrap.js?v=release-134');
+   const connected=()=>get('cloud-status').textContent.startsWith('Conta conectada.');
+   await until(()=>connected()||!get('cloud-alert').hidden);
+   if(!connected())throw Error(get('cloud-alert-text').textContent);
+   if((window.CHAOTIC_DUARDIN_CAPTURE_STAGING===true)!==${!legacyActivation})throw Error('Unexpected Duardin activation after login');
+   if(${legacyActivation}){
+    await until(()=>window.inventario?.some(card=>card.id==='legacy'));
+    get('test-result').textContent='PASS';
+    return;
+   }
+  }
+  const {iniciarMinigame}=await import('/script.js?v=release-134');
   const phase=sessionStorage.getItem('phase');
   const markers=()=>document.querySelectorAll('#meu-mapa button[title="Duardin"]');
   if(fromMap){
@@ -212,6 +235,10 @@ const arenaTables=new Set([
 const arenaMethods={
  chaotic_apply_preview_hp_projection:['p_expected_turn'],
  chaotic_respond_preview_duardin_1x1:['p_expected_turn','p_choice'],
+ chaotic_get_preview_1x1_viper_result:[],
+ chaotic_get_preview_1x1_bomb_205:[],
+ chaotic_get_preview_3x3_bomb_205:[],
+ chaotic_get_preview_3x3_borrowed_105_priority:[],
  chaotic_get_preview_3x3_safe_state:[],
  chaotic_get_preview_3x3_safe_inspections:[],
  chaotic_get_preview_3x3_resume_status:[],
@@ -231,8 +258,10 @@ function arenaPage(base,actor,room){
  <main id="tela-menu"></main><section id="tela-entrada-drome"></section>
  <script src="/cartas.js"></script><script>
  window.fixturePageKey=${JSON.stringify(randomUUID())};
- window.CHAOTIC_DUARDIN_1X1_STAGING=true;
- window.CHAOTIC_DUARDIN_105_STAGING=true;
+ if(!${gameBootstrap}){
+  window.CHAOTIC_DUARDIN_1X1_STAGING=true;
+  window.CHAOTIC_DUARDIN_105_STAGING=true;
+ }
  window.ChaoticAuthUser={id:${JSON.stringify(actor)}};
  const call=async(kind,body)=>(await fetch(${JSON.stringify(base)}+'/'+kind,{method:'POST',body:JSON.stringify(body)})).json();
  function from(table){
@@ -241,11 +270,18 @@ function arenaPage(base,actor,room){
    maybeSingle(){return call('rows',{table,columns,single:true});},
    then(ok,fail){return call('rows',{table,columns,single:false}).then(ok,fail);}};
  }
- window.ChaoticAuth={getClient:()=>({from,rpc:(method,args)=>call('rpc',{method,args}),
+ window.ChaoticAuth={getClient:()=>({from,rpc:(method,args={})=>call('rpc',{method,args}),
   channel:()=>({on(){return this;},subscribe(){return this;}}),removeChannel(){}})};
  localStorage.setItem(${JSON.stringify('chaotic-go:last-room:'+actor)},
   JSON.stringify({id:${JSON.stringify(room)},expires_at:new Date(Date.now()+3600000).toISOString()}));
- </script><script src="/chaotic-lobby.js"></script><script>window.abrirSalaPrivadaDrome()</script>`;
+ </script><script type="module">
+ if(${gameBootstrap}){
+  const {activateDuardinClient}=await import('/cards-development/duardin-client.mjs?v=release-134');
+  if(!await activateDuardinClient(window.ChaoticAuth.getClient()))throw Error('Duardin did not activate in DROME');
+ }
+ await import('/chaotic-lobby.js?v=release-134');
+ window.abrirSalaPrivadaDrome();
+ </script>`;
 }
 const server=createServer(async(req,res)=>{
  const path=new URL(req.url,'http://127.0.0.1').pathname;
@@ -260,7 +296,8 @@ const server=createServer(async(req,res)=>{
    res.setHeader('Content-Type','image/png');
    return res.end(readFileSync(new URL('..'+path,import.meta.url)));
   }
-  if(journey&&(path==='/chaotic-lobby.js'||/^\/cards-development\/[a-z0-9-]+\.mjs$/.test(path))){
+  if(((journey||gameBootstrap)&&(path==='/chaotic-lobby.js'||/^\/cards-development\/[a-z0-9-]+\.mjs$/.test(path)))||
+   (gameBootstrap&&['/full-game-bootstrap.js','/batalha.js','/training-history.js','/official-rewards.js'].includes(path))){
    res.setHeader('Content-Type','text/javascript; charset=utf-8');
    return res.end(read(path.slice(1)));
   }
@@ -301,6 +338,9 @@ const server=createServer(async(req,res)=>{
     const projected=body.columns&&body.columns!=='*'?rows.map(row=>
      Object.fromEntries(body.columns.split(',').map(key=>[key,row[key]]))):rows;
     data=body.single?projected[0]??null:projected;
+   }else if(body.method==='chaotic_get_duardin_client_capabilities'){
+    assert.ok(gameBootstrap);
+    data=JSON.parse(pg(`${signed(actor)} select public.chaotic_get_duardin_client_capabilities();`));
    }else{
     assert.equal(body.args.p_lobby_id,id);
     if(body.method==='chaotic_ping_preview_3x3_player'){
@@ -312,7 +352,7 @@ const server=createServer(async(req,res)=>{
      const args=[sql(id),...arenaMethods[body.method].map(key=>sql(body.args[key]??null))].join(',');
      const rpc=`public.${body.method}(${args})`;
      const query=body.method==='chaotic_preview_duardin_105_knockouts'
-      ?`select coalesce(jsonb_agg(k),'[]') from ${rpc} k;`:`select to_jsonb(${rpc});`;
+      ?`select coalesce(jsonb_agg(k),'[]') from ${rpc} k;`:`select coalesce(to_jsonb(${rpc}),'null');`;
      data=JSON.parse(pg(`${signed(actor)} ${query}`));
      if(body.method.startsWith('chaotic_apply_preview')||body.method.startsWith('chaotic_respond_preview')
        ||body.method==='chaotic_preview_duardin_105_choose'||body.args.p_choice){
@@ -495,7 +535,11 @@ try {
   targets:document.querySelectorAll('.alvo-circulo').length,ready:document.readyState,watch:typeof window.testGps
  })`,returnByValue:true},sessionId)).result.value;
  assert.equal(state,'PASS',`UI: ${diagnosis}; RPCs: ${rpcCalls.join(', ')}`);
- assert.equal(pg(`select count(*) from chaotic_internal.duardin_capture_receipts where owner_id='${owner}' and claimed_at is not null`),'1');
+ if(!legacyActivation)assert.equal(pg(`select count(*) from chaotic_internal.duardin_capture_receipts where owner_id='${owner}' and claimed_at is not null`),'1');
+ if(gameBootstrap){
+  assert.ok(rpcCalls.includes('chaotic_get_duardin_client_capabilities'));
+  if(legacyActivation)assert.deepEqual(rpcCalls,['chaotic_get_duardin_client_capabilities']);
+ }
  if(journey){
   fixtureDir=docker('exec',container,'mktemp','-d');
   for(const name of ['duardin-journey.fixture.sql','duardin-journey-3x3.fixture.sql','duardin-1x1-viper.test.sql']){
@@ -529,7 +573,7 @@ try {
   assert.equal(pg(`select count(*) from chaotic_internal.duardin_capture_receipts where owner_id='${owner}' and discarded_at is not null`),'1');
   console.log('PASS: Guardar and the album discard button kept the original legacy card and recorded an explicit discard.');
  }
- console.log(fromMap
+ console.log(legacyActivation?'PASS: the normal scanner bootstrap loaded the legacy album without deployment support.':fromMap
   ? 'PASS: the radar enforced distance, restored an active scan and recovered DNA after reload, then removed the claimed marker.'
   : 'PASS: actual scanner.html and script.js played the authorized fixture into the isolated PostgreSQL album.');
 }finally{

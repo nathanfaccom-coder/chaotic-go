@@ -13,6 +13,7 @@ fixture_dir=$(cd -- "$(dirname -- "$0")" && pwd)
 work="duardin_install_$$"
 failed="duardin_install_failed_$$"
 restored="duardin_restore_$$"
+legacy="duardin_legacy_client_$$"
 temp=$(mktemp -d)
 databases=()
 cleanup(){
@@ -86,6 +87,9 @@ if [[ "$mode" == full ]]; then
     exit 1
   fi
   node "$fixture_dir/duardin-release-bundle.mjs" >"$temp/capture.sql"
+  docker exec "$container" createdb -U postgres -T "$baseline" "$legacy"
+  databases+=("$legacy")
+  node "$fixture_dir/duardin-scanner-browser.test.mjs" "$container" "$legacy" legacy-activation
 else
   node "$fixture_dir/duardin-capture-bundle.mjs" >"$temp/capture.sql"
 fi
@@ -169,6 +173,7 @@ delete from auth.users where id in ('d0500000-0000-4000-8000-000000000001','d050
 SQL
 pg "$work" <"$fixture_dir/duardin-capture-pause.test.sql"
 if [[ "$mode" == full ]]; then
+  pg "$work" <"$fixture_dir/duardin-client-capabilities.test.sql"
   pg "$work" <"$fixture_dir/duardin-105-integration.test.sql"
   bash "$fixture_dir/duardin-1x1-concurrency.test.sh" "$container" "$work" combined-reflection
   bash "$fixture_dir/duardin-3x3-bomb-205-concurrency.test.sh" "$container" "$work" reflection
@@ -176,7 +181,9 @@ fi
 pg "$work" -c 'update chaotic_internal.duardin_capture_control set enabled=true where singleton'
 pg "$work" <"$fixture_dir/duardin-combat-provenance.test.sql"
 bash "$fixture_dir/duardin-scanner-concurrency.test.sh" "$container" "$work" pause
-node "$fixture_dir/duardin-scanner-browser.test.mjs" "$container" "$work" journey-paused
+browser_mode=journey-paused
+if [[ "$mode" == full ]]; then browser_mode=journey-activated; fi
+node "$fixture_dir/duardin-scanner-browser.test.mjs" "$container" "$work" "$browser_mode"
 test "$(pg "$work" -c 'select not exists(select 1 from auth.users) and not exists(select 1 from public.chaotic_lobbies)
  and not exists(select 1 from public.chaotic_game_nodes)
  and not exists(select 1 from chaotic_internal.duardin_capture_receipts);')" = t

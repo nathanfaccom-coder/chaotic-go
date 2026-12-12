@@ -28,6 +28,7 @@ begin
   or to_regclass('chaotic_internal.duardin_3x3_identity') is not null
   or to_regclass('chaotic_internal.duardin_105_intents') is not null
   or to_regclass('chaotic_internal.duardin_capture_receipts') is not null
+  or to_regprocedure('public.chaotic_get_duardin_client_capabilities()') is not null
  then raise exception 'Duardin já possui uma instalação total ou parcial';end if;
 end;
 $combat_preflight$;`,
@@ -69,4 +70,6 @@ $combat_preflight$;`,
  ]
 };
 
-process.stdout.write(renderDuardinBundle(combatMigrations,captureMigrations));
+process.stdout.write(renderDuardinBundle(combatMigrations,captureMigrations,{
+ migrations:['duardin-client-capabilities.sql']
+}));

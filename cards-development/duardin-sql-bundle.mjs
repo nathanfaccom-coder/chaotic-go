@@ -16,7 +16,7 @@ function migrationBody(file){
 
 export function renderDuardinBundle(...sections){
  const statements=sections.flatMap(({preflight,migrations})=>[
-  preflight,
+  ...(preflight?[preflight]:[]),
   ...migrations.map(file=>'-- '+file+'\n'+migrationBody(file))
  ]);
  return [

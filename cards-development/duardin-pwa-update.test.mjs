@@ -22,7 +22,8 @@ const files=[
  'index.html','scanner-completo.html','style.css','logo.png','manifest.json','sw.js',
  'cartas.js','efeitos.js','entrada-drome.js','card-stats-alignment.js','supabase-config.js','auth-client.js',
  'full-game-bootstrap.js','supabase-game-bridge.js','script.js','batalha.js','chaotic-lobby.js',
- 'cards-development/duardin-priority.mjs','cards-development/duardin-local.mjs','cards-development/duardin.mjs'
+ 'cards-development/duardin-priority.mjs','cards-development/duardin-local.mjs','cards-development/duardin.mjs',
+ 'cards-development/duardin-client.mjs'
 ];
 const old=new Map(files.filter(path=>!path.startsWith('cards-development/')).map(path=>[
  path,execFileSync('git',['show',`${deployedRef}:${path}`],{cwd:repo})
@@ -120,6 +121,7 @@ try{
    return {url:url.href,text:await response.text(),release:response.headers.get('X-Fixture-Release')};
   }
   const boot=await (await fetch(${bootstrap})).text();
+  const capability=await follow(boot,'duardin-client.mjs');
   const script=await follow(boot,'script.js');
   const lobby=await follow(boot,'chaotic-lobby.js');
   const battle=await follow(boot,'batalha.js');
@@ -127,9 +129,9 @@ try{
   const local=await follow(battle.text,'duardin-local.mjs');
   const rules=await follow(local.text,'duardin.mjs',local.url);
   const priority=await follow(lobby.text,'duardin-priority.mjs');
-  return [script,lobby,battle,bridge,local,rules,priority].map(({url,release})=>[url.split('?')[1],release]);
+  return [script,lobby,battle,bridge,local,rules,priority,capability].map(({url,release})=>[url.split('?')[1],release]);
  })()`);
- assert.deepEqual(imports,Array.from({length:7},()=>['v=release-'+candidate,candidate]));
+ assert.deepEqual(imports,Array.from({length:8},()=>['v=release-'+candidate,candidate]));
 
  await evaluate(`Promise.all([
   fetch('style.css',{headers:{Authorization:'Bearer fixture'},cache:'no-store'}),

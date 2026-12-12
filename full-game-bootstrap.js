@@ -26,6 +26,8 @@
     if(!user)return;
     window.ChaoticAuthUser=user;
     localStorage.setItem("chaoticUID",user.id);
+    const {activateDuardinClient}=await import("./cards-development/duardin-client.mjs?v=release-134");
+    await activateDuardinClient(ChaoticAuth.getClient());
     if(importer){
       importer.hidden=false;
       importer.onclick=async()=>{

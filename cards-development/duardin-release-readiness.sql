@@ -66,6 +66,9 @@ with native_functions(signature, expected) as (
  select 'public.chaotic_discard_duardin(text)', 'absent',
   case when to_regprocedure('public.chaotic_discard_duardin(text)') is null then 'absent' else 'present' end
  union all
+ select 'public.chaotic_get_duardin_client_capabilities()', 'absent',
+  case when to_regprocedure('public.chaotic_get_duardin_client_capabilities()') is null then 'absent' else 'present' end
+ union all
  select 'authenticated SELECT on public.chaotic_match_turns', 'true',
   has_table_privilege(to_regrole('authenticated'),to_regclass('public.chaotic_match_turns'),'SELECT')::text
  union all
