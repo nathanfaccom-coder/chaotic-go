@@ -77,6 +77,16 @@ begin
     ) as entry
     from public.chaotic_preview_3x3_allies a where lobby_id=room and actor_id=fixture_owner
    ) cards;
+   if to_regclass('chaotic_internal.duardin_combat_legacy_copies') is not null then
+    -- The combat fixture creates known synthetic pre-receipt copies with
+    -- controlled HP in each scenario. Register those exact copies as operator.
+    insert into chaotic_internal.duardin_combat_legacy_copies(owner_id,creature_instance_id,dna)
+    select g.user_id,c.card->>'id',chaotic_internal.normalize_duardin_combat_dna(c.card->'stats')
+     from public.chaotic_game_nodes g
+     cross join lateral chaotic_internal.duardin_album_entries(g.data) c
+     where g.user_id=fixture_owner and g.node_path='album' and c.card->>'nome'='Duardin'
+    on conflict(owner_id,creature_instance_id) do update set dna=excluded.dna;
+   end if;
    insert into public.chaotic_preview_3x3_hp_wallets
     (lobby_id,actor_id,position,creature_instance_id,creature_name,hp_initial,hp_max,hp_remaining,initialized_turn,damage_events)
    select room,actor_id,position,creature_instance_id,creature_name,
