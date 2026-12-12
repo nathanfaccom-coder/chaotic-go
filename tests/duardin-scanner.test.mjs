@@ -6,7 +6,9 @@ import {runInNewContext} from 'node:vm';
 const source=readFileSync(new URL('../script.js',import.meta.url),'utf8');
 const block=(from,to)=>source.slice(source.indexOf(from),source.indexOf(to,source.indexOf(from)+from.length));
 const dnaSource=block('function gerarDNA(', 'window.abrirDetalheCarta');
+const albumSource=block('function cartasDoAlbum(', 'onValue(albumRef,');
 const buttons=block('document.getElementById("btn-acao-dir").onclick', 'window.cancelarExclusao');
+const discardSource=block('window.excluirCartaConfirmada =', 'function voltarAoRadar(');
 const scannerSource=block('function mostrarCenaScanner(', 'function criarMarcadorMonstro(');
 const encounter='6ba64adb-36d1-447f-badc-32bd2e6ee703';
 const monster={id:17,nome:'Duardin',tribo:'Azul',cartaBlank:'duardin.png',disponivelCaptura:false,duardinEncounterId:encounter};
@@ -42,6 +44,10 @@ function fixture({enabled=true,status='active',beginDelay=0}={}){
     album={legacy:previous,[card.id]:card};
     return {data:{card}};
    }
+   if(method==='chaotic_discard_duardin'){
+    album={legacy:previous};
+    return {data:album};
+   }
    throw new Error('Unexpected scanner RPC: '+method);
   }})}};
  const context={window,document,MONSTROS:[monster,{id:1,statsMax:{coragem:90,poder:55,sabedoria:70,velocidade:40,energia:70}}],
@@ -50,6 +56,7 @@ function fixture({enabled=true,status='active',beginDelay=0}={}){
   timerInterval:null,miraInterval:null,
   mudarMusicaFundo(){},mostrarMensagemScanner:message=>messages.push(message),
   abrirDetalheCarta(...args){context.tipoDeCartaAtual=args[3];},voltarAoRadar(){context.tipoDeCartaAtual='';},
+  abrirAlbum(){context.tipoDeCartaAtual='album';},
   salvarAlbumNaNuvem(){writes++;},
   get:async()=>{
    if(albumFailures>0){albumFailures--;throw new Error('Álbum indisponível');}
@@ -59,7 +66,7 @@ function fixture({enabled=true,status='active',beginDelay=0}={}){
   setInterval(fn){timers.set(++timerId,fn);return timerId;},clearInterval:id=>timers.delete(id),
   setTimeout:fn=>{fn();return ++timerId;}
  };
- runInNewContext(dnaSource+buttons+scannerSource,context);
+ runInNewContext(dnaSource+albumSource+buttons+discardSource+scannerSource,context);
  return {window,document,calls,messages,scans,context,advance(ms){clock+=ms;for(const draw of timers.values())draw();},
   get writes(){return writes;},failScan(){failures++;},failAlbum(){albumFailures++;}};
 }
@@ -178,4 +185,17 @@ test('an existing creature still rolls DNA and saves through the local capture f
  assert.deepEqual(f.calls,[]);
  assert.equal(f.writes,1);
  assert.equal(f.window.inventario.at(-1).nome,'Johnes');
+});
+
+test('discarding a captured Duardin asks the server before adopting its album',async()=>{
+ const f=fixture({status:'won'});
+ f.context.inventario=[previous,card];
+ f.window.inventario=f.context.inventario;
+ f.context.cartaVisualizadaId=card.id;
+ const operation=f.window.excluirCartaConfirmada();
+ assert.deepEqual(f.window.inventario,[previous,card]);
+ await operation;
+ assert.deepEqual(f.calls,[{method:'chaotic_discard_duardin',args:{p_instance_id:card.id}}]);
+ assert.deepEqual([...f.window.inventario],[previous]);
+ assert.equal(f.writes,0);
 });

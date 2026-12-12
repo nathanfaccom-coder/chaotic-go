@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Run after the Duardin capture migration in an empty, network-disabled test database.
 set -euo pipefail
-if [[ $# -ne 2 || "$(docker inspect --format '{{.HostConfig.NetworkMode}}' "$1")" != none ]]; then
-  echo "Usage: bash $0 POSTGRES_CONTAINER_WITHOUT_NETWORK TEST_DATABASE" >&2
+if [[ $# -lt 2 || $# -gt 3 || "${3:-album}" != album || "$(docker inspect --format '{{.HostConfig.NetworkMode}}' "$1")" != none ]]; then
+  echo "Usage: bash $0 POSTGRES_CONTAINER_WITHOUT_NETWORK TEST_DATABASE [album]" >&2
   exit 2
 fi
 pg=(docker exec -i "$1" psql -X -qAt -U postgres -d "$2" -v ON_ERROR_STOP=1)
@@ -88,3 +88,28 @@ SQL
 )
 test "$state" = '3|3|t'
 echo 'PASS: concurrent authorization and claim replays agreed, and two different captures preserved the same album.'
+
+if [[ "${3:-}" == album ]]; then
+  ids=$("${pg[@]}" -c 'select gen_random_uuid(),gen_random_uuid()')
+  IFS='|' read -r claim_first legacy_first <<< "$ids"
+  "${pg[@]}" -c "set role service_role;
+   select public.chaotic_authorize_duardin_capture('$claim_first','$owner','$expiry');
+   select public.chaotic_authorize_duardin_capture('$legacy_first','$owner','$expiry');" >/dev/null
+  where_album="where user_id='$owner' and node_path='album'"
+  legacy="update public.chaotic_game_nodes set data='[{\"id\":105,\"favorito\":true}]' $where_album;"
+  race authenticated "select public.chaotic_claim_duardin_capture('$claim_first');" "$legacy"
+  race authenticated "$legacy" "select public.chaotic_claim_duardin_capture('$legacy_first');"
+  state=$("${pg[@]}" -c "select data @> '[{\"id\":105,\"favorito\":true}]', jsonb_array_length(data)
+   from public.chaotic_game_nodes $where_album;")
+  test "$state" = 't|6'
+  echo 'PASS: a stale album save and a capture preserved both changes with either transaction first.'
+
+  instance=$("${pg[@]}" -c "select 'duardin-'||instance_id from chaotic_internal.duardin_capture_receipts where capture_id='$claim_first';")
+  stale=$("${pg[@]}" -c "select quote_literal(data::text) from public.chaotic_game_nodes $where_album;")
+  race authenticated "select public.chaotic_discard_duardin('$instance');" \
+    "update public.chaotic_game_nodes set data=$stale $where_album;"
+  state=$("${pg[@]}" -c "select jsonb_array_length(data), data @> jsonb_build_array(jsonb_build_object('id','$instance'))
+   from public.chaotic_game_nodes $where_album;")
+  test "$state" = '5|f'
+  echo 'PASS: a concurrent stale album did not restore an explicitly discarded capture.'
+fi

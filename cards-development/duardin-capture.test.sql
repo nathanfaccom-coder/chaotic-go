@@ -85,7 +85,11 @@ begin
  reset role;
 
  -- If the player later discards the card, replay still returns the receipt.
- update public.chaotic_game_nodes set data='[]' where user_id=owner and node_path='album';
+ if to_regprocedure('public.chaotic_discard_duardin(text)') is not null then
+  perform public.chaotic_discard_duardin(receipt->'card'->>'id');
+ else
+  update public.chaotic_game_nodes set data='[]' where user_id=owner and node_path='album';
+ end if;
  if public.chaotic_claim_duardin_capture(capture) is distinct from receipt
   or (select data from public.chaotic_game_nodes where user_id=owner and node_path='album') is distinct from '[]'::jsonb
  then raise exception 'Retry re-added a card the player discarded';end if;
@@ -107,16 +111,17 @@ $exercise$;
 
 do $albums$
 declare
- owner uuid:=gen_random_uuid(); capture uuid; inserted jsonb; baseline jsonb; s record;
+ owner uuid; capture uuid; inserted jsonb; baseline jsonb; s record;
  expires timestamptz:=statement_timestamp()+interval '1 hour';
 begin
- insert into auth.users(id) values(owner);
- perform set_config('request.jwt.claim.sub',owner::text,true);
  for s in select * from (values
   ('[{"id":"legacy","favorito":true,"nome":"Johnes","stats":{"e":"35"}},null]'::jsonb),
   ('{"old-key":{"id":142,"favorito":false,"nome":"Kiru"},"empty":null}'::jsonb),
   ('true'::jsonb)
  ) v(initial_album) loop
+  owner:=gen_random_uuid();
+  insert into auth.users(id) values(owner);
+  perform set_config('request.jwt.claim.sub',owner::text,true);
   capture:=gen_random_uuid();
   baseline:=s.initial_album;
   insert into public.chaotic_game_nodes(user_id,node_path,data) values(owner,'album',baseline)
@@ -136,6 +141,9 @@ begin
   then raise exception 'Existing album entries or its format changed';end if;
  end loop;
 
+ owner:=gen_random_uuid();
+ insert into auth.users(id) values(owner);
+ perform set_config('request.jwt.claim.sub',owner::text,true);
  capture:=gen_random_uuid();
  perform public.chaotic_authorize_duardin_capture(capture,owner,expires);
  update chaotic_internal.duardin_capture_receipts set expires_at=statement_timestamp()-interval '1 second' where capture_id=capture;
@@ -146,7 +154,7 @@ begin
  perform public.chaotic_authorize_duardin_capture(capture,owner,expires);
  inserted:=public.chaotic_preview_duardin_capture(capture)->'card';
  baseline:=jsonb_build_array(jsonb_build_object('id',inserted->>'id','nome','Johnes'));
- update public.chaotic_game_nodes set data=baseline where user_id=owner and node_path='album';
+ insert into public.chaotic_game_nodes(user_id,node_path,data) values(owner,'album',baseline);
  perform pg_temp.expect_duardin_capture_error(format('select public.chaotic_claim_duardin_capture(%L)',capture),'já existe no álbum');
  if (select data from public.chaotic_game_nodes where user_id=owner and node_path='album') is distinct from baseline
   or exists(select 1 from chaotic_internal.duardin_capture_receipts where capture_id=capture and claimed_at is not null)
@@ -213,6 +221,10 @@ begin
  perform set_config('request.jwt.claim.sub',owner::text,true);
  set local role authenticated;
  card:=public.chaotic_claim_duardin_capture(capture)->'card';
+ if to_regprocedure('public.chaotic_discard_duardin(text)') is not null then
+  -- A stale pre-capture album arrives before the two native deck reads.
+  update public.chaotic_game_nodes set data='[]' where user_id=owner and node_path='album';
+ end if;
  insert into public.chaotic_game_nodes(user_id,node_path,data)
   values(owner,'decks/1x1_1',jsonb_build_object('criaturas',jsonb_build_array(null,null,null,null,null,card->>'id')));
  perform public.chaotic_start_match(visit);

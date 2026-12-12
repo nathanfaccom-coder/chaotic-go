@@ -10,8 +10,9 @@ import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 
 const [container,database,mode]=process.argv.slice(2);
-assert.ok(!mode||mode==='map','Expected optional map mode.');
+assert.ok(!mode||mode==='map'||mode==='album','Expected optional map or album mode.');
 const fromMap=mode==='map';
+const discardFromAlbum=mode==='album';
 assert.ok(container&&database,'Pass a disposable PostgreSQL container and database.');
 assert.equal(execFileSync('docker',['inspect','--format','{{.HostConfig.NetworkMode}}',container],{encoding:'utf8'}).trim(),'none');
 const pg=sql=>execFileSync('docker',['exec','-i',container,'psql','-XqAt','-U','postgres','-d',database,'-v','ON_ERROR_STOP=1'],{
@@ -32,7 +33,8 @@ const allowed={
  chaotic_begin_duardin_scanner:['p_encounter_id'],
  chaotic_scan_duardin_frame:['p_encounter_id','p_request_id','p_frame'],
  chaotic_preview_duardin_capture:['p_capture_id'],
- chaotic_claim_duardin_capture:['p_capture_id']
+ chaotic_claim_duardin_capture:['p_capture_id'],
+ chaotic_discard_duardin:['p_instance_id']
 };
 const adapter=`export const db={};export const ref=(_,path)=>path; export const onValue=()=>{};
  export const set=()=>{throw Error('The client wrote the album');};export const remove=set;export const installDbCompat=()=>{};
@@ -125,6 +127,14 @@ const testScript=`<pre id="test-result">pending</pre><script src="/cartas.js"></
   await until(()=>window.inventario.some(c=>c.nome==='Duardin'));
   if(window.inventario.length!==2||window.inventario[0].id!=='legacy')throw Error('album');
   if(fromMap)await until(()=>get('tela-mapa').style.display==='flex'&&markers().length===0);
+  if(${discardFromAlbum}){
+   // Wait for the scanner to finish returning to the radar before opening the album.
+   await until(()=>get('tela-mapa').style.display==='flex');
+   window.verCartaAlbum(window.inventario.find(c=>c.nome==='Duardin').id);
+   get('btn-acao-esq').click();
+   await until(()=>window.inventario.length===1&&window.inventario[0].id==='legacy');
+   if(get('tela-album').style.display!=='flex')throw Error('Discard did not return to the album');
+  }
   if(get('test-result').textContent==='pending')get('test-result').textContent='PASS';
  }catch(e){get('test-result').textContent='FAIL '+e.message;}
  }
@@ -191,6 +201,10 @@ try {
  })`,returnByValue:true},sessionId)).result.value;
  assert.equal(state,'PASS',`UI: ${diagnosis}; RPCs: ${rpcCalls.join(', ')}`);
  assert.equal(pg(`select count(*) from chaotic_internal.duardin_capture_receipts where owner_id='${owner}' and claimed_at is not null`),'1');
+ if(discardFromAlbum){
+  assert.equal(pg(`select count(*) from chaotic_internal.duardin_capture_receipts where owner_id='${owner}' and discarded_at is not null`),'1');
+  console.log('PASS: Guardar and the album discard button kept the original legacy card and recorded an explicit discard.');
+ }
  console.log(fromMap
   ? 'PASS: the radar enforced distance, restored an active scan and recovered DNA after reload, then removed the claimed marker.'
   : 'PASS: actual scanner.html and script.js played the authorized fixture into the isolated PostgreSQL album.');

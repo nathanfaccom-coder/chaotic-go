@@ -105,6 +105,9 @@ onValue(perfilRef, (snapshot) => {
 
 // 2.2 Puxando Álbum (Inventário)
 const albumRef = ref(db, 'jogadores/' + uid + '/album');
+function cartasDoAlbum(dados) {
+    return (Array.isArray(dados) ? dados : Object.values(dados ?? {})).filter(item => item != null);
+}
 onValue(albumRef, (snapshot) => {
 
    // ==========================================
@@ -147,10 +150,7 @@ onValue(albumRef, (snapshot) => {
     // ==========================================
 
     if (snapshot.exists()) {
-        let dadosNuvem = snapshot.val();
-        // CÓDIGO DE PROTEÇÃO: Força o Firebase a devolver uma Lista (Array) limpa!
-        window.inventario = Array.isArray(dadosNuvem) ? dadosNuvem : Object.values(dadosNuvem);
-        window.inventario = window.inventario.filter(item => item !== null && item !== undefined);
+        window.inventario = cartasDoAlbum(snapshot.val());
     } else {
         // PLANO B DO ÁLBUM: Conta nova? Recebe a Cidade de Kiru de brinde!
         window.inventario = [{
@@ -425,15 +425,27 @@ window.cancelarExclusao = function() {
     document.getElementById("modal-confirmacao").style.display = "none";
 }
 
-window.excluirCartaConfirmada = function() {
+window.excluirCartaConfirmada = async function() {
     document.getElementById("modal-confirmacao").style.display = "none";
     let carta = inventario.find(c => c.id === cartaVisualizadaId);
-    if (carta && carta.tipoCarta === "Local" && carta.quantidade > 1) {
-        carta.quantidade--; mostrarMensagemScanner("UMA CÓPIA EXCLUÍDA!");
+    if (window.CHAOTIC_DUARDIN_CAPTURE_STAGING === true && carta &&
+        typeof carta.id === 'string' && carta.id.startsWith('duardin-')) {
+        try {
+            const album = await rpcCapturaDuardin('chaotic_discard_duardin', {p_instance_id: carta.id});
+            window.inventario = cartasDoAlbum(album);
+            mostrarMensagemScanner("CARTA EXCLUÍDA!");
+        } catch (error) {
+            mostrarMensagemScanner(error.message);
+            return;
+        }
     } else {
-        inventario = inventario.filter(c => c.id !== cartaVisualizadaId); mostrarMensagemScanner("CARTA EXCLUÍDA!");
+        if (carta && carta.tipoCarta === "Local" && carta.quantidade > 1) {
+            carta.quantidade--; mostrarMensagemScanner("UMA CÓPIA EXCLUÍDA!");
+        } else {
+            inventario = inventario.filter(c => c.id !== cartaVisualizadaId); mostrarMensagemScanner("CARTA EXCLUÍDA!");
+        }
+        salvarAlbumNaNuvem();
     }
-   salvarAlbumNaNuvem(); 
     document.getElementById("tela-detalhe-carta").style.display = "none";
     document.getElementById("painel-viagem").style.display = "none";
     abrirAlbum(); // 🛠️ CORREÇÃO AQUI TAMBÉM: Retorna ao álbum após excluir a carta!
@@ -604,7 +616,7 @@ async function guardarDuardin() {
         await rpcCapturaDuardin('chaotic_claim_duardin_capture', {p_capture_id: captura.id});
         const dados = (await get(albumRef)).val();
         if (capturaDuardin !== captura) return;
-        window.inventario = (Array.isArray(dados) ? dados : Object.values(dados ?? {})).filter(item => item != null);
+        window.inventario = cartasDoAlbum(dados);
         capturaDuardin = null;
         mostrarMensagemScanner('CARTA ARMAZENADA NO ÁLBUM!');
         voltarAoRadar();

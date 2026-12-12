@@ -169,7 +169,13 @@ export function set(reference, value) {
       }
     }
     if (result.error) { report(result.error); throw result.error; }
-    notify(node, value);
+    if (node === "album" && window.CHAOTIC_DUARDIN_CAPTURE_STAGING === true && value != null) {
+      const revision = revisions.get(node) || 0;
+      const saved = await get(reference);
+      if ((revisions.get(node) || 0) === revision) notify(node, saved.val());
+    } else {
+      notify(node, value);
+    }
     // Atualiza a lista agregada imediatamente após salvar/remover um slot.
     // Realtime pode estar desativado ou atrasado; não depender dele para a UI local.
     if (node.startsWith("decks/")) reloadDeckCollection();
