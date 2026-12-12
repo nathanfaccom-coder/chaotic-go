@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Run against an empty training database in a disposable --network none container.
 set -euo pipefail
-if [[ $# -lt 2 || $# -gt 3 || ( $# -eq 3 && ${3:-} != reflection && ${3:-} != viper ) ]]; then
-  echo "Usage: bash $0 CONTAINER TEST_DATABASE [reflection|viper]" >&2
+mode=${3:-protection}
+if [[ $# -lt 2 || $# -gt 3 || ! "$mode" =~ ^(protection|reflection|viper|combined-protection|combined-reflection)$ ]]; then
+  echo "Usage: bash $0 CONTAINER TEST_DATABASE [protection|reflection|viper|combined-protection|combined-reflection]" >&2
   exit 2
 fi
 container=$1
@@ -22,6 +23,7 @@ read -r lobby host guest <<< "$ids"
 receipts=$(mktemp -d)
 first_pid=
 second_pid=
+container_dir=
 cleanup() {
   local status=$?
   if [[ -n "$first_pid" ]]; then wait "$first_pid" || true; fi
@@ -33,6 +35,7 @@ delete from auth.users where id in (:'host',:'guest');
 commit;
 SQL
   then status=1; fi
+  if [[ -n "$container_dir" ]]; then docker exec "$container" rm -rf -- "$container_dir"; fi
   rm -f "$receipts/first" "$receipts/second"
   rmdir "$receipts"
   exit "$status"
@@ -42,12 +45,28 @@ trap cleanup EXIT
 fixture=duardin-1x1-protection.test.sql
 fixture_options=(-v duardin_1x1_concurrency=1)
 raw_damage=75
-if [[ "${3:-}" == reflection ]]; then
+reflection_damage=150
+if [[ "$mode" == combined-* ]]; then
+  fixture=duardin-1x1-combined.test.sql
+  fixture_options=(-v duardin_1x1_combined_concurrency=1)
+  raw_damage=5
+  reflection_damage=10
+  if [[ "$mode" == combined-reflection ]]; then
+    fixture_options+=(-v duardin_1x1_combined_reflection=1)
+    responder=$host
+    settle="select public.chaotic_respond_preview_duardin_1x1_reflection('$lobby',3,'pass');"
+    expected='1|1|0|0|1|1|finished'
+  else
+    responder=$guest
+    settle="select public.chaotic_respond_preview_duardin_1x1('$lobby',3,'duardin_proteger');"
+    expected='1|1|5|1|0|0|active'
+  fi
+elif [[ "$mode" == reflection ]]; then
   fixture_options+=(-v duardin_1x1_reflection_concurrency=1)
   responder=$host
   settle="select public.chaotic_respond_preview_duardin_1x1_reflection('$lobby',2,'pass');"
   expected='1|1|0|0|1|1|finished'
-elif [[ "${3:-}" == viper ]]; then
+elif [[ "$mode" == viper ]]; then
   fixture=duardin-1x1-viper.test.sql
   fixture_options=(-v viper_1x1_concurrency=1)
   responder=$guest
@@ -59,11 +78,19 @@ else
   settle="select public.chaotic_respond_preview_duardin_1x1('$lobby',1,'duardin_proteger');"
   expected='1|1|70|1|0|0|active'
 fi
-"${pg[@]}" "${fixture_options[@]}" -v lobby="$lobby" -v host="$host" -v guest="$guest" -f - \
-  < "$fixture_dir/$fixture" > /dev/null
+fixture_vars=(-v lobby="$lobby" -v host="$host" -v guest="$guest")
+if [[ "$mode" == combined-* ]]; then
+  container_dir=$(docker exec "$container" mktemp -d)
+  for file in "$fixture" duardin-1x1-viper.test.sql; do
+    docker cp "$fixture_dir/$file" "$container:$container_dir/"
+  done
+  "${pg[@]}" "${fixture_options[@]}" "${fixture_vars[@]}" -f "$container_dir/$fixture" >/dev/null
+else
+  "${pg[@]}" "${fixture_options[@]}" "${fixture_vars[@]}" -f - <"$fixture_dir/$fixture" >/dev/null
+fi
 first_session="duardin-1x1-first-$$"
 second_session="duardin-1x1-second-$$"
-authenticate="set request.jwt.claim.sub='$responder';"
+authenticate="set request.jwt.claim.sub='$responder'; set role authenticated;"
 wait_for_session() {
   local session=$1 predicate=$2
   for _ in {1..30}; do
@@ -89,7 +116,7 @@ receipt=$(head -n 1 "$receipts/first")
 test -n "$receipt"
 test "$receipt" = "$(cat "$receipts/second")"
 
-state=$("${pg[@]}" -v lobby="$lobby" -v guest="$guest" -v raw_damage="$raw_damage" <<'SQL'
+state=$("${pg[@]}" -v lobby="$lobby" -v guest="$guest" -v raw_damage="$raw_damage" -v reflection_damage="$reflection_damage" <<'SQL'
 select
  (select count(*) from public.chaotic_preview_hp_events where lobby_id=:'lobby'),
  (select count(*) from public.chaotic_preview_duardin_1x1_reactions
@@ -98,14 +125,14 @@ select
  (select remaining_tokens from public.chaotic_preview_mugic_token_wallets
    where lobby_id=:'lobby' and actor_id=:'guest'),
  (select count(*) from chaotic_internal.duardin_1x1_reflections
-   where lobby_id=:'lobby' and raw_damage=150 and hp_after=0),
+   where lobby_id=:'lobby' and raw_damage=:'reflection_damage' and hp_after=0),
  (select count(*) from chaotic_internal.duardin_1x1_outcomes
    where lobby_id=:'lobby' and attacker_knocked_out and defender_knocked_out and winner_id is null),
  (select status from public.chaotic_match_turns where lobby_id=:'lobby');
 SQL
 )
 test "$state" = "$expected"
-if [[ "${3:-}" == viper ]]; then
+if [[ "$mode" == viper ]]; then
   provenance=$("${pg[@]}" -v lobby="$lobby" -v host="$host" -v guest="$guest" <<'SQL'
 select
  (select count(*) from public.chaotic_preview_1x1_viper_statuses where lobby_id=:'lobby'
@@ -115,4 +142,16 @@ SQL
 )
   test "$provenance" = '1|3'
 fi
-echo "PASS: concurrent 1x1 ${3:-protection} responses returned the same receipt with one settlement."
+if [[ "$mode" == combined-* ]]; then
+  paid=$("${pg[@]}" "${fixture_vars[@]}" <<'SQL'
+select
+ (select count(*) from public.chaotic_preview_attack_hand where lobby_id=:'lobby' and actor_id=:'host'
+  and attack_instance_id='vento-one' and spent_turn=3 and spent_reason='attack'),
+ (select spent_points from public.chaotic_preview_attack_wallets where lobby_id=:'lobby' and actor_id=:'host'),
+ (select count(*) from chaotic_internal.duardin_1x1_bomb_205_events where lobby_id=:'lobby'),
+ (select count(*) from public.chaotic_preview_1x1_viper_statuses where lobby_id=:'lobby');
+SQL
+)
+  test "$paid" = '1|1|0|0'
+fi
+echo "PASS: concurrent 1x1 $mode responses returned the same receipt with one settlement."

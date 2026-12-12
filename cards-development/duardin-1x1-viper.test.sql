@@ -52,6 +52,22 @@ begin
 end;
 $setup$;
 
+create function pg_temp.finish_1x1_training_burst(r uuid,h uuid,g uuid,t integer)
+returns public.chaotic_preview_individual_damage language plpgsql as $burst$
+begin
+ perform set_config('request.jwt.claim.sub',g::text,true);
+ perform public.chaotic_pass_preview_burst(r,t);
+ perform set_config('request.jwt.claim.sub',h::text,true);
+ perform public.chaotic_open_preview_burst_priority(r,t);
+ perform public.chaotic_pass_preview_burst_priority(r,t);
+ perform set_config('request.jwt.claim.sub',g::text,true);
+ perform public.chaotic_pass_preview_burst_priority(r,t);
+ perform set_config('request.jwt.claim.sub',h::text,true);
+ perform public.chaotic_prepare_preview_burst_order(r,t);
+ return public.chaotic_calculate_individual_preview(r,t);
+end;
+$burst$;
+
 create function pg_temp.prepare_viper_1x1_hit(
  r uuid,h uuid,g uuid,t integer default 3,p_slot integer default 1,p_ready boolean default true
 ) returns void language plpgsql as $setup$
@@ -69,16 +85,7 @@ begin
  then raise exception 'Expected authentic payment, got %',spent;end if;
  perform public.chaotic_open_preview_burst(r,t);
  if not p_ready then return;end if;
- perform set_config('request.jwt.claim.sub',g::text,true);
- perform public.chaotic_pass_preview_burst(r,t);
- perform set_config('request.jwt.claim.sub',h::text,true);
- perform public.chaotic_open_preview_burst_priority(r,t);
- perform public.chaotic_pass_preview_burst_priority(r,t);
- perform set_config('request.jwt.claim.sub',g::text,true);
- perform public.chaotic_pass_preview_burst_priority(r,t);
- perform set_config('request.jwt.claim.sub',h::text,true);
- perform public.chaotic_prepare_preview_burst_order(r,t);
- hit:=public.chaotic_calculate_individual_preview(r,t);
+ hit:=pg_temp.finish_1x1_training_burst(r,h,g,t);
  if hit.cost_status is distinct from 'test_spent' or hit.preview_subtotal is distinct from
   (case when p_slot=3 then 5 else 15 end)
  then raise exception 'Incorrect authoritative damage preview: %',row_to_json(hit);end if;

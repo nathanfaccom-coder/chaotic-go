@@ -1,4 +1,5 @@
 -- Run with psql -v ON_ERROR_STOP=1 against an isolated training database.
+-- Run duardin-1x1-combined.test.sql for the integrated hand and Burst schema.
 -- The only synthetic writes in this file are rolled back.
 begin;
 
