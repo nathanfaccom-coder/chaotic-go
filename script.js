@@ -1528,11 +1528,11 @@ window.verCartaAlbum = function(id, indice) {
     } else {
         document.getElementById("camada-stats").style.display = "block";
         if(carta.stats) {
-            document.getElementById("stat-coragem").innerText = carta.stats.c || "-";
-            document.getElementById("stat-poder").innerText = carta.stats.p || "-";
-            document.getElementById("stat-sabedoria").innerText = carta.stats.s || "-";
-            document.getElementById("stat-velocidade").innerText = carta.stats.v || "-";
-            document.getElementById("stat-energia").innerText = carta.stats.e || "-";
+            const campos = {c:"coragem", p:"poder", s:"sabedoria", v:"velocidade", e:"energia"};
+            for (const [atributo, campo] of Object.entries(campos)) {
+                const valor = carta.stats[atributo];
+                document.getElementById("stat-" + campo).innerText = valor === 0 ? 0 : valor || "-";
+            }
         }
     }
 }

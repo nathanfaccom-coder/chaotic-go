@@ -24,3 +24,24 @@ test('Duardin bypasses the legacy capture while unavailable catalog cards stay b
  assert.match(source,/if \(monstroAtual\?\.id === 17\) \{\s*void guardarDuardin/);
  assert.match(source,/if \(!monstroAtual \|\| monstroAtual.disponivelCaptura === false\)/);
 });
+
+test('album inspection displays numeric zero and a missing trait distinctly',()=>{
+ const card={id:'duardin-test',nome:'Duardin',tipoCarta:'Criatura',stats:{c:0,p:0,s:0,v:0}};
+ const elements=new Map();
+ const context={
+  window:{slotSelecionadoAtual:null},inventario:[card],cartaVisualizadaId:null,
+  abrirDetalheCarta(){},
+  document:{getElementById(id){
+   if(!elements.has(id))elements.set(id,{style:{},innerText:''});
+   return elements.get(id);
+  }}
+ };
+ const from=source.indexOf('window.verCartaAlbum =');
+ const to=source.indexOf('let btnVoltarAlbum',from);
+ vm.runInNewContext(source.slice(from,to),context);
+ context.window.verCartaAlbum(card.id);
+ for(const id of ['stat-coragem','stat-poder','stat-sabedoria','stat-velocidade']){
+  assert.equal(elements.get(id).innerText,0);
+ }
+ assert.equal(elements.get('stat-energia').innerText,'-');
+});

@@ -2,7 +2,8 @@
 begin;
 
 create function pg_temp.seed_viper_1x1(
- r uuid,h uuid,g uuid,p_host text default 'Johnes',p_guest text default 'Duardin',p_bomb_on text default null
+ r uuid,h uuid,g uuid,p_host text default 'Johnes',p_guest text default 'Duardin',p_bomb_on text default null,
+ p_captured_guest boolean default false
 ) returns void language plpgsql as $setup$
 declare
  player uuid;
@@ -10,7 +11,8 @@ declare
  instance text;
  t integer:=1;
 begin
- insert into auth.users(id) values(h),(g);
+ insert into auth.users(id) select id from unnest(array[h,g]) ids(id)
+  where not p_captured_guest or id<>g;
  insert into public.chaotic_lobbies(id,code,host_id,guest_id,mode,status)
  values(r,upper(right(r::text,12)),h,g,'1x1','ready');
  perform set_config('request.jwt.claim.sub',h::text,true);
@@ -18,11 +20,17 @@ begin
  foreach player in array array[h,g] loop
   champion:=case when player=h then p_host else p_guest end;
   instance:=case when player=h then 'host-unit' else 'guest-unit' end;
-  insert into public.chaotic_game_nodes(user_id,node_path,data) values
+  if player<>g or not p_captured_guest then
+   insert into public.chaotic_game_nodes(user_id,node_path,data) values
    (player,'album',jsonb_build_array(jsonb_build_object('id',instance,'tipoCarta','Criatura',
     'nome',champion,'tribo','Azul','tipoClasse',case when champion='Duardin' then 'Líder' else 'Subordinado' end,
     'stats','{"c":70,"p":50,"s":65,"v":40,"e":60}'::jsonb))),
    (player,'decks/1x1_1',jsonb_build_object('criaturas',jsonb_build_array(null,null,null,null,null,instance)));
+   if champion='Duardin' and to_regclass('chaotic_internal.duardin_combat_legacy_copies') is not null then
+    insert into chaotic_internal.duardin_combat_legacy_copies(owner_id,creature_instance_id,dna)
+     values(player,instance,'{"c":70,"p":50,"s":65,"v":40,"e":60}');
+   end if;
+  end if;
   if p_bomb_on=(case when player=h then 'host' else 'guest' end) then
    update public.chaotic_game_nodes set data=data||'[{"id":"fire-bomb","tipoCarta":"Equipamento","nome":"Bomba de Fogo"}]'::jsonb
    where user_id=player and node_path='album';
