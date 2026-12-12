@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ $# -ne 2 || "$(docker inspect --format '{{.HostConfig.NetworkMode}}' "$1")" != none ]]; then
+  echo "Usage: bash $0 POSTGRES_CONTAINER_WITHOUT_NETWORK TEST_DATABASE" >&2
+  exit 2
+fi
+pg=(docker exec -i "$1" psql -X -qAt -U postgres -d "$2" -v ON_ERROR_STOP=1)
+test "$("${pg[@]}" -c 'select not exists(select 1 from auth.users)')" = t
+ids=$("${pg[@]}" -F ' ' -c 'select gen_random_uuid(),gen_random_uuid(),gen_random_uuid()')
+read -r owner encounter press <<< "$ids"
+fixture_dir=$(cd -- "$(dirname -- "$0")" && pwd)
+receipts=$(mktemp -d)
+first_pid=
+second_pid=
+cleanup(){
+  local status=$?
+  if [[ -n "$first_pid" ]]; then wait "$first_pid" || true; fi
+  if [[ -n "$second_pid" ]]; then wait "$second_pid" || true; fi
+  if ! "${pg[@]}" -v owner="$owner" <<'SQL'
+delete from auth.users where id=:'owner';
+SQL
+  then status=1; fi
+  rm -rf -- "$receipts"
+  exit "$status"
+}
+trap cleanup EXIT
+"${pg[@]}" -v duardin_scanner_race=1 -v owner="$owner" -v encounter="$encounter" \
+  <"$fixture_dir/duardin-scanner.test.sql" >/dev/null
+
+wait_for_session(){
+  local name=$1 predicate=$2
+  for _ in {1..30}; do
+    if [[ "$("${pg[@]}" -c "select count(*) from pg_stat_activity where application_name='$name' and $predicate")" == 1 ]]; then
+      return
+    fi
+    sleep 0.1
+  done
+  return 1
+}
+
+first="duardin-scan-first-$$"
+second="duardin-scan-second-$$"
+authenticate="set request.jwt.claim.sub='$owner'; set role authenticated;"
+attempt="select public.chaotic_scan_duardin_frame('$encounter','$press',19);"
+"${pg[@]}" -c "set application_name='$first'; begin;
+ update chaotic_internal.duardin_scanner_encounters set started_at=clock_timestamp()-interval '7620 milliseconds'
+ where encounter_id='$encounter'; $authenticate $attempt select pg_sleep(5); commit;" >"$receipts/first" &
+first_pid=$!
+wait_for_session "$first" "wait_event='PgSleep'"
+"${pg[@]}" -c "set application_name='$second'; $authenticate $attempt" >"$receipts/second" &
+second_pid=$!
+wait_for_session "$second" "wait_event_type='Lock'"
+wait "$first_pid"
+wait "$second_pid"
+first_pid=
+second_pid=
+receipt=$(head -n 1 "$receipts/first")
+[[ "$receipt" == *'"status": "won"'* ]]
+test "$receipt" = "$(cat "$receipts/second")"
+state=$("${pg[@]}" -v encounter="$encounter" -v owner="$owner" <<'SQL'
+select
+ (select count(*) from chaotic_internal.duardin_scanner_presses where encounter_id=:'encounter' and frame=19),
+ (select count(*) from chaotic_internal.duardin_capture_receipts where capture_id=:'encounter' and owner_id=:'owner'),
+ (select count(*) from public.chaotic_game_nodes where user_id=:'owner' and node_path='album');
+SQL
+)
+test "$state" = '1|1|0'
+echo 'PASS: concurrent fourth hits returned one winning receipt and issued one unpublished DNA card.'

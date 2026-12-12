@@ -17,8 +17,10 @@ test('canonical leader detection works with old copies and catalog typeClasse',(
 test('all three deck leader checks use the same canonical class helper',()=>{
  assert.equal((source.match(/let t = classeCanonicaCriatura\(c, /g)||[]).length,3);
 });
-test('staged card is blocked at encounter, DNA generation and album save',()=>{
- assert.match(source,/function iniciarMinigame\(monstro\) \{\s*if \(!monstro \|\| monstro.disponivelCaptura === false\) return/);
- assert.match(source,/if \(!dados \|\| dados.disponivelCaptura === false\) return/);
+test('Duardin bypasses the legacy capture while unavailable catalog cards stay blocked',()=>{
+ assert.match(source,/function iniciarMinigame\(monstro\) \{\s*if \(monstro\?\.id === 17\) \{\s*void iniciarMinigameDuardin/);
+ assert.match(source,/if \(!monstro \|\| monstro.disponivelCaptura === false\) return/);
+ assert.match(source,/if \(!dados \|\| dados.id === 17 \|\| dados.disponivelCaptura === false\) return/);
+ assert.match(source,/if \(monstroAtual\?\.id === 17\) \{\s*void guardarDuardin/);
  assert.match(source,/if \(!monstroAtual \|\| monstroAtual.disponivelCaptura === false\)/);
 });

@@ -21,6 +21,7 @@ let cartaVisualizadaId = null;
 let circulosParaAcertar = 0;
 let tempoRestante = 10;
 let timerInterval, miraInterval;
+let capturaDuardin = null;
 
 // Os dados do jogador agora começam vazios e são preenchidos pela nuvem
 window.inventario = []; 
@@ -317,7 +318,7 @@ function classeCanonicaCriatura(carta, catalogo) {
 function gerarDNA(monstroID) {
     if (typeof MONSTROS === 'undefined') return;
     const dados = MONSTROS.find(m => m.id === monstroID);
-    if (!dados || dados.disponivelCaptura === false) return;
+    if (!dados || dados.id === 17 || dados.disponivelCaptura === false) return;
     document.getElementById("camada-stats").style.display = "block";
 
     function sortearMultiploDe5(maximo, minimo = 0) {
@@ -377,6 +378,10 @@ document.getElementById("btn-acao-dir").onclick = function() {
         mudarMusicaFundo('mapa'); 
         iniciarGPS(); 
     } else if (tipoDeCartaAtual === "monstro") {
+       if (monstroAtual?.id === 17) {
+            void guardarDuardin();
+            return;
+       }
        if (!monstroAtual || monstroAtual.disponivelCaptura === false) { mostrarMensagemScanner("Criatura indisponível para captura."); return; }
        let novaCaptura = {
             id: Date.now(), nome: monstroAtual.nome, tribo: monstroAtual.tribo || "Azul", tipoCarta: "Criatura", 
@@ -406,6 +411,7 @@ document.getElementById("btn-acao-esq").onclick = function() {
     if (tipoDeCartaAtual === "local") {
         location.reload(); 
     } else if (tipoDeCartaAtual === "monstro") {
+        capturaDuardin = null;
         mostrarMensagemScanner("CÓDIGO DE DNA DELETADO!");
         voltarAoRadar();
     } else if (tipoDeCartaAtual === "album") {
@@ -449,8 +455,7 @@ function voltarAoRadar() {
 // ==========================================
 // 4. LÓGICA DO MINI-GAME E RADAR
 // ==========================================
-function iniciarMinigame(monstro) {
-    if (!monstro || monstro.disponivelCaptura === false) return;
+function mostrarCenaScanner(monstro) {
     mudarMusicaFundo('minigameCriatura');
     monstroAtual = monstro;
     window.modoMenu = false;
@@ -458,10 +463,161 @@ function iniciarMinigame(monstro) {
     document.getElementById("tela-minigame").style.display = "block";
     document.getElementById("fundo-cena-minigame").src = CENARIOS[localParaViagem] || "";
     document.getElementById("monstro-cena").src = monstro.iconeMapa;
-    circulosParaAcertar = 4;
-    tempoRestante = 10;
     document.getElementById("alvo-container").innerHTML = "";
     document.getElementById("timer-progresso").style.width = "100%";
+    document.getElementById('mira-vermelha').style.transition = '';
+}
+
+async function rpcCapturaDuardin(method, args) {
+    const {data, error} = await window.ChaoticAuth.getClient().rpc(method, args);
+    if (error) throw new Error(error.message);
+    return data;
+}
+
+function marcarAlvosDuardin(captura, hits) {
+    captura.alvos.forEach((alvo, index) => alvo.classList.toggle('atingido', hits.includes(index)));
+}
+
+async function iniciarMinigameDuardin(monstro) {
+    if (window.CHAOTIC_DUARDIN_CAPTURE_STAGING !== true || !monstro.duardinEncounterId || capturaDuardin) return;
+    const captura = {id: monstro.duardinEncounterId, alvos: [], quadro: -1};
+    capturaDuardin = captura;
+    try {
+        const desafio = await rpcCapturaDuardin('chaotic_begin_duardin_scanner', {p_encounter_id: captura.id});
+        if (capturaDuardin !== captura) return;
+        mostrarCenaScanner(monstro);
+        if (desafio.status !== 'active') {
+            captura.venceu = desafio.status === 'won';
+            finalizarMinigame(captura.venceu);
+            return;
+        }
+        const decorrido = Date.parse(desafio.server_time) - Date.parse(desafio.started_at);
+        // O servidor tolera o quadro anterior em trânsito. Exibir pela última
+        // amostra recebida evita antecipar um quadro que ele ainda não abriu.
+        const inicio = performance.now() - decorrido;
+        const arena = document.getElementById('alvo-container');
+        captura.alvos = desafio.targets.map(posicao => {
+            const alvo = document.createElement('div');
+            alvo.className = 'alvo-circulo';
+            alvo.style.left = posicao.x + '%';
+            alvo.style.top = posicao.y + '%';
+            arena.appendChild(alvo);
+            return alvo;
+        });
+        marcarAlvosDuardin(captura, desafio.hits);
+        const mira = document.getElementById('mira-vermelha');
+        mira.style.transition = 'none';
+        const desenhar = () => {
+            const tempo = Math.max(0, performance.now() - inicio);
+            const restante = Math.max(0, desafio.duration_ms - tempo);
+            document.getElementById('segundos').innerText = Math.ceil(restante / 1000);
+            document.getElementById('timer-progresso').style.width = restante / desafio.duration_ms * 100 + '%';
+            if (restante === 0) {
+                captura.quadro = -1;
+                if (!captura.lendo) finalizarMinigame(false);
+                return;
+            }
+            captura.quadro = Math.floor(tempo / desafio.frame_ms);
+            const posicao = desafio.frames[captura.quadro];
+            mira.style.left = posicao.x + '%';
+            mira.style.top = posicao.y + '%';
+        };
+        timerInterval = setInterval(desenhar, 25);
+        desenhar();
+    } catch (error) {
+        if (capturaDuardin !== captura) return;
+        capturaDuardin = null;
+        mostrarMensagemScanner(error.message);
+    }
+}
+
+async function lerAcertoDuardin(captura) {
+    if (captura.venceu) {
+        finalizarMinigame(true);
+        return;
+    }
+    if (captura.lendo || captura.quadro < 0 || captura.confirmado === captura.quadro) return;
+    if (captura.leitura?.quadro !== captura.quadro) {
+        captura.leitura = {quadro: captura.quadro, id: crypto.randomUUID()};
+    }
+    const {quadro, id} = captura.leitura;
+    captura.lendo = true;
+    try {
+        const resultado = await rpcCapturaDuardin('chaotic_scan_duardin_frame', {
+            p_encounter_id: captura.id, p_request_id: id, p_frame: quadro
+        });
+        if (capturaDuardin !== captura) return;
+        captura.confirmado = quadro;
+        marcarAlvosDuardin(captura, resultado.hits);
+        if (resultado.status === 'won') {
+            captura.venceu = true;
+            finalizarMinigame(true);
+        }
+    } catch (error) {
+        if (capturaDuardin === captura) mostrarMensagemScanner(error.message);
+    } finally {
+        captura.lendo = false;
+    }
+}
+
+async function mostrarDNADuardin(captura) {
+    if (captura.consultando) return;
+    captura.consultando = true;
+    try {
+        const recibo = await rpcCapturaDuardin('chaotic_preview_duardin_capture', {p_capture_id: captura.id});
+        if (capturaDuardin !== captura) return;
+        const campos = {c:'coragem', p:'poder', s:'sabedoria', v:'velocidade', e:'energia'};
+        for (const [atributo, campo] of Object.entries(campos)) {
+            document.getElementById('stat-' + campo).innerText = recibo.card.stats[atributo];
+        }
+        captura.recibo = recibo;
+        document.getElementById('camada-stats').style.display = 'block';
+        document.getElementById('tela-minigame').style.display = 'none';
+        abrirDetalheCarta(monstroAtual.nome, monstroAtual.tribo, monstroAtual.cartaBlank, 'monstro');
+        mostrarMensagemScanner('SINCRONIZAÇÃO COMPLETA!');
+    } catch (error) {
+        if (capturaDuardin === captura) mostrarMensagemScanner(error.message + ' Pressione Escanear para tentar novamente.');
+    } finally {
+        captura.consultando = false;
+    }
+}
+
+async function guardarDuardin() {
+    const captura = capturaDuardin;
+    if (window.CHAOTIC_DUARDIN_CAPTURE_STAGING !== true || !captura?.recibo) {
+        mostrarMensagemScanner('Captura de Duardin indisponível.');
+        return;
+    }
+    if (captura.guardando) return;
+    captura.guardando = true;
+    const botao = document.getElementById('btn-acao-dir');
+    botao.disabled = true;
+    try {
+        await rpcCapturaDuardin('chaotic_claim_duardin_capture', {p_capture_id: captura.id});
+        const dados = (await get(albumRef)).val();
+        if (capturaDuardin !== captura) return;
+        window.inventario = (Array.isArray(dados) ? dados : Object.values(dados ?? {})).filter(item => item != null);
+        capturaDuardin = null;
+        mostrarMensagemScanner('CARTA ARMAZENADA NO ÁLBUM!');
+        voltarAoRadar();
+    } catch (error) {
+        if (capturaDuardin === captura) mostrarMensagemScanner(error.message);
+    } finally {
+        captura.guardando = false;
+        botao.disabled = false;
+    }
+}
+
+function iniciarMinigame(monstro) {
+    if (monstro?.id === 17) {
+        void iniciarMinigameDuardin(monstro);
+        return;
+    }
+    if (!monstro || monstro.disponivelCaptura === false) return;
+    capturaDuardin = null;
+    mostrarCenaScanner(monstro);
+    circulosParaAcertar = 4;
+    tempoRestante = 10;
     
     for(let i=0; i<4; i++) {
         let alvo = document.createElement("div");
@@ -484,6 +640,10 @@ function iniciarMinigame(monstro) {
 }
 
 function verificarAcerto() {
+    if (monstroAtual?.id === 17) {
+        if (capturaDuardin) void lerAcertoDuardin(capturaDuardin);
+        return;
+    }
     let mira = document.getElementById("mira-vermelha");
     let alvos = document.querySelectorAll(".alvo-circulo:not(.atingido)");
     let rectMira = mira.getBoundingClientRect();
@@ -506,8 +666,14 @@ function verificarAcerto() {
 }
 
 function finalizarMinigame(vitoria) {
+    if (vitoria && monstroAtual?.id === 17 && !capturaDuardin?.venceu) return;
     clearInterval(timerInterval);
     clearInterval(miraInterval);
+    if (capturaDuardin && vitoria) {
+        void mostrarDNADuardin(capturaDuardin);
+        return;
+    }
+    capturaDuardin = null;
     
     // O monstro é removido do mapa pela função criarMarcadorMonstro agora
     
