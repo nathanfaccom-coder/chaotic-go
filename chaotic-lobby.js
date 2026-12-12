@@ -4748,7 +4748,8 @@
           if(!result.cancelled){
             await refresh3x3Allies();
             if(isActionContextCurrent(expectedRoomId,expectedTurn,expectedView))
-              note("Reação Duardin reservada. O servidor fará a liquidação do dano e das fichas.");
+              note(result.declined?"Defesa passada sem gastar ficha de Duardin.":
+                "Reação Duardin reservada. O servidor fará a liquidação do dano e das fichas.");
           }
           return;
         }

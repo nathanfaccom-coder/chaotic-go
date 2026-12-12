@@ -67,6 +67,7 @@ declare
  fire boolean:=attack_id='104';
  vine boolean:=attack_id='107';
  sonar boolean:=attack_id='110';
+ decline_105 boolean:=false;
 begin
  select * into src from public.chaotic_preview_3x3_hp_wallets where lobby_id=r and actor_id=g and position=4;
  select * into dst from public.chaotic_preview_3x3_hp_wallets where lobby_id=r and actor_id=h and position=4;
@@ -150,7 +151,18 @@ begin
   perform set_config('request.jwt.claim.sub',g::text,true);
   return;
  end if;
- if defense_choice is null then
+ if defense_choice is null and attack_id='105'
+  and to_regprocedure('public.chaotic_preview_duardin_105_decline(uuid,integer)') is not null then
+  if exists(select 1 from public.chaotic_preview_3x3_private_equipment_checks p
+   where p.lobby_id=r and p.turn_no=t and p.defender_id=h
+    and ((p.equipment_status='no_equipment_in_slot' and p.equipment_instance_id is null)
+     or chaotic_internal.vento_105_has_revealed_bomb(p))) then
+   decline_105:=public.chaotic_preview_duardin_105_options(r,t)->>'supported'='true';
+  end if;
+ end if;
+ if decline_105 then
+  perform public.chaotic_preview_duardin_105_decline(r,t);
+ elsif defense_choice is null then
   perform public.chaotic_pass_preview_3x3_defense(r,t);
  elsif acid then
   perform public.chaotic_preview_duardin_101_protection(r,t,defense_choice);

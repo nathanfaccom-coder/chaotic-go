@@ -9,11 +9,14 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 
-const [container,database,mode]=process.argv.slice(2);
-assert.ok(!mode||['map','album','journey','journey-paused','journey-activated','legacy-activation'].includes(mode),'Unknown scanner fixture mode.');
+const [container,database,mode,legacyRef]=process.argv.slice(2);
+assert.ok(!mode||['map','album','journey','journey-paused','journey-activated','legacy-activation','mixed-version'].includes(mode),'Unknown scanner fixture mode.');
+const mixed=mode==='mixed-version';
+if(mixed)assert.match(legacyRef||'',/^[0-9a-f]{40}$/,'Pass the deployed legacy client SHA.');
+const legacyLobby=mixed?execFileSync('git',['show',legacyRef+':chaotic-lobby.js'],{cwd:new URL('..',import.meta.url),encoding:'utf8'}):null;
 const legacyActivation=mode==='legacy-activation';
-const gameBootstrap=mode==='journey-activated'||legacyActivation;
-const pauseDuringJourney=mode==='journey-paused'||mode==='journey-activated';
+const gameBootstrap=mode==='journey-activated'||legacyActivation||mixed;
+const pauseDuringJourney=mode==='journey-paused'||mode==='journey-activated'||mixed;
 const journey=mode==='journey'||pauseDuringJourney;
 const fromMap=mode==='map'||journey;
 const discardFromAlbum=mode==='album';
@@ -246,6 +249,7 @@ const arenaMethods={
  chaotic_preview_duardin_105_options:['p_expected_turn'],
  chaotic_preview_duardin_105_choose:['p_expected_turn','p_choice'],
  chaotic_preview_duardin_105_reflection:['p_expected_turn','p_choice'],
+ chaotic_pass_preview_3x3_defense:['p_expected_turn'],
  chaotic_apply_preview_3x3_training_base_105:['p_expected_turn']
 };
 const signed=actor=>`set request.jwt.claim.sub=${sql(actor)}; set role authenticated;`;
@@ -253,7 +257,7 @@ async function readBody(req){
  let body='';for await(const chunk of req)body+=chunk;
  return JSON.parse(body);
 }
-function arenaPage(base,actor,room){
+function arenaPage(base,actor,room,legacy=false){
  return `<!doctype html><meta charset="utf-8"><style>[hidden]{display:none!important}</style>
  <main id="tela-menu"></main><section id="tela-entrada-drome"></section>
  <script src="/cartas.js"></script><script>
@@ -263,7 +267,14 @@ function arenaPage(base,actor,room){
   window.CHAOTIC_DUARDIN_105_STAGING=true;
  }
  window.ChaoticAuthUser={id:${JSON.stringify(actor)}};
- const call=async(kind,body)=>(await fetch(${JSON.stringify(base)}+'/'+kind,{method:'POST',body:JSON.stringify(body)})).json();
+ const call=async(kind,body)=>{
+  const result=await (await fetch(${JSON.stringify(base)}+'/'+kind,{method:'POST',body:JSON.stringify(body)})).json();
+  if(${legacy}&&kind==='rpc'){
+   window.fixtureRpcTrace??=[];
+   window.fixtureRpcTrace.push([body.method,result.data?.phase??null,result.data?.your_action_required??null,result.error?.message??null]);
+  }
+  return result;
+ };
  function from(table){
   let columns;
   return {select(keys){columns=keys;return this;},eq(){return this;},order(){return this;},limit(){return this;},
@@ -275,16 +286,16 @@ function arenaPage(base,actor,room){
  localStorage.setItem(${JSON.stringify('chaotic-go:last-room:'+actor)},
   JSON.stringify({id:${JSON.stringify(room)},expires_at:new Date(Date.now()+3600000).toISOString()}));
  </script><script type="module">
- if(${gameBootstrap}){
+ if(${gameBootstrap&&!legacy}){
   const {activateDuardinClient}=await import('/cards-development/duardin-client.mjs?v=release-134');
   if(!await activateDuardinClient(window.ChaoticAuth.getClient()))throw Error('Duardin did not activate in DROME');
  }
- await import('/chaotic-lobby.js?v=release-134');
+ await import('${legacy?'/legacy-drome.js':'/chaotic-lobby.js?v=release-134'}');
  window.abrirSalaPrivadaDrome();
  </script>`;
 }
 const server=createServer(async(req,res)=>{
- const path=new URL(req.url,'http://127.0.0.1').pathname;
+ const {pathname:path,searchParams}=new URL(req.url,'http://127.0.0.1');
  try {
   if(path==='/'){
    res.setHeader('Content-Type','text/html; charset=utf-8');
@@ -292,6 +303,9 @@ const server=createServer(async(req,res)=>{
    return res.end(html);
   }
   if(path==='/style.css'){res.setHeader('Content-Type','text/css');return res.end(read('style.css'));}
+  if(path==='/legacy-drome.js'&&legacyLobby){
+   res.setHeader('Content-Type','text/javascript; charset=utf-8');return res.end(legacyLobby);
+  }
   if(path==='/cartas/criaturas/azul/duardin.png'){
    res.setHeader('Content-Type','image/png');
    return res.end(readFileSync(new URL('..'+path,import.meta.url)));
@@ -322,7 +336,7 @@ const server=createServer(async(req,res)=>{
    if(!kind){
     res.setHeader('Content-Type','text/html; charset=utf-8');
     res.setHeader('Cache-Control','no-store');
-    return res.end(arenaPage(path,actor,id));
+    return res.end(arenaPage(path,actor,id,mixed&&searchParams.has('legacy')));
    }
    assert.equal(req.method,'POST');
    const body=await readBody(req);
@@ -414,9 +428,9 @@ async function waitFor(sessionId,expression){
   'lobby-3x3-defense-history','lobby-3x3-training-damage-history','lobby-3x3-training-outcome'].map(id=>document.getElementById(id)?.textContent)`);
  throw Error('Timed out waiting for '+expression+': '+JSON.stringify(status));
 }
-async function openArena(sessionId,scenario,side){
+async function openArena(sessionId,scenario,side,legacy=false){
  const before=await evaluate(sessionId,'window.fixturePageKey??null');
- await send('Page.navigate',{url:origin+'/arena/'+scenario+'/'+side},sessionId);
+ await send('Page.navigate',{url:origin+'/arena/'+scenario+'/'+side+(legacy?'?legacy=1':'')},sessionId);
  await waitFor(sessionId,'window.fixturePageKey && window.fixturePageKey!=='+JSON.stringify(before));
 }
 async function playArena(host,guest,scenario,button){
@@ -447,6 +461,28 @@ async function playArena(host,guest,scenario,button){
 const choiceButton=label=>`[...document.querySelectorAll('[role="dialog"] button')].find(b=>b.textContent.startsWith(${JSON.stringify(label)}))`;
 const hasText=(id,value)=>`document.getElementById(${JSON.stringify(id)})?.textContent.includes(${JSON.stringify(value)})`;
 const click=(tab,id)=>evaluate(tab,`document.getElementById(${JSON.stringify(id)}).click()`);
+async function verifyLegacyDefense(host,guest){
+ const room=sql(rooms.team.id);
+ const snapshot=()=>pg(`select status,defender_passed_at is null,
+  (select hp_remaining from public.chaotic_preview_3x3_hp_wallets where lobby_id=${room} and actor_id=${sql(owner)} and position=5),
+  (select remaining_tokens from public.chaotic_preview_3x3_allies where lobby_id=${room} and actor_id=${sql(owner)} and position=4),
+  (select count(*) from public.chaotic_preview_3x3_training_damage_events where lobby_id=${room})
+  from public.chaotic_preview_3x3_defense_windows where lobby_id=${room};`);
+ const update=hasText('lobby-notice','Atualize o Chaotic GO para escolher a reação de Duardin');
+ const bypassed=hasText('lobby-notice','Defensor passou na janela de treinamento');
+ await Promise.all([openArena(host,'team','host'),openArena(guest,'team','guest',true)]);
+ await waitFor(guest,hasText('lobby-notice','Sala recuperada'));
+ const before=snapshot();
+ assert.equal(before,'awaiting_defender|t|15|2|0');
+ // Exercise the shipped handler even when the fixture's synthetic layout hides its button.
+ await evaluate(guest,"document.getElementById('lobby-3x3-defense-pass').onclick()");
+ try{await waitFor(guest,`${update} || ${bypassed}`);}
+ catch(error){throw Error(error.message+'; legacy RPCs: '+JSON.stringify(await evaluate(guest,'window.fixtureRpcTrace')));}
+ assert.equal(snapshot(),before,'The 0.1.133 client passed the eligible defender window without a reaction');
+ assert.equal(await evaluate(guest,update),true);
+ assert.equal(await evaluate(host,visible('lobby-3x3-training-damage')),false);
+ console.log('PASS: 0.1.133 asked the defender to update and left the pending choice untouched.');
+}
 async function playTeam(host,guest,scenario){
  const againstAlly=scenario==='team';
  const guard=scenario==='team-reflect';
@@ -547,25 +583,30 @@ try {
   }
   pg('',...fixtureVars,'-f',fixtureDir+'/duardin-journey.fixture.sql');
   const host=await newTab();
-  await playArena(host,sessionId,'protect','lobby-duardin-1x1-protect');
-  if(pauseDuringJourney){
-   const protectedReceipt=`select receipt from public.chaotic_preview_duardin_1x1_reactions where lobby_id='${rooms.protect.id}' and turn_no=3`;
-   const saved=pg(protectedReceipt);
-   assert.ok(saved,'The first match must already have a settled protection receipt.');
+  if(mixed){
    pg(readFileSync(new URL('duardin-capture-pause.sql',import.meta.url),'utf8'));
-   assert.equal(pg('select enabled from chaotic_internal.duardin_capture_control where singleton'),'f');
-   assert.equal(pg(protectedReceipt),saved);
-   console.log('PASS: the operator paused capture without changing an existing 1x1 receipt.');
+   await verifyLegacyDefense(host,sessionId);
+  }else{
+   await playArena(host,sessionId,'protect','lobby-duardin-1x1-protect');
+   if(pauseDuringJourney){
+    const protectedReceipt=`select receipt from public.chaotic_preview_duardin_1x1_reactions where lobby_id='${rooms.protect.id}' and turn_no=3`;
+    const saved=pg(protectedReceipt);
+    assert.ok(saved,'The first match must already have a settled protection receipt.');
+    pg(readFileSync(new URL('duardin-capture-pause.sql',import.meta.url),'utf8'));
+    assert.equal(pg('select enabled from chaotic_internal.duardin_capture_control where singleton'),'f');
+    assert.equal(pg(protectedReceipt),saved);
+    console.log('PASS: the operator paused capture without changing an existing 1x1 receipt.');
+   }
+   await playArena(host,sessionId,'reflect','lobby-duardin-1x1-reflect');
+   assert.deepEqual(arenaCalls.map(x=>[x.scenario,x.side,x.method,x.choice]),[
+    ['protect','host','chaotic_apply_preview_hp_projection',null],
+    ['protect','guest','chaotic_respond_preview_duardin_1x1','duardin_proteger'],
+    ['reflect','host','chaotic_apply_preview_hp_projection',null],
+    ['reflect','guest','chaotic_respond_preview_duardin_1x1','duardin_refletir']
+   ]);
+   console.log('PASS: the radar capture entered both native formats from decks saved in Chromium.');
+   console.log('PASS: both 1x1 sessions recovered optional protection and the draw from lethal reflected damage without replaying mutations.');
   }
-  await playArena(host,sessionId,'reflect','lobby-duardin-1x1-reflect');
-  assert.deepEqual(arenaCalls.map(x=>[x.scenario,x.side,x.method,x.choice]),[
-   ['protect','host','chaotic_apply_preview_hp_projection',null],
-   ['protect','guest','chaotic_respond_preview_duardin_1x1','duardin_proteger'],
-   ['reflect','host','chaotic_apply_preview_hp_projection',null],
-   ['reflect','guest','chaotic_respond_preview_duardin_1x1','duardin_refletir']
-  ]);
-  console.log('PASS: the radar capture entered both native formats from decks saved in Chromium.');
-  console.log('PASS: both 1x1 sessions recovered optional protection and the draw from lethal reflected damage without replaying mutations.');
   for(const scenario of ['team','team-reflect','team-draw'])await playTeam(host,sessionId,scenario);
   console.log('PASS: the same captured Duardin protected an ally and reflected a lethal 3x3 hit. Both browsers restored the guarded reflection and the draw without replay.');
  }

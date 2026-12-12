@@ -27,7 +27,7 @@ begin
  insert into auth.users(id,instance_id,role,aud,email,created_at,updated_at)
  values(host,'00000000-0000-0000-0000-000000000000','authenticated','authenticated',host::text||'@example.invalid',now(),now()),
  (guest,'00000000-0000-0000-0000-000000000000','authenticated','authenticated',guest::text||'@example.invalid',now(),now());
- for scenario in 1..25 loop
+ for scenario in 1..(case when to_regprocedure('public.chaotic_preview_duardin_105_decline(uuid,integer)') is null then 25 else 26 end) loop
   room:=gen_random_uuid();i:=1;instance:='duardin-test-'||scenario;
   slot:=case when scenario in (1,4,5) then 5 else 4 end;
   target_hp:=case when scenario in (4,7,9,10,12,13,14,15,21,22) then 5 else 40 end;
@@ -213,7 +213,27 @@ begin
     raise exception 'Availability mismatch scenario %: %',scenario,opts;end if;
   if scenario in (1,4) and coalesce(opts->'options','[]') @> '[{"id":"duardin_refletir"}]'::jsonb then
     raise exception 'Unsupported reflection offered scenario %',scenario;end if;
-  if choice is not null then
+  if scenario=26 then
+   err:=null;
+   begin perform public.chaotic_pass_preview_3x3_defense(room,t);
+   exception when raise_exception then err:=sqlerrm;end;
+   if err is null or err not like 'Atualize o Chaotic GO%'
+    or (select status from public.chaotic_preview_3x3_defense_windows where lobby_id=room and turn_no=t) is distinct from 'awaiting_defender'
+    or exists(select 1 from public.chaotic_preview_3x3_training_damage_events where lobby_id=room)
+   then raise exception 'Legacy pass skipped a valid reaction: %',err;end if;
+   perform set_config('request.jwt.claim.sub',host::text,true);
+   err:=null;
+   begin perform public.chaotic_preview_duardin_105_decline(room,t);
+   exception when raise_exception then err:=sqlerrm;end;
+   if err is null or err not like 'Somente o defensor%' then raise exception 'Attacker declined for the defender';end if;
+   perform set_config('request.jwt.claim.sub',guest::text,true);
+   receipt:=public.chaotic_preview_duardin_105_decline(room,t);
+   if receipt is distinct from jsonb_build_object('status','declined','turn_no',t)
+    or public.chaotic_preview_duardin_105_decline(room,t) is distinct from receipt
+    or (select count(*) from chaotic_internal.duardin_105_declines where lobby_id=room and turn_no=t)<>1
+    or exists(select 1 from chaotic_internal.duardin_105_intents where lobby_id=room and turn_no=t)
+   then raise exception 'Explicit decline did not preserve one refusal receipt';end if;
+  elsif choice is not null then
    if not (opts->'options' @> jsonb_build_array(jsonb_build_object('id',choice))) then
     raise exception 'Missing eligible choice scenario %',scenario;end if;
    receipt:=public.chaotic_preview_duardin_105_choose(room,t,choice);
@@ -225,6 +245,8 @@ begin
    begin perform public.chaotic_preview_duardin_105_choose(room,t,choice);
    exception when others then get stacked diagnostics err=message_text;end;
    if err is null then raise exception 'Duplicate reservation accepted';end if;
+  elsif opts->>'supported'='true' and to_regprocedure('public.chaotic_preview_duardin_105_decline(uuid,integer)') is not null then
+   perform public.chaotic_preview_duardin_105_decline(room,t);
   else
    perform public.chaotic_pass_preview_3x3_defense(room,t);
   end if;
@@ -242,7 +264,7 @@ begin
    then raise exception 'Divergent combatant was settled: %',err;end if;
    continue;
   end if;
-  if scenario>=16 then
+  if scenario>=16 and scenario<26 then
    err:=null;
    begin perform public.chaotic_preview_duardin_105_reflection(room,t,'duardin_proteger');
    exception when others then get stacked diagnostics err=message_text;end;
@@ -250,7 +272,7 @@ begin
     then raise exception 'Defender controlled the incoming reflection choice: %',err;end if;
   end if;
   perform set_config('request.jwt.claim.sub',host::text,true);
-  if scenario>=16 then
+  if scenario>=16 and scenario<26 then
    opts:=public.chaotic_preview_duardin_105_reflection(room,t);
    if reflection_choice is not null then
     if opts->>'status' is distinct from 'awaiting_choice'
@@ -427,4 +449,6 @@ begin
  end loop;
 end $verify$;
 rollback;
-select 'PASS: twenty-five Duardin 105 pilot scenarios, fixtures rolled back' as result;
+select case when to_regprocedure('public.chaotic_preview_duardin_105_decline(uuid,integer)') is null
+ then 'PASS: twenty-five Duardin 105 pilot scenarios, fixtures rolled back'
+ else 'PASS: twenty-six Duardin 105 scenarios, including the blocked legacy pass and explicit decline' end as result;

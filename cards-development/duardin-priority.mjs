@@ -29,7 +29,12 @@ export async function runDuardin105Priority({rpc,choose,requireCurrent,lobbyId,t
  const selected=await choose({options,tokens:data.tokens,damage:data.raw_damage,targetSlot:data.target_slot});
  requireCurrent();
  if(selected===null)return {handled:true,cancelled:true};
- if(selected==='pass')return {handled:false};
+ if(selected==='pass'){
+  const receipt=await rpc('chaotic_preview_duardin_105_decline',args);
+  requireCurrent();
+  if(receipt?.turn_no!==turnNo||receipt.status!=='declined')throw Error('Recibo de recusa do Duardin inválido.');
+  return {handled:true,declined:true};
+ }
  if(!options.some(o=>o.id===selected))throw Error('Escolha não autorizada pelo servidor.');
  const receipt=await rpc('chaotic_preview_duardin_105_choose',{...args,p_choice:selected});
  requireCurrent();
