@@ -39,7 +39,11 @@ with native_functions(signature, expected) as (
  ('public.chaotic_match_turns')
 ), native_entry_points(signature) as (
  values ('auth.uid()'), ('public.chaotic_open_preview_3x3_contact(uuid,integer,integer,integer)'),
- ('public.chaotic_get_preview_3x3_safe_state(uuid)'), ('public.chaotic_get_preview_3x3_safe_inspections(uuid)')
+ ('public.chaotic_get_preview_3x3_safe_state(uuid)'), ('public.chaotic_get_preview_3x3_safe_inspections(uuid)'),
+ ('public.chaotic_pass_turn(uuid,integer)'), ('public.chaotic_apply_preview_hp_projection(uuid,integer)'),
+ ('public.chaotic_apply_preview_3x3_training_base_105(uuid,integer)'),
+ ('public.chaotic_pass_preview_3x3_defense(uuid,integer)'),
+ ('public.chaotic_prepare_preview_3x3_allies(uuid,integer,integer)')
 ), installation_markers(name) as (
  values ('chaotic_internal.duardin_1x1_identity'), ('chaotic_internal.duardin_3x3_identity'),
  ('chaotic_internal.duardin_105_intents'), ('chaotic_internal.duardin_capture_receipts'),
@@ -55,12 +59,19 @@ with native_functions(signature, expected) as (
  from pg_constraint c
  where c.conrelid in (to_regclass('public.chaotic_preview_3x3_training_outcomes'),
   to_regclass('public.chaotic_preview_burst_order_plans'))
+), match_select_policies as (
+ -- PUBLIC policies apply to authenticated, along with roles whose privileges it inherits.
+ select p.* from pg_policy p
+ where p.polrelid=to_regclass('public.chaotic_match_turns') and p.polcmd in ('r','*')
+  and exists(select 1 from unnest(p.polroles) as granted(role_id)
+   where case when role_id=0 then true else pg_has_role(to_regrole('authenticated'),role_id,'USAGE') end)
 ), checks(object, expected, observed) as (
  select signature, expected, md5(pg_get_functiondef(to_regprocedure(signature))) from native_functions
  union all
  select name, 'present', case when to_regclass(name) is not null then 'present' end from native_relations
  union all
- select signature, 'present', case when to_regprocedure(signature) is not null then 'present' end from native_entry_points
+ select 'authenticated EXECUTE on '||signature, 'true',
+  has_function_privilege(to_regrole('authenticated'),to_regprocedure(signature),'EXECUTE')::text from native_entry_points
  union all
  select name, 'absent', case when to_regclass(name) is null then 'absent' else 'present' end from installation_markers
  union all
@@ -85,10 +96,16 @@ with native_functions(signature, expected) as (
  select 'RLS on public.chaotic_match_turns', 'true',
   (select relrowsecurity::text from pg_class where oid=to_regclass('public.chaotic_match_turns'))
  union all
- select 'chaotic_match_member_read SELECT policy', 'present',
-  case when exists(select 1 from pg_policy where polrelid=to_regclass('public.chaotic_match_turns')
-   and polname='chaotic_match_member_read' and polcmd='r'
-   and to_regrole('authenticated')::oid=any(polroles)) then 'present' end
+ select 'authenticated USAGE on schema auth', 'true',
+  has_schema_privilege(to_regrole('authenticated'),to_regnamespace('auth'),'USAGE')::text
+ union all
+ select 'chaotic_match_member_read SELECT policy', 'e29722b48e8f48a44699d199a613489d',
+  (select md5(pg_get_expr(polqual,polrelid)) from match_select_policies
+   where polname='chaotic_match_member_read' and polcmd='r' and polpermissive
+    and polroles=array[to_regrole('authenticated')::oid])
+ union all
+ select 'additional SELECT policies for authenticated on public.chaotic_match_turns', '0',
+  (select count(*)::text from match_select_policies where polname<>'chaotic_match_member_read')
  union all
  select 'public.chaotic_prepare_preview_3x3_allies(uuid,integer,integer) anchor', '1',
   ((length(definition)-length(replace(definition,anchor,'')))/length(anchor))::text from preparation

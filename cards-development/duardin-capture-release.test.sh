@@ -134,6 +134,17 @@ SQL
   rg -q 'chaotic_apply_preview_3x3_training_tornado_109' <<<"$readiness"
   rg -q 'authenticated SELECT on public.chaotic_match_turns' <<<"$readiness"
   echo 'PASS: read-only readiness detected native function drift, a missing function and a missing grant.'
+  pg "$failed" <<'SQL'
+alter policy chaotic_match_member_read on public.chaotic_match_turns using (true);
+create policy duardin_test_extra_select on public.chaotic_match_turns for select to public using (true);
+revoke execute on function public.chaotic_get_preview_3x3_safe_inspections(uuid) from public,authenticated;
+SQL
+  readiness=$(release_readiness "$failed")
+  test "$(cut -d '|' -f 3 <<<"$readiness")" = 6
+  rg -q 'chaotic_match_member_read SELECT policy' <<<"$readiness"
+  rg -q 'additional SELECT policies for authenticated' <<<"$readiness"
+  rg -q 'authenticated EXECUTE on public.chaotic_get_preview_3x3_safe_inspections' <<<"$readiness"
+  echo 'PASS: read-only readiness detected changed membership, additional room access and a revoked RPC grant.'
   docker exec "$container" dropdb -U postgres "$failed"
   docker exec "$container" createdb -U postgres -T "$work" "$failed"
 fi
