@@ -16,12 +16,16 @@ restored="duardin_restore_$$"
 legacy="duardin_legacy_client_$$"
 temp=$(mktemp -d)
 databases=()
+first_pid=
+second_pid=
 cleanup(){
   local status=$?
+  if [[ -n "$first_pid" ]]; then wait "$first_pid" || true; fi
+  if [[ -n "$second_pid" ]]; then wait "$second_pid" || true; fi
   for db in "${databases[@]}"; do
     docker exec "$container" dropdb -U postgres "$db" || status=1
   done
-  rm -f -- "$temp/capture.sql" "$temp/failure.log" "$temp/baseline.dump"
+  rm -f -- "$temp/capture.sql" "$temp/failure.log" "$temp/baseline.dump" "$temp/first-install.log"
   rmdir -- "$temp"
   exit "$status"
 }
@@ -79,6 +83,43 @@ expect_rollback(){
   rg -q "$reason" "$temp/failure.log"
   test "$(schema_digest "$failed")" = "$schema"
   test "$(legacy_digest "$failed")" = "$original_data"
+}
+
+wait_for_installation_lock(){
+  local condition=$1
+  for _ in {1..40}; do
+    if [[ "$(pg "$work" -c "select exists($condition)")" == t ]]; then return; fi
+    sleep 0.1
+  done
+  echo 'The installation sessions did not reach the expected lock state.' >&2
+  return 1
+}
+
+install_concurrently(){
+  local first="duardin-install-first-$$" second="duardin-install-second-$$"
+  test "$(rg -c '^commit;$' "$temp/capture.sql")" = 1
+  sed '/^commit;$/i select pg_sleep(8);' "$temp/capture.sql" |
+    pg "$work" -c "set application_name='$first'; set search_path=pg_catalog; set lock_timeout='20s'" \
+    -f - -c 'show search_path' >"$temp/first-install.log" 2>&1 &
+  first_pid=$!
+  wait_for_installation_lock "select 1 from pg_stat_activity where application_name='$first' and wait_event='PgSleep'"
+  pg "$work" -c "set application_name='$second'; set default_transaction_isolation='repeatable read'; set lock_timeout='20s'" -f - \
+    <"$temp/capture.sql" >"$temp/failure.log" 2>&1 &
+  second_pid=$!
+  wait_for_installation_lock "select 1 from pg_stat_activity pending join pg_stat_activity owner
+    on owner.pid=any(pg_blocking_pids(pending.pid)) where pending.application_name='$second'
+    and pending.wait_event='advisory' and owner.application_name='$first'"
+  test "$(pg "$work" -c "select to_regprocedure('public.chaotic_get_duardin_client_capabilities()') is null")" = t
+  wait "$first_pid"
+  first_pid=
+  if wait "$second_pid"; then
+    echo 'Both concurrent installations were accepted.' >&2
+    exit 1
+  fi
+  second_pid=
+  rg -q 'instalação total ou parcial' "$temp/failure.log"
+  test "$(tail -n 1 "$temp/first-install.log")" = pg_catalog
+  echo 'PASS: the concurrent installer waited for the release lock and was rejected after the first commit.'
 }
 
 test "$(pg "$baseline" -c "select not exists(select 1 from auth.users)
@@ -176,8 +217,12 @@ SQL
 expect_rollback 'A preparação original 3x3 mudou'
 echo 'PASS: a late provenance failure rolled back the whole bundle with the original legacy rows intact.'
 
-session_path=$(pg "$work" -c 'set search_path = pg_catalog' -f - -c 'show search_path' <"$temp/capture.sql" | tail -n 1)
-test "$session_path" = pg_catalog
+if [[ "$mode" == full ]]; then
+  install_concurrently
+else
+  session_path=$(pg "$work" -c 'set search_path = pg_catalog' -f - -c 'show search_path' <"$temp/capture.sql" | tail -n 1)
+  test "$session_path" = pg_catalog
+fi
 installed_schema=$(schema_digest "$work")
 test "$installed_schema" != "$original_schema"
 test "$(legacy_digest "$work")" = "$original_data"
