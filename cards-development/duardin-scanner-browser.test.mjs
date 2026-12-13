@@ -10,9 +10,10 @@ import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 
 const [container,database,mode,legacyRef]=process.argv.slice(2);
-assert.ok(!mode||['map','album','claim-reload','claim-intent','journey','journey-paused','journey-activated','legacy-activation','mixed-version'].includes(mode),'Unknown scanner fixture mode.');
+assert.ok(!mode||['map','album','claim-reload','claim-intent','claim-account','journey','journey-paused','journey-activated','legacy-activation','mixed-version'].includes(mode),'Unknown scanner fixture mode.');
 const mixed=mode==='mixed-version';
-const claimIntent=mode==='claim-intent';
+const claimAccount=mode==='claim-account';
+const claimIntent=mode==='claim-intent'||claimAccount;
 const claimRecovery=mode==='claim-reload'||claimIntent;
 if(mixed)assert.match(legacyRef||'',/^[0-9a-f]{40}$/,'Pass the deployed legacy client SHA.');
 const legacyLobby=mixed?execFileSync('git',['show',legacyRef+':chaotic-lobby.js'],{cwd:new URL('..',import.meta.url),encoding:'utf8'}):null;
@@ -34,6 +35,8 @@ const explicit1x1=pg("select to_regprocedure('public.chaotic_begin_preview_duard
 const project1x1=explicit1x1?'chaotic_begin_preview_duardin_1x1':'chaotic_apply_preview_hp_projection';
 if(mixed)assert.equal(explicit1x1,true);
 const owner=randomUUID(),encounter=randomUUID();
+const secondAccount=claimAccount?randomUUID():null;
+const secondAlbum=[{id:'second-legacy',nome:'Johnes'}];
 const rooms={protect:{id:randomUUID(),host:randomUUID()},reflect:{id:randomUUID(),host:randomUUID()},
  team:{id:randomUUID()},'team-reflect':{id:randomUUID()},'team-draw':{id:randomUUID()}};
 const fixtureVars=Object.entries({owner,encounter,team_room:rooms.team.id,protect_room:rooms.protect.id,
@@ -50,6 +53,8 @@ const baseline=withDecks?[
 ]:[{id:'legacy',nome:'Johnes'}];
 pg(`insert into auth.users(id) values('${owner}');
  insert into public.chaotic_game_nodes(user_id,node_path,data) values('${owner}','album',${sql(JSON.stringify(baseline))});
+ ${claimAccount?`insert into auth.users(id) values('${secondAccount}');
+ insert into public.chaotic_game_nodes(user_id,node_path,data) values('${secondAccount}','album',${sql(JSON.stringify(secondAlbum))});`:''}
  ${legacyActivation?'':`set role service_role; select public.${authorize};`}`);
 const allowed={
  chaotic_get_duardin_client_capabilities:[],
@@ -63,7 +68,7 @@ const allowed={
 };
 const adapter=`export const db={};export const ref=(_,path)=>path;
  export const onValue=(path,callback)=>{
-  if(path==='jogadores/${owner}/album')get(path).then(callback);
+  if(path==='jogadores/'+window.ChaoticAuthUser.id+'/album')get(path).then(callback);
   return ()=>{};
  };
  function pathToDeck(path){
@@ -79,7 +84,7 @@ const adapter=`export const db={};export const ref=(_,path)=>path;
  export const remove=set;export const installDbCompat=()=>{};export const migratePreviousTest=async()=>{};
  export const update=path=>{if(!path.endsWith('/posicao'))throw Error('Unexpected update '+path);};
  export async function get(path){
-  const data=await (await fetch(pathToDeck(path)||'/album')).json();
+  const data=await (await fetch(pathToDeck(path)||'/album'+location.search)).json();
   return {val:()=>data,exists:()=>data!=null};
  }`;
 const mapAdapter=`
@@ -102,16 +107,16 @@ const mapAdapter=`
   }
  };
 `;
-const testScript=`<pre id="test-result">pending</pre><script src="/cartas.js"></script><script>
+const testScript=actor=>`<pre id="test-result">pending</pre><script src="/cartas.js"></script><script>
  const fromMap=${fromMap};
- const user={id:'${owner}'};
+ const user={id:'${actor}'};
  if(!${gameBootstrap}){
   window.CHAOTIC_DUARDIN_CAPTURE_STAGING=true;
   window.ChaoticAuthUser=user;
  }
  window.ChaoticAuth={requireUser:async()=>user,getClient:()=>({rpc:async (method,args={})=>{
   const phase=sessionStorage.getItem('phase');
-  const result=await (await fetch('/rpc',{method:'POST',body:JSON.stringify({method,args,phase})})).json();
+  const result=await (await fetch('/rpc'+location.search,{method:'POST',body:JSON.stringify({method,args,phase})})).json();
   if(fromMap&&method==='chaotic_begin_duardin_map_encounter'&&result.data){
    const started=sessionStorage.getItem('started');
    if(started&&started!==result.data.started_at)throw Error('Reload restarted the scan');
@@ -170,6 +175,15 @@ const testScript=`<pre id="test-result">pending</pre><script src="/cartas.js"></
   }
   const {iniciarMinigame}=await import('/script.js?v=release-134');
   const phase=sessionStorage.getItem('phase');
+  if(${actor===secondAccount}){
+   if(phase!=='claim-pending'||window.ChaoticAuthUser.id!==user.id)throw Error('Account change did not keep the same tab and authenticate the second user');
+   await until(()=>window.inventario.some(card=>card.id==='second-legacy'));
+   if(window.inventario.length!==1)throw Error('The second account saw a different album');
+   const {data,error}=await window.ChaoticAuth.getClient().rpc('chaotic_list_duardin_map_encounters');
+   if(error||!Array.isArray(data)||data.length!==0)throw Error('The second account saw the owner encounter');
+   get('test-result').textContent='ACCOUNT-CHECKED';
+   return;
+  }
   if(phase==='claim-pending'){
    await until(()=>get('mensagem-global')?.innerText.includes('CARTA ARMAZENADA NO ÁLBUM'));
    await verifyAlbumAndDecks();
@@ -224,7 +238,8 @@ const testScript=`<pre id="test-result">pending</pre><script src="/cartas.js"></
    if(get('tela-detalhe-carta').style.display!=='flex'||get('mensagem-global')?.innerText.includes('CARTA ARMAZENADA'))
     throw Error('Lost response was reported as success before reload');
    sessionStorage.setItem('phase','claim-pending');
-   location.reload();
+   if(${claimAccount})location.assign('/?account=second');
+   else location.reload();
    return;
   }
   await until(()=>window.inventario.some(c=>c.nome==='Duardin'));
@@ -244,14 +259,18 @@ const testScript=`<pre id="test-result">pending</pre><script src="/cartas.js"></
  await playFixture();
  </script>`;
 const read=path=>readFileSync(new URL('../'+path,import.meta.url),'utf8');
-const html=read('scanner.html').replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,'')
- .replace('</body>',testScript+'</body>');
+const html=read('scanner.html').replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,'');
 const dom=read('script.js')+'\nexport {iniciarMinigame};';
 const rpcCalls=[];
 const claimAttempts=[];
 const claimReceipts=[];
 const previewCards=[];
 let interruptedClaim;
+function captureProgress(){
+ return JSON.parse(pg(`select jsonb_build_object('capture_id',r.capture_id,'claimed_at',r.claimed_at,'album',n.data)
+  from chaotic_internal.duardin_capture_receipts r join public.chaotic_game_nodes n on n.user_id=r.owner_id
+  where r.capture_id='${encounter}' and r.owner_id='${owner}' and n.node_path='album'`));
+}
 async function interruptClaimResponse(res){
  // Start the response before cutting it so Chromium does not resend the POST itself.
  res.writeHead(200,{'Content-Type':'application/json'});
@@ -336,11 +355,12 @@ function arenaPage(base,actor,room,legacy=false){
 }
 const server=createServer(async(req,res)=>{
  const {pathname:path,searchParams}=new URL(req.url,'http://127.0.0.1');
+ const actor=claimAccount&&searchParams.get('account')==='second'?secondAccount:owner;
  try {
   if(path==='/'){
    res.setHeader('Content-Type','text/html; charset=utf-8');
    res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:");
-   return res.end(html);
+   return res.end(html.replace('</body>',testScript(actor)+'</body>'));
   }
   if(path==='/style.css'){res.setHeader('Content-Type','text/css');return res.end(read('style.css'));}
   if(path==='/legacy-drome.js'&&legacyLobby){
@@ -421,22 +441,20 @@ const server=createServer(async(req,res)=>{
    res.setHeader('Content-Type','text/javascript; charset=utf-8');return res.end(path==='/script.js'?dom:path==='/supabase-game-bridge.js'?adapter:read('cartas.js'));
   }
   if(path==='/album'){
-   res.setHeader('Content-Type','application/json');return res.end(pg(`set request.jwt.claim.sub='${owner}'; set role authenticated; select data from public.chaotic_game_nodes where user_id='${owner}' and node_path='album';`));
+   res.setHeader('Content-Type','application/json');return res.end(pg(`${signed(actor)} select data from public.chaotic_game_nodes where user_id='${actor}' and node_path='album';`));
   }
   if(path==='/rpc'&&req.method==='POST'){
    const {method,args,phase}=await readBody(req); if(!Object.hasOwn(allowed,method))throw Error('Unknown RPC');
    rpcCalls.push(method);
    const claim=claimRecovery&&method==='chaotic_claim_duardin_capture';
    if(claim){
-    claimAttempts.push({phase,id:args.p_capture_id});
+    claimAttempts.push({actor,phase,id:args.p_capture_id});
     if(claimIntent&&claimAttempts.length===1){
-     interruptedClaim=JSON.parse(pg(`select jsonb_build_object('capture_id',r.capture_id,'claimed_at',r.claimed_at,'album',n.data)
-      from chaotic_internal.duardin_capture_receipts r join public.chaotic_game_nodes n on n.user_id=r.owner_id
-      where r.capture_id='${encounter}' and r.owner_id='${owner}' and n.node_path='album'`));
+     interruptedClaim=captureProgress();
      return await interruptClaimResponse(res);
     }
    }
-   const result=pg(`set request.jwt.claim.sub='${owner}'; set role authenticated; select public.${method}(${allowed[method].map(key=>sql(args[key])).join(',')});`);
+   const result=pg(`${signed(actor)} select public.${method}(${allowed[method].map(key=>sql(args[key])).join(',')});`);
    const data=JSON.parse(result);
    if(claimRecovery&&method==='chaotic_preview_duardin_capture')previewCards.push(data.card);
    if(claim){
@@ -653,8 +671,22 @@ try {
  const sessionId=await newTab();
  await send('Page.navigate',{url:origin},sessionId);
  let state;
+ let accountChecked=false;
  for(let i=0;i<160;i++){
   state=(await send('Runtime.evaluate',{expression:"document.getElementById('test-result')?.textContent",returnByValue:true},sessionId)).result.value;
+  if(state==='ACCOUNT-CHECKED'&&claimAccount){
+   if(!accountChecked){
+    assert.deepEqual(claimAttempts,[{actor:owner,phase:'claim-clicked',id:encounter}],
+     'Only the owner may have attempted the pending claim during the account switch.');
+    assert.throws(()=>pg(`${signed(secondAccount)} select public.chaotic_claim_duardin_capture('${encounter}');`),
+     error=>/Captura de Duardin não autorizada/.test(error.stderr));
+    assert.deepEqual(captureProgress(),interruptedClaim);
+    accountChecked=true;
+    await send('Page.navigate',{url:origin},sessionId);
+   }
+   await delay(100);
+   continue;
+  }
   if(state&&state!=='pending')break;
   await delay(100);
  }
@@ -666,9 +698,14 @@ try {
  if(!legacyActivation)assert.equal(pg(`select count(*) from chaotic_internal.duardin_capture_receipts where owner_id='${owner}' and claimed_at is not null`),'1');
  if(claimRecovery){
   assert.deepEqual(claimAttempts,[
-   {phase:claimIntent?'claim-clicked':'won',id:encounter},
-   {phase:'claim-pending',id:encounter}
+   {actor:owner,phase:claimIntent?'claim-clicked':'won',id:encounter},
+   {actor:owner,phase:'claim-pending',id:encounter}
   ]);
+  if(claimAccount){
+   assert.equal(accountChecked,true);
+   assert.deepEqual(JSON.parse(pg(`select data from public.chaotic_game_nodes
+    where user_id='${secondAccount}' and node_path='album'`)),secondAlbum);
+  }
   const [committed,repeated]=claimReceipts;
   if(claimIntent){
    assert.deepEqual(interruptedClaim,{capture_id:encounter,claimed_at:null,album:baseline});
@@ -688,9 +725,9 @@ try {
     where user_id='${owner}' and node_path in ('decks/${mode}_1','decks/${mode}_slot_1')`));
    assert.equal(deck.criaturas.filter(id=>id===committed.card.id).length,1);
   }
-  console.log(claimIntent
-   ? 'PASS: preview and reload left the capture unclaimed. Guardar interrupted before SQL resumed after reload with one claim, the same DNA and both deck references.'
-   : 'PASS: reload repeated a committed claim with the same receipt, DNA, album card and 1x1/3x3 deck references.');
+  if(claimAccount)console.log('PASS: the second account saw its own album and sent no claim. Switching back in the same tab recovered the owner DNA and both deck references.');
+  else if(claimIntent)console.log('PASS: preview and reload left the capture unclaimed. Guardar interrupted before SQL resumed after reload with one claim, the same DNA and both deck references.');
+  else console.log('PASS: reload repeated a committed claim with the same receipt, DNA, album card and 1x1/3x3 deck references.');
  }
  if(gameBootstrap){
   assert.ok(rpcCalls.includes('chaotic_get_duardin_client_capabilities'));
@@ -759,7 +796,7 @@ try {
     delete from public.chaotic_lobbies where id in (:'protect_room',:'reflect_room',:'team_room',:'team_reflect_room',:'team_draw_room');
     delete from auth.users where id in (:'owner',:'protect_host',:'reflect_host');
     commit;`,...fixtureVars);
-   else pg(`delete from auth.users where id='${owner}';`);
+   else pg(`delete from auth.users where id in ('${owner}',${sql(secondAccount)});`);
   }finally{
    if(fixtureDir)docker('exec',container,'rm','-rf','--',fixtureDir);
    rmSync(profile,{recursive:true,force:true,maxRetries:8,retryDelay:100});

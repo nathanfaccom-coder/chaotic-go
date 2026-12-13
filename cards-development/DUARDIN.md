@@ -630,3 +630,14 @@ A proteção contra veneno zera apenas o dano daquele evento; não cura nem reti
 - Passaram os 753 testes JavaScript no Node 24.22.3, em 115 processos separados na projeção com `main` em `57a84b488d8b67144aa922d6e91644ec8a5b7734`. O Chromium também passou pela atualização e retorno da PWA. O pacote de 46 migrações preservou o SHA-256 `5d2cc7a3efe54c4576a3ea21a85d6b46fa2b0a592d391c587313adfc29819c1a`.
 - Próxima ação. No Chromium, trocar a conta autenticada na mesma aba entre a interrupção de Guardar e a retomada. Conferir que a segunda conta não recebe nem tenta resgatar o recibo anterior e que voltar à conta titular recupera o mesmo DNA.
 - Direitos do perfil. O PNG oficial de Maxxor aguarda autorização escrita para incorporação. A migração de produção e a publicação continuam pendentes.
+
+## Troca de conta durante Guardar
+
+- O modo `claim-account` em `duardin-scanner-browser.test.mjs` interrompe Guardar antes do SQL e simula a troca de sessão no Chromium, na mesma aba. O scanner executa o bootstrap real com duas contas sintéticas. O álbum é lido do PostgreSQL 17.11 descartável, e a visibilidade do encontro e o resgate usam os RPCs da aplicação.
+- A segunda conta viu somente seu álbum, recebeu a lista de encontros vazia e não enviou a chamada de resgate. A tentativa direta no PostgreSQL autenticada como segunda conta foi rejeitada por falta de titularidade. De volta à titular, o scanner confirmou o mesmo DNA uma única vez e salvou a mesma referência nos decks 1x1 e 3x3.
+- Na cópia temporária com chave de sessão compartilhada entre contas, a segunda conta tentou resgatar o encontro e o teste falhou como esperado.
+- `duardin-capture-release.test.sh` inclui a troca de conta na suíte `full`. O pacote de 46 migrações manteve o SHA-256 `5d2cc7a3efe54c4576a3ea21a85d6b46fa2b0a592d391c587313adfc29819c1a`.
+- A suíte completa saiu com código zero no PostgreSQL 17.11 isolado. Passaram as 67 verificações de prontidão, os 26 cenários do Vento Forte próprio, as corridas de instalação, captura e reflexão, as partidas com captura pausada e a restauração do backup.
+- Passaram os 753 testes JavaScript no Node 24.22.3, em 115 processos separados na projeção com `main` em `57a84b488d8b67144aa922d6e91644ec8a5b7734`. O Chromium também passou pela atualização e pelo retorno da PWA.
+- Próxima ação. Interromper a resposta também na primeira retomada de Guardar. Após outra recarga, conferir que o servidor entrega o mesmo recibo e que, depois da confirmação no álbum, uma nova recarga não envia outro resgate.
+- Direitos do perfil. O PNG oficial de Maxxor aguarda autorização escrita para incorporação. A migração de produção e a publicação continuam pendentes.
