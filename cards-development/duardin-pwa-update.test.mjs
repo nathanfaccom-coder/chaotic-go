@@ -18,10 +18,13 @@ const candidate=readFileSync(join(repo,'index.html'),'utf8').match(/VERSÃO 0\.1
 const candidateCache=readFileSync(join(repo,'sw.js'),'utf8').match(/chaotic-go-release-\d{8}-\d+/)?.[0];
 assert.ok(candidate&&candidateCache?.endsWith('-'+candidate));
 assert.notEqual(candidate,'133','The upgrade needs a new release');
-const files=[
- 'index.html','scanner-completo.html','style.css','logo.png','manifest.json','sw.js',
- 'cartas.js','efeitos.js','entrada-drome.js','card-stats-alignment.js','supabase-config.js','auth-client.js',
- 'full-game-bootstrap.js','supabase-game-bridge.js','script.js','batalha.js','chaotic-lobby.js',
+// The public verification workflow checks this entry chain after Pages publishes.
+const publicPaths=[
+ 'index.html','login-completo.html','scanner.html','scanner-completo.html','login-auth.js','auth-client.js',
+ 'supabase-config.js','full-game-bootstrap.js','supabase-game-bridge.js','script.js','batalha.js','cartas.js',
+ 'efeitos.js','entrada-drome.js','chaotic-lobby.js','sw.js','style.css','entrada-drome.css','manifest.json','logo.png'
+];
+const files=[...publicPaths,'card-stats-alignment.js',
  'cards-development/duardin-priority.mjs','cards-development/duardin-local.mjs','cards-development/duardin.mjs',
  'cards-development/duardin-client.mjs'
 ];
@@ -88,6 +91,21 @@ async function visit(path){
 }
 const bootstrap="document.querySelector('script[type=module][src*=full-game-bootstrap]').src";
 const fromServer=expression=>evaluate(`fetch(${expression}).then(r=>r.headers.get('X-Fixture-Release'))`);
+async function verifyPublication(release,cacheName){
+ const content=Object.fromEntries(await Promise.all(publicPaths.map(async path=>{
+  const response=await fetch(origin+path+'?chaotic_check=0.1.'+release);
+  assert.equal(response.status,200,`${path} missing in 0.1.${release}`);
+  assert.equal(response.headers.get('X-Fixture-Release'),release,path);
+  return [path,await response.text()];
+ })));
+ assert.match(content['index.html'],new RegExp('VERSÃO 0\\.1\\.'+release+'\\b'));
+ assert.ok(content['index.html'].includes('href="login-completo.html"'));
+ for(const module of ['login-auth.js','auth-client.js'])assert.ok(content['login-completo.html'].includes(module));
+ assert.ok(content['scanner-completo.html'].includes('full-game-bootstrap.js?v=release-'+release));
+ assert.ok(content['full-game-bootstrap.js'].includes('chaotic-lobby.js?v=release-'+release));
+ assert.ok(content['chaotic-lobby.js'].includes('chaotic_ping_preview_3x3_player'));
+ assert.ok(content['sw.js'].includes(cacheName));
+}
 try{
  const {targetId}=await send('Target.createTarget',{url:'about:blank'});
  ({sessionId}=await send('Target.attachToTarget',{targetId,flatten:true}));
@@ -101,6 +119,7 @@ try{
  assert.equal(await fromServer("'supabase-game-bridge.js?v=release-7'"),'133');
 
  deployed=true;
+ await verifyPublication(candidate,candidateCache);
  await visit('scanner-completo.html');
  assert.equal(await fromServer(bootstrap),candidate,'A direct scanner update reused the cached 0.1.133 bootstrap');
  assert.equal(new URL(await evaluate(bootstrap)).search,'?v=release-'+candidate);
@@ -145,6 +164,27 @@ try{
  await visit('index.html');
  assert.equal(await evaluate("document.querySelector('.versao').textContent.trim()"),'VERSÃO 0.1.'+candidate);
  console.log(`PASS: a warm 0.1.133 PWA opened the direct scanner on 0.1.${candidate}, refreshed the Duardin module chain and replaced only its public cache.`);
+
+ deployed=false;
+ await verifyPublication('133',cache133);
+ await visit('index.html');
+ assert.equal(await evaluate("document.querySelector('.versao').textContent.trim()"),'VERSÃO 0.1.133');
+ await until("navigator.serviceWorker.controller?.scriptURL.endsWith('sw.js?v=release-133')");
+ await until(`caches.keys().then(keys=>keys.includes(${JSON.stringify(cache133)})&&!keys.includes(${JSON.stringify(candidateCache)}))`);
+ await visit('scanner-completo.html');
+ assert.match(await evaluate(bootstrap),/v=release-133$/);
+ assert.equal(await fromServer(bootstrap),'133');
+
+ deployed=true;
+ await verifyPublication(candidate,candidateCache);
+ await visit('scanner-completo.html');
+ assert.equal(await fromServer(bootstrap),candidate);
+ await until(`navigator.serviceWorker.controller?.scriptURL.endsWith('sw.js?v=release-${candidate}')`);
+ await until(`caches.keys().then(keys=>keys.includes(${JSON.stringify(candidateCache)})&&!keys.includes(${JSON.stringify(cache133)}))`);
+ assert.equal(await evaluate("caches.has('other-application')"),true);
+ await visit('index.html');
+ assert.equal(await evaluate("document.querySelector('.versao').textContent.trim()"),'VERSÃO 0.1.'+candidate);
+ console.log('PASS: the local publication passed the same entry checks after the frontend rollback and the compatible recovery, replacing only its public cache.');
 }finally{
  try{
   if(chrome.exitCode===null&&chrome.signalCode===null){

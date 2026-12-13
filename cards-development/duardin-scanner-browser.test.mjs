@@ -519,6 +519,12 @@ async function verifyLegacyDefense(host,guest){
  assert.equal(await evaluate(host,visible('lobby-3x3-training-damage')),false);
  console.log('PASS: 0.1.133 asked the defender to update and left the pending choice untouched.');
 }
+function verifyPausedCombatProtocol(){
+ assert.equal(pg('select enabled from chaotic_internal.duardin_capture_control where singleton'),'f');
+ assert.deepEqual(JSON.parse(pg(`${signed(owner)} select public.chaotic_get_duardin_client_capabilities();`)),{
+  protocol:1,explicit_defense_1x1:true
+ });
+}
 async function playTeam(host,guest,scenario){
  const againstAlly=scenario==='team';
  const guard=scenario==='team-reflect';
@@ -621,6 +627,7 @@ try {
   const host=await newTab();
   if(mixed){
    pg(readFileSync(new URL('duardin-capture-pause.sql',import.meta.url),'utf8'));
+   verifyPausedCombatProtocol();
    await verifyLegacyDefense(host,sessionId);
    await verifyLegacyProjection(host,'protect',false);
   }
@@ -646,6 +653,10 @@ try {
   console.log('PASS: the radar capture entered both native formats from decks saved in Chromium.');
   console.log('PASS: both 1x1 sessions recovered optional protection and the draw from lethal reflected damage without replaying mutations.');
   for(const scenario of ['team','team-reflect','team-draw'])await playTeam(host,sessionId,scenario);
+  if(mixed){
+   verifyPausedCombatProtocol();
+   console.log('PASS: both formats recovered on the compatible frontend while capture stayed paused and the combat protocol remained available.');
+  }
   console.log('PASS: the same captured Duardin protected an ally and reflected a lethal 3x3 hit. Both browsers restored the guarded reflection and the draw without replay.');
  }
  if(discardFromAlbum){
