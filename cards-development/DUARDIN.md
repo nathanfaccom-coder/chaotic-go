@@ -662,3 +662,14 @@ A proteção contra veneno zera apenas o dano daquele evento; não cura nem reti
 - O pacote de 46 migrações da candidata tem SHA-256 `20a56241ec438fe04c6afa8ff8ce945f1afee7a5c3dccc26dafdbde096c408c0`.
 - Próxima ação. Interromper Guardar e simular uma sessão autenticada expirada na primeira retomada. Verificar que o erro de autenticação preserva a intenção e que voltar à mesma conta permite resgatar uma única vez.
 - Direitos do perfil. O PNG oficial de Maxxor aguarda autorização escrita para incorporação. A migração de produção e a publicação continuam pendentes.
+
+## Sessão expirada na retomada de Guardar
+
+- O modo `claim-session` de `duardin-scanner-browser.test.mjs` interrompe Guardar antes do SQL e simula HTTP 401 com `PGRST301` na primeira retomada. O recibo continua pendente no PostgreSQL 17.11 descartável, e o álbum permanece com os exemplares originais.
+- Após a recarga, `auth-client.js` encaminha a aba à tela de login da aplicação. O teste entra novamente pelo formulário de `login-completo.html` e por `login-auth.js`, com o serviço de autenticação simulado e a mesma conta sintética. O scanner retoma o resgate, grava um único exemplar com o DNA da prévia e salva a mesma referência nos decks 1x1 e 3x3.
+- Uma cópia temporária que apagava a intenção ao receber HTTP 401 falhou após o login, com o resgate ainda pendente. As primeiras execuções concorrentes desse teste negativo expiraram no radar. A repetição isolada chegou ao erro de sessão e detectou a perda indevida da intenção.
+- `duardin-capture-release.test.sh` inclui o cenário na suíte `full`. O pacote de 46 migrações preservou o SHA-256 `20a56241ec438fe04c6afa8ff8ce945f1afee7a5c3dccc26dafdbde096c408c0`.
+- A suíte completa saiu com código zero no PostgreSQL 17.11 isolado. Passaram as 67 verificações de prontidão, os 26 cenários do Vento Forte próprio, as corridas de instalação, captura e reflexão, os combates 1x1 e 3x3 e a restauração do backup.
+- Passaram os 753 testes JavaScript no Node 24.22.3, em 115 processos separados na projeção com `main` em `57a84b488d8b67144aa922d6e91644ec8a5b7734`. O ensaio de atualização e retorno da PWA também passou.
+- Próxima ação. Reproduzir o HTTP 401 já no clique em Guardar e conferir a mensagem exibida ao jogador e a preservação do resgate até entrar novamente.
+- Direitos do perfil. O PNG oficial de Maxxor aguarda autorização escrita para incorporação. A migração de produção e a publicação continuam pendentes.

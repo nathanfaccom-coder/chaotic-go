@@ -10,11 +10,12 @@ import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 
 const [container,database,mode,legacyRef]=process.argv.slice(2);
-assert.ok(!mode||['map','album','claim-reload','claim-intent','claim-account','claim-expiry','journey','journey-paused','journey-activated','legacy-activation','mixed-version'].includes(mode),'Unknown scanner fixture mode.');
+assert.ok(!mode||['map','album','claim-reload','claim-intent','claim-account','claim-expiry','claim-session','journey','journey-paused','journey-activated','legacy-activation','mixed-version'].includes(mode),'Unknown scanner fixture mode.');
 const mixed=mode==='mixed-version';
 const claimAccount=mode==='claim-account';
 const claimExpiry=mode==='claim-expiry';
-const claimIntent=mode==='claim-intent'||claimAccount||claimExpiry;
+const claimSession=mode==='claim-session';
+const claimIntent=mode==='claim-intent'||claimAccount||claimExpiry||claimSession;
 const claimReload=mode==='claim-reload';
 const claimRecovery=claimReload||claimIntent;
 if(mixed)assert.match(legacyRef||'',/^[0-9a-f]{40}$/,'Pass the deployed legacy client SHA.');
@@ -37,6 +38,7 @@ const explicit1x1=pg("select to_regprocedure('public.chaotic_begin_preview_duard
 const project1x1=explicit1x1?'chaotic_begin_preview_duardin_1x1':'chaotic_apply_preview_hp_projection';
 if(mixed)assert.equal(explicit1x1,true);
 const owner=randomUUID(),encounter=randomUUID();
+const fixtureLogin={email:'duardin@example.test',password:'duardin-fixture'};
 const secondAccount=claimAccount?randomUUID():null;
 const secondAlbum=[{id:'second-legacy',nome:'Johnes'}];
 const rooms={protect:{id:randomUUID(),host:randomUUID()},reflect:{id:randomUUID(),host:randomUUID()},
@@ -109,6 +111,19 @@ const mapAdapter=`
   }
  };
 `;
+const sessionAdapter=`
+ window.CHAOTIC_SUPABASE_CONFIG={url:'https://fixture.supabase.co',publishableKey:'sb_publishable_fixture'};
+ window.supabase={createClient:()=>({rpc:window.fixtureRpc,auth:{
+  getSession:async()=>({data:{session:sessionStorage.getItem('phase')==='claim-login'?null:{}}}),
+  getUser:async()=>({data:{user:{id:'${owner}'}}}),
+  signInWithPassword:async({email,password})=>{
+   if(email!==${JSON.stringify(fixtureLogin.email)}||password!==${JSON.stringify(fixtureLogin.password)})
+    return {error:{message:'Unexpected fixture credentials'}};
+   sessionStorage.setItem('phase','claim-authenticated');
+   return {error:null};
+  }
+ }})};
+`;
 const testScript=actor=>`<pre id="test-result">pending</pre><script src="/cartas.js"></script><script>
  const fromMap=${fromMap};
  const user={id:'${actor}'};
@@ -116,7 +131,7 @@ const testScript=actor=>`<pre id="test-result">pending</pre><script src="/cartas
   window.CHAOTIC_DUARDIN_CAPTURE_STAGING=true;
   window.ChaoticAuthUser=user;
  }
- window.ChaoticAuth={requireUser:async()=>user,getClient:()=>({rpc:async (method,args={})=>{
+ const rpc=async(method,args={})=>{
   const phase=sessionStorage.getItem('phase');
   const result=await (await fetch('/rpc'+location.search,{method:'POST',body:JSON.stringify({method,args,phase})})).json();
   if(fromMap&&method==='chaotic_begin_duardin_map_encounter'&&result.data){
@@ -125,11 +140,12 @@ const testScript=actor=>`<pre id="test-result">pending</pre><script src="/cartas
    sessionStorage.setItem('started',result.data.started_at);
   }
   return result;
- }})};
+ };
+ ${claimSession?'window.fixtureRpc=rpc;'+sessionAdapter:'window.ChaoticAuth={requireUser:async()=>user,getClient:()=>({rpc})};'}
  ${fromMap?mapAdapter:''}
  window.Audio=class {paused=true;play(){return Promise.resolve();}pause(){}};
  window.addEventListener('error',e=>document.getElementById('test-result').textContent='FAIL '+e.message);
- </script><script type="module">
+ </script>${claimSession?'<script src="/auth-client.js"></script>':''}<script type="module">
  const get=id=>document.getElementById(id);
  const until=async fn=>{for(let i=0;i<500;i++){if(fn())return; await new Promise(r=>setTimeout(r,25));}throw Error('timeout '+get('segundos').innerText+' '+get('stat-energia').innerText);};
  async function verifyAlbumAndDecks(){
@@ -198,6 +214,12 @@ const testScript=actor=>`<pre id="test-result">pending</pre><script src="/cartas
    location.reload();
    return;
   }
+  if(${claimSession}&&phase==='claim-pending'){
+   await until(()=>get('mensagem-global')?.innerText.includes('JWT expired'));
+   sessionStorage.setItem('phase','claim-login');
+   location.reload();
+   return;
+  }
   if(phase==='claim-expired'){
    await until(()=>window.inventario.some(card=>card.id==='legacy'));
    if(window.inventario.length!==${baseline.length})throw Error('Expired claim changed the album');
@@ -206,7 +228,7 @@ const testScript=actor=>`<pre id="test-result">pending</pre><script src="/cartas
    get('test-result').textContent='PASS';
    return;
   }
-  if(phase==='claim-pending'||phase==='claim-retry'){
+  if(phase==='claim-pending'||phase==='claim-retry'||phase==='claim-authenticated'){
    await until(()=>get('mensagem-global')?.innerText.includes('CARTA ARMAZENADA NO ÁLBUM'));
    await verifyAlbumAndDecks();
    if(${claimReload}){
@@ -295,6 +317,8 @@ const testScript=actor=>`<pre id="test-result">pending</pre><script src="/cartas
  </script>`;
 const read=path=>readFileSync(new URL('../'+path,import.meta.url),'utf8');
 const html=read('scanner.html').replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,'');
+const login=claimSession?read('login-completo.html').replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,'')
+ .replace('</body>',`<script>${sessionAdapter}</script><script src="/auth-client.js"></script><script src="/login-auth.js"></script></body>`):null;
 const dom=read('script.js')+'\nexport {iniciarMinigame};';
 const rpcCalls=[];
 const claimAttempts=[];
@@ -393,10 +417,14 @@ const server=createServer(async(req,res)=>{
  const {pathname:path,searchParams}=new URL(req.url,'http://127.0.0.1');
  const actor=claimAccount&&searchParams.get('account')==='second'?secondAccount:owner;
  try {
-  if(path==='/'){
+  if(path==='/'||(claimSession&&['/scanner-completo.html','/login-completo.html'].includes(path))){
    res.setHeader('Content-Type','text/html; charset=utf-8');
    res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:");
-   return res.end(html.replace('</body>',testScript(actor)+'</body>'));
+   return res.end(path==='/login-completo.html'?login:html.replace('</body>',testScript(actor)+'</body>'));
+  }
+  if(claimSession&&['/auth-client.js','/login-auth.js'].includes(path)){
+   res.setHeader('Content-Type','text/javascript; charset=utf-8');
+   return res.end(read(path.slice(1)));
   }
   if(path==='/style.css'){res.setHeader('Content-Type','text/css');return res.end(read('style.css'));}
   if(path==='/legacy-drome.js'&&legacyLobby){
@@ -490,6 +518,12 @@ const server=createServer(async(req,res)=>{
      if(claimExpiry)pg(`update chaotic_internal.duardin_capture_receipts
       set expires_at=statement_timestamp()-interval '1 second' where capture_id='${encounter}';`);
      return await interruptClaimResponse(res);
+    }
+    if(claimSession&&phase==='claim-pending'){
+     const error={code:'PGRST301',message:'JWT expired'};
+     claimErrors.push(error);
+     res.writeHead(401,{'Content-Type':'application/json'});
+     return res.end(JSON.stringify({data:null,error}));
     }
    }
    const query=`${signed(actor)} select public.${method}(${allowed[method].map(key=>sql(args[key])).join(',')});`;
@@ -718,8 +752,30 @@ try {
  await send('Page.navigate',{url:origin},sessionId);
  let state;
  let accountChecked=false;
- for(let i=0;i<(claimReload?240:160);i++){
-  state=(await send('Runtime.evaluate',{expression:"document.getElementById('test-result')?.textContent",returnByValue:true},sessionId)).result.value;
+ let sessionReauthenticated=false;
+ const stateExpression=claimSession
+  ? "location.pathname==='/login-completo.html' && typeof document.getElementById('btn-entrar')?.onclick==='function' ? 'LOGIN-REQUIRED' : document.getElementById('test-result')?.textContent"
+  : "document.getElementById('test-result')?.textContent";
+ for(let i=0;i<(claimReload||claimSession?240:160);i++){
+  state=await evaluate(sessionId,stateExpression);
+  if(state==='LOGIN-REQUIRED'&&claimSession){
+   if(!sessionReauthenticated){
+    assert.equal(await evaluate(sessionId,"sessionStorage.getItem('phase')"),'claim-login');
+    assert.deepEqual(claimAttempts,[
+     {actor:owner,phase:'claim-clicked',id:encounter},
+     {actor:owner,phase:'claim-pending',id:encounter}
+    ]);
+    assert.deepEqual(claimErrors,[{code:'PGRST301',message:'JWT expired'}]);
+    assert.deepEqual(captureProgress(),interruptedClaim);
+    await evaluate(sessionId,`document.getElementById('btn-abrir-login').click();
+     document.getElementById('usuario').value=${JSON.stringify(fixtureLogin.email)};
+     document.getElementById('senha').value=${JSON.stringify(fixtureLogin.password)};
+     document.getElementById('btn-entrar').click();`);
+    sessionReauthenticated=true;
+   }
+   await delay(100);
+   continue;
+  }
   if(state==='ACCOUNT-CHECKED'&&claimAccount){
    if(!accountChecked){
     assert.deepEqual(claimAttempts,[{actor:owner,phase:'claim-clicked',id:encounter}],
@@ -746,7 +802,8 @@ try {
   assert.deepEqual(claimAttempts,[
    {actor:owner,phase:claimIntent?'claim-clicked':'won',id:encounter},
    {actor:owner,phase:'claim-pending',id:encounter},
-   ...(claimReload?[{actor:owner,phase:'claim-retry',id:encounter}]:[])
+   ...(claimReload?[{actor:owner,phase:'claim-retry',id:encounter}]:[]),
+   ...(claimSession?[{actor:owner,phase:'claim-authenticated',id:encounter}]:[])
   ],'Expected one replay after each interruption and no replay after the result was final.');
  }
  if(claimExpiry){
@@ -756,6 +813,7 @@ try {
   assert.equal(pg(`select count(*) from public.chaotic_game_nodes where user_id='${owner}' and node_path like 'decks/%'`),'0');
   console.log('PASS: the expired authorization was shown once, dropped from the map, and was not replayed on reload. Album and decks were unchanged.');
  }else if(claimRecovery){
+  if(claimSession)assert.equal(sessionReauthenticated,true);
   if(claimAccount){
    assert.equal(accountChecked,true);
    assert.deepEqual(JSON.parse(pg(`select data from public.chaotic_game_nodes
@@ -780,7 +838,8 @@ try {
     where user_id='${owner}' and node_path in ('decks/${mode}_1','decks/${mode}_slot_1')`));
    assert.equal(deck.criaturas.filter(id=>id===committed.card.id).length,1);
   }
-  if(claimAccount)console.log('PASS: the second account saw its own album and sent no claim. Switching back in the same tab recovered the owner DNA and both deck references.');
+  if(claimSession)console.log('PASS: the expired session received HTTP 401 and the scanner redirected to login. Reauthentication in the same tab recovered one claim with the original DNA and both deck references.');
+  else if(claimAccount)console.log('PASS: the second account saw its own album and sent no claim. Switching back in the same tab recovered the owner DNA and both deck references.');
   else if(claimIntent)console.log('PASS: preview and reload left the capture unclaimed. Guardar interrupted before SQL resumed after reload with one claim, the same DNA and both deck references.');
   else console.log('PASS: two lost claim responses recovered the same receipt and DNA. Reload after confirmation sent no claim and preserved both deck references.');
  }
