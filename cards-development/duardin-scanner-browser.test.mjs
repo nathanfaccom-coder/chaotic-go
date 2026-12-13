@@ -10,11 +10,12 @@ import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 
 const [container,database,mode,legacyRef]=process.argv.slice(2);
-assert.ok(!mode||['map','album','claim-reload','claim-intent','claim-account','claim-expiry','claim-session','journey','journey-paused','journey-activated','legacy-activation','mixed-version'].includes(mode),'Unknown scanner fixture mode.');
+assert.ok(!mode||['map','album','claim-reload','claim-intent','claim-account','claim-expiry','claim-session','claim-session-click','journey','journey-paused','journey-activated','legacy-activation','mixed-version'].includes(mode),'Unknown scanner fixture mode.');
 const mixed=mode==='mixed-version';
 const claimAccount=mode==='claim-account';
 const claimExpiry=mode==='claim-expiry';
-const claimSession=mode==='claim-session';
+const claimSessionClick=mode==='claim-session-click';
+const claimSession=mode==='claim-session'||claimSessionClick;
 const claimIntent=mode==='claim-intent'||claimAccount||claimExpiry||claimSession;
 const claimReload=mode==='claim-reload';
 const claimRecovery=claimReload||claimIntent;
@@ -39,6 +40,7 @@ const project1x1=explicit1x1?'chaotic_begin_preview_duardin_1x1':'chaotic_apply_
 if(mixed)assert.equal(explicit1x1,true);
 const owner=randomUUID(),encounter=randomUUID();
 const fixtureLogin={email:'duardin@example.test',password:'duardin-fixture'};
+const sessionWarning='Sua sessão expirou. Recarregue esta aba e entre novamente para concluir a captura.';
 const secondAccount=claimAccount?randomUUID():null;
 const secondAlbum=[{id:'second-legacy',nome:'Johnes'}];
 const rooms={protect:{id:randomUUID(),host:randomUUID()},reflect:{id:randomUUID(),host:randomUUID()},
@@ -215,7 +217,7 @@ const testScript=actor=>`<pre id="test-result">pending</pre><script src="/cartas
    return;
   }
   if(${claimSession}&&phase==='claim-pending'){
-   await until(()=>get('mensagem-global')?.innerText.includes('JWT expired'));
+   await until(()=>get('mensagem-global')?.innerText===${JSON.stringify(sessionWarning)});
    sessionStorage.setItem('phase','claim-login');
    location.reload();
    return;
@@ -294,7 +296,9 @@ const testScript=actor=>`<pre id="test-result">pending</pre><script src="/cartas
    await until(()=>!get('btn-acao-dir').disabled);
    if(get('tela-detalhe-carta').style.display!=='flex'||get('mensagem-global')?.innerText.includes('CARTA ARMAZENADA'))
     throw Error('Lost response was reported as success before reload');
-   sessionStorage.setItem('phase','claim-pending');
+   if(${claimSessionClick}&&get('mensagem-global')?.innerText!==${JSON.stringify(sessionWarning)})
+    throw Error('Guardar did not explain how to resume after a session expiry');
+   sessionStorage.setItem('phase',${claimSessionClick}?'claim-login':'claim-pending');
    if(${claimAccount})location.assign('/?account=second');
    else location.reload();
    return;
@@ -517,9 +521,9 @@ const server=createServer(async(req,res)=>{
      interruptedClaim=captureProgress();
      if(claimExpiry)pg(`update chaotic_internal.duardin_capture_receipts
       set expires_at=statement_timestamp()-interval '1 second' where capture_id='${encounter}';`);
-     return await interruptClaimResponse(res);
+     if(!claimSessionClick)return await interruptClaimResponse(res);
     }
-    if(claimSession&&phase==='claim-pending'){
+    if(claimSession&&phase===(claimSessionClick?'claim-clicked':'claim-pending')){
      const error={code:'PGRST301',message:'JWT expired'};
      claimErrors.push(error);
      res.writeHead(401,{'Content-Type':'application/json'});
@@ -763,7 +767,7 @@ try {
     assert.equal(await evaluate(sessionId,"sessionStorage.getItem('phase')"),'claim-login');
     assert.deepEqual(claimAttempts,[
      {actor:owner,phase:'claim-clicked',id:encounter},
-     {actor:owner,phase:'claim-pending',id:encounter}
+     ...(!claimSessionClick?[{actor:owner,phase:'claim-pending',id:encounter}]:[])
     ]);
     assert.deepEqual(claimErrors,[{code:'PGRST301',message:'JWT expired'}]);
     assert.deepEqual(captureProgress(),interruptedClaim);
@@ -801,7 +805,7 @@ try {
  if(claimRecovery){
   assert.deepEqual(claimAttempts,[
    {actor:owner,phase:claimIntent?'claim-clicked':'won',id:encounter},
-   {actor:owner,phase:'claim-pending',id:encounter},
+   ...(!claimSessionClick?[{actor:owner,phase:'claim-pending',id:encounter}]:[]),
    ...(claimReload?[{actor:owner,phase:'claim-retry',id:encounter}]:[]),
    ...(claimSession?[{actor:owner,phase:'claim-authenticated',id:encounter}]:[])
   ],'Expected one replay after each interruption and no replay after the result was final.');
@@ -838,7 +842,8 @@ try {
     where user_id='${owner}' and node_path in ('decks/${mode}_1','decks/${mode}_slot_1')`));
    assert.equal(deck.criaturas.filter(id=>id===committed.card.id).length,1);
   }
-  if(claimSession)console.log('PASS: the expired session received HTTP 401 and the scanner redirected to login. Reauthentication in the same tab recovered one claim with the original DNA and both deck references.');
+  if(claimSessionClick)console.log('PASS: HTTP 401 on Guardar gave a Portuguese recovery message. Signing in again in the same tab recovered one claim with the original DNA and both deck references.');
+  else if(claimSession)console.log('PASS: the expired session received HTTP 401 and the scanner redirected to login. Reauthentication in the same tab recovered one claim with the original DNA and both deck references.');
   else if(claimAccount)console.log('PASS: the second account saw its own album and sent no claim. Switching back in the same tab recovered the owner DNA and both deck references.');
   else if(claimIntent)console.log('PASS: preview and reload left the capture unclaimed. Guardar interrupted before SQL resumed after reload with one claim, the same DNA and both deck references.');
   else console.log('PASS: two lost claim responses recovered the same receipt and DNA. Reload after confirmation sent no claim and preserved both deck references.');

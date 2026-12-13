@@ -673,3 +673,14 @@ A proteção contra veneno zera apenas o dano daquele evento; não cura nem reti
 - Passaram os 753 testes JavaScript no Node 24.22.3, em 115 processos separados na projeção com `main` em `57a84b488d8b67144aa922d6e91644ec8a5b7734`. O ensaio de atualização e retorno da PWA também passou.
 - Próxima ação. Reproduzir o HTTP 401 já no clique em Guardar e conferir a mensagem exibida ao jogador e a preservação do resgate até entrar novamente.
 - Direitos do perfil. O PNG oficial de Maxxor aguarda autorização escrita para incorporação. A migração de produção e a publicação continuam pendentes.
+
+## Aviso de sessão expirada ao pressionar Guardar
+
+- A candidata anterior mostrava apenas “JWT expired” quando o primeiro clique em Guardar recebia HTTP 401 com `PGRST301`. `script.js` orienta a recarregar a mesma aba e entrar novamente, tanto no clique quanto na retomada. A mesma intenção de resgate fica disponível para a conta titular.
+- O modo `claim-session-click` de `duardin-scanner-browser.test.mjs` verificou o aviso em português, o álbum preservado enquanto a sessão estava expirada e a passagem pelo formulário de login com autenticação simulada. Após a entrada na mesma conta, a chamada ao PostgreSQL descartável registrou um único exemplar com o DNA da prévia e a mesma referência nos decks 1x1 e 3x3. O modo `claim-session` também passou com o mesmo aviso na retomada.
+- O roteiro `duardin-capture-release.test.sh` inclui os dois casos na suíte completa. O pacote de 46 migrações preservou o SHA-256 `20a56241ec438fe04c6afa8ff8ce945f1afee7a5c3dccc26dafdbde096c408c0`.
+- A suíte completa saiu com código zero no PostgreSQL 17.11 isolado. Passaram as 67 verificações de prontidão, os 26 cenários do Vento Forte próprio, as corridas de instalação, captura e reflexão, os combates 1x1 e 3x3 e a recuperação do backup.
+- Passaram os 11 cenários locais de IA em `duardin-local-ai-browser.test.mjs`, incluindo proteção, reflexão, recusa, Bomba e veneno.
+- Passaram os 753 testes JavaScript no Node 24.22.3, em 115 processos separados na projeção local com `main` em `57a84b488d8b67144aa922d6e91644ec8a5b7734`. O Chromium também passou pela atualização e pelo retorno da PWA.
+- Próxima ação. Simular no Chromium uma falha ao ler o álbum depois que o PostgreSQL já registrou o resgate. Recarregar a aba e verificar o mesmo recibo, o aviso de confirmação e um único exemplar no álbum.
+- Direitos do perfil. O PNG oficial de Maxxor aguarda autorização escrita para incorporação. A migração de produção e a publicação continuam pendentes.

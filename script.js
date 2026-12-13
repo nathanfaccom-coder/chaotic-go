@@ -518,6 +518,13 @@ async function confirmarResgateDuardin(id) {
     }
 }
 
+function mostrarErroResgateDuardin(error, prefixo = '') {
+    const mensagem = error.code === 'PGRST301'
+        ? 'Sua sessão expirou. Recarregue esta aba e entre novamente para concluir a captura.'
+        : prefixo + error.message;
+    mostrarMensagemScanner(mensagem);
+}
+
 async function retomarResgateDuardin() {
     if (window.CHAOTIC_DUARDIN_CAPTURE_STAGING !== true) return;
     const id = resgatePendenteDuardin();
@@ -525,7 +532,7 @@ async function retomarResgateDuardin() {
     try {
         await confirmarResgateDuardin(id);
     } catch (error) {
-        mostrarMensagemScanner('Não foi possível confirmar a captura de Duardin. ' + error.message);
+        mostrarErroResgateDuardin(error, 'Não foi possível confirmar a captura de Duardin. ');
     }
 }
 
@@ -665,7 +672,7 @@ async function guardarDuardin() {
         capturaDuardin = null;
         voltarAoRadar();
     } catch (error) {
-        if (capturaDuardin === captura) mostrarMensagemScanner(error.message);
+        if (capturaDuardin === captura) mostrarErroResgateDuardin(error);
     } finally {
         captura.guardando = false;
         botao.disabled = false;
