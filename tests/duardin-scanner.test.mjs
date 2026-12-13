@@ -50,7 +50,7 @@ function fixture({enabled=true,status='active',beginDelay=0}={}){
    }
    throw new Error('Unexpected scanner RPC: '+method);
   }})}};
- const context={window,document,MONSTROS:[monster,{id:1,statsMax:{coragem:90,poder:55,sabedoria:70,velocidade:40,energia:70}}],
+ const context={window,document,uid:'fixture-player',MONSTROS:[monster,{id:1,statsMax:{coragem:90,poder:55,sabedoria:70,velocidade:40,energia:70}}],
   CENARIOS:{},localParaViagem:'',monstroAtual:null,tipoDeCartaAtual:'',capturaDuardin:null,mapaScanner:null,
   inventario:window.inventario,albumRef:'album',circulosParaAcertar:0,tempoRestante:0,
   timerInterval:null,miraInterval:null,

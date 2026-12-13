@@ -10,15 +10,17 @@ import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 
 const [container,database,mode,legacyRef]=process.argv.slice(2);
-assert.ok(!mode||['map','album','journey','journey-paused','journey-activated','legacy-activation','mixed-version'].includes(mode),'Unknown scanner fixture mode.');
+assert.ok(!mode||['map','album','claim-reload','journey','journey-paused','journey-activated','legacy-activation','mixed-version'].includes(mode),'Unknown scanner fixture mode.');
 const mixed=mode==='mixed-version';
+const claimReload=mode==='claim-reload';
 if(mixed)assert.match(legacyRef||'',/^[0-9a-f]{40}$/,'Pass the deployed legacy client SHA.');
 const legacyLobby=mixed?execFileSync('git',['show',legacyRef+':chaotic-lobby.js'],{cwd:new URL('..',import.meta.url),encoding:'utf8'}):null;
 const legacyActivation=mode==='legacy-activation';
-const gameBootstrap=mode==='journey-activated'||legacyActivation||mixed;
+const gameBootstrap=mode==='journey-activated'||legacyActivation||mixed||claimReload;
 const pauseDuringJourney=mode==='journey-paused'||mode==='journey-activated'||mixed;
 const journey=mode==='journey'||pauseDuringJourney;
-const fromMap=mode==='map'||journey;
+const withDecks=journey||claimReload;
+const fromMap=mode==='map'||withDecks;
 const discardFromAlbum=mode==='album';
 assert.ok(container&&database,'Pass a disposable PostgreSQL container and database.');
 assert.equal(execFileSync('docker',['inspect','--format','{{.HostConfig.NetworkMode}}',container],{encoding:'utf8'}).trim(),'none');
@@ -41,7 +43,7 @@ const sql=value=>value===null?'null':typeof value==='number'?String(value):"'"+v
 const authorize=fromMap
  ? `chaotic_allow_duardin_map_encounter('${encounter}','${owner}',now()+interval '1 hour',0,0)`
  : `chaotic_allow_duardin_scanner('${encounter}','${owner}',now()+interval '1 hour')`;
-const baseline=journey?[
+const baseline=withDecks?[
  {id:'legacy',nome:'Johnes',tipoCarta:'Criatura',tipo:'Subordinado',tribo:'Azul',stats:{c:50,p:45,s:40,v:30,e:45}},
  {id:'ally',nome:'Alakazaz',tipoCarta:'Criatura',tipo:'Subordinado',tribo:'Azul',stats:{c:30,p:35,s:35,v:20,e:25}}
 ]:[{id:'legacy',nome:'Johnes'}];
@@ -69,7 +71,7 @@ const adapter=`export const db={};export const ref=(_,path)=>path;
  }
  export async function set(path,value){
   const target=pathToDeck(path);
-  if(!target||!${journey})throw Error('Unexpected client write to '+path);
+  if(!target||!${withDecks})throw Error('Unexpected client write to '+path);
   const response=await fetch(target,{method:'POST',body:JSON.stringify(value)});
   if(!response.ok)throw Error(await response.text());
  }
@@ -107,7 +109,8 @@ const testScript=`<pre id="test-result">pending</pre><script src="/cartas.js"></
   window.ChaoticAuthUser=user;
  }
  window.ChaoticAuth={requireUser:async()=>user,getClient:()=>({rpc:async (method,args={})=>{
-  const result=await (await fetch('/rpc',{method:'POST',body:JSON.stringify({method,args})})).json();
+  const phase=sessionStorage.getItem('phase');
+  const result=await (await fetch('/rpc',{method:'POST',body:JSON.stringify({method,args,phase})})).json();
   if(fromMap&&method==='chaotic_begin_duardin_map_encounter'&&result.data){
    const started=sessionStorage.getItem('started');
    if(started&&started!==result.data.started_at)throw Error('Reload restarted the scan');
@@ -121,6 +124,35 @@ const testScript=`<pre id="test-result">pending</pre><script src="/cartas.js"></
  </script><script type="module">
  const get=id=>document.getElementById(id);
  const until=async fn=>{for(let i=0;i<500;i++){if(fn())return; await new Promise(r=>setTimeout(r,25));}throw Error('timeout '+get('segundos').innerText+' '+get('stat-energia').innerText);};
+ async function verifyAlbumAndDecks(){
+  if(window.inventario.length!==${baseline.length+1}||window.inventario[0].id!=='legacy')throw Error('album');
+  if(${withDecks}){
+   const card=window.inventario.find(c=>c.nome==='Duardin');
+   window.verCartaAlbum(card.id);
+   await until(()=>get('imagem-detalhe').naturalWidth>0);
+   for(const [key,name] of Object.entries({c:'coragem',p:'poder',s:'sabedoria',v:'velocidade',e:'energia'})){
+    if(get('stat-'+name).innerText!==String(card.stats[key]))throw Error('Album differs from captured DNA at '+name);
+   }
+   get('btn-acao-dir').click();
+   get('tela-mapa').style.display='none';
+   const choose=(slot,name)=>{
+    get(slot).click();
+    get('mini-hub-criatura').click();
+    [...get('lista-cartas').querySelectorAll('strong')].find(el=>el.textContent===name).closest('button').click();
+   };
+   const mode=get('seletor-modo-deck');
+   for(const size of ['1x1','3x3']){
+    mode.value=size;
+    mode.dispatchEvent(new Event('change'));
+    window.abrirOficinaDecks();
+    await until(()=>get('mensagem-global')?.innerText.includes('SLOT VAZIO'));
+    choose(size==='1x1'?'c6':'c4','Duardin');
+    if(size==='3x3'){choose('c5','Johnes');choose('c6','Alakazaz');}
+    get('btn-salvar-deck').click();
+    await until(()=>get('mensagem-global')?.innerText.includes('DECK SALVO COM SUCESSO'));
+   }
+  }
+ }
  async function playFixture(){
  try {
   if(${gameBootstrap}){
@@ -137,6 +169,12 @@ const testScript=`<pre id="test-result">pending</pre><script src="/cartas.js"></
   }
   const {iniciarMinigame}=await import('/script.js?v=release-134');
   const phase=sessionStorage.getItem('phase');
+  if(phase==='claim-pending'){
+   await until(()=>get('mensagem-global')?.innerText.includes('CARTA ARMAZENADA NO ÁLBUM'));
+   await verifyAlbumAndDecks();
+   get('test-result').textContent='PASS';
+   return;
+  }
   const markers=()=>document.querySelectorAll('#meu-mapa button[title="Duardin"]');
   if(fromMap){
    window.iniciarGPS();
@@ -179,35 +217,17 @@ const testScript=`<pre id="test-result">pending</pre><script src="/cartas.js"></
    return;
   }
   get('btn-acao-dir').click(); get('btn-acao-dir').click();
-  await until(()=>window.inventario.some(c=>c.nome==='Duardin'));
-  if(window.inventario.length!==${baseline.length+1}||window.inventario[0].id!=='legacy')throw Error('album');
-  if(fromMap)await until(()=>get('tela-mapa').style.display==='flex'&&markers().length===0);
-  if(${journey}){
-   const card=window.inventario.find(c=>c.nome==='Duardin');
-   window.verCartaAlbum(card.id);
-   await until(()=>get('imagem-detalhe').naturalWidth>0);
-   for(const [key,name] of Object.entries({c:'coragem',p:'poder',s:'sabedoria',v:'velocidade',e:'energia'})){
-    if(get('stat-'+name).innerText!==String(card.stats[key]))throw Error('Album differs from captured DNA at '+name);
-   }
-   get('btn-acao-dir').click();
-   get('tela-mapa').style.display='none';
-   const choose=(slot,name)=>{
-    get(slot).click();
-    get('mini-hub-criatura').click();
-    [...get('lista-cartas').querySelectorAll('strong')].find(el=>el.textContent===name).closest('button').click();
-   };
-   const mode=get('seletor-modo-deck');
-   for(const size of ['1x1','3x3']){
-    mode.value=size;
-    mode.dispatchEvent(new Event('change'));
-    window.abrirOficinaDecks();
-    await until(()=>get('mensagem-global')?.innerText.includes('SLOT VAZIO'));
-    choose(size==='1x1'?'c6':'c4','Duardin');
-    if(size==='3x3'){choose('c5','Johnes');choose('c6','Alakazaz');}
-    get('btn-salvar-deck').click();
-    await until(()=>get('mensagem-global')?.innerText.includes('DECK SALVO COM SUCESSO'));
-   }
+  if(${claimReload}){
+   await until(()=>!get('btn-acao-dir').disabled);
+   if(get('tela-detalhe-carta').style.display!=='flex'||get('mensagem-global')?.innerText.includes('CARTA ARMAZENADA'))
+    throw Error('Lost response was reported as success before reload');
+   sessionStorage.setItem('phase','claim-pending');
+   location.reload();
+   return;
   }
+  await until(()=>window.inventario.some(c=>c.nome==='Duardin'));
+  if(fromMap)await until(()=>get('tela-mapa').style.display==='flex'&&markers().length===0);
+  await verifyAlbumAndDecks();
   if(${discardFromAlbum}){
    // Wait for the scanner to finish returning to the radar before opening the album.
    await until(()=>get('tela-mapa').style.display==='flex');
@@ -226,6 +246,8 @@ const html=read('scanner.html').replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,''
  .replace('</body>',testScript+'</body>');
 const dom=read('script.js')+'\nexport {iniciarMinigame};';
 const rpcCalls=[];
+const claimReceipts=[];
+const previewCards=[];
 const arenaCalls=[];
 const arenaTables=new Set([
  'chaotic_lobbies','chaotic_match_turns','chaotic_combat_declarations','chaotic_preview_board',
@@ -325,7 +347,7 @@ const server=createServer(async(req,res)=>{
   const deckPath=/^\/deck\/((?:1x1|3x3|6x6)_(?:slot_)?1)$/.exec(path);
   if(deckPath){
    const node=sql('decks/'+deckPath[1]);
-   if(req.method==='POST'&&journey){
+   if(req.method==='POST'&&withDecks){
     const deck=await readBody(req);
     pg(`${signed(owner)} insert into public.chaotic_game_nodes(user_id,node_path,data)
      values(${sql(owner)},${node},${sql(JSON.stringify(deck))})
@@ -333,7 +355,7 @@ const server=createServer(async(req,res)=>{
     return res.writeHead(204).end();
    }
    res.setHeader('Content-Type','application/json');
-   return res.end(journey?pg(`${signed(owner)} select data from public.chaotic_game_nodes
+   return res.end(withDecks?pg(`${signed(owner)} select data from public.chaotic_game_nodes
     where user_id=${sql(owner)} and node_path=${node};`)||'null':'null');
   }
   const arena=/^\/arena\/(protect|reflect|team|team-reflect|team-draw)\/(host|guest)(?:\/(rows|rpc))?$/.exec(path);
@@ -391,10 +413,23 @@ const server=createServer(async(req,res)=>{
    res.setHeader('Content-Type','application/json');return res.end(pg(`set request.jwt.claim.sub='${owner}'; set role authenticated; select data from public.chaotic_game_nodes where user_id='${owner}' and node_path='album';`));
   }
   if(path==='/rpc'&&req.method==='POST'){
-   const {method,args}=await readBody(req); if(!Object.hasOwn(allowed,method))throw Error('Unknown RPC');
+   const {method,args,phase}=await readBody(req); if(!Object.hasOwn(allowed,method))throw Error('Unknown RPC');
    rpcCalls.push(method);
    const result=pg(`set request.jwt.claim.sub='${owner}'; set role authenticated; select public.${method}(${allowed[method].map(key=>sql(args[key])).join(',')});`);
-   res.setHeader('Content-Type','application/json');return res.end(JSON.stringify({data:JSON.parse(result),error:null}));
+   const data=JSON.parse(result);
+   if(claimReload&&method==='chaotic_preview_duardin_capture')previewCards.push(data.card);
+   if(claimReload&&method==='chaotic_claim_duardin_capture'){
+    claimReceipts.push({phase,data});
+    // psql has already committed the claim. The browser loses only the response.
+    if(claimReceipts.length===1){
+     res.writeHead(200,{'Content-Type':'application/json'});
+     res.write('{"data":');
+     await delay(50);
+     res.destroy();
+     return;
+    }
+   }
+   res.setHeader('Content-Type','application/json');return res.end(JSON.stringify({data,error:null}));
   }
   res.writeHead(204).end();
  }catch(e){res.writeHead(500,{'Content-Type':'application/json'});res.end(JSON.stringify({data:null,error:{message:e.stderr?.split('\n')[0]||e.message}}));}
@@ -614,6 +649,23 @@ try {
  })`,returnByValue:true},sessionId)).result.value;
  assert.equal(state,'PASS',`UI: ${diagnosis}; RPCs: ${rpcCalls.join(', ')}`);
  if(!legacyActivation)assert.equal(pg(`select count(*) from chaotic_internal.duardin_capture_receipts where owner_id='${owner}' and claimed_at is not null`),'1');
+ if(claimReload){
+  assert.deepEqual(claimReceipts.map(entry=>entry.phase),['won','claim-pending']);
+  const [{data:committed},{data:repeated}]=claimReceipts;
+  assert.equal(committed.capture_id,encounter);
+  assert.ok(committed.claimed_at);
+  assert.ok(previewCards.length>0);
+  for(const card of previewCards)assert.deepEqual(committed.card,card);
+  assert.deepEqual(repeated,committed);
+  const album=JSON.parse(pg(`select data from public.chaotic_game_nodes where user_id='${owner}' and node_path='album'`));
+  assert.deepEqual(album,[...baseline,committed.card]);
+  for(const mode of ['1x1','3x3']){
+   const deck=JSON.parse(pg(`select data from public.chaotic_game_nodes
+    where user_id='${owner}' and node_path in ('decks/${mode}_1','decks/${mode}_slot_1')`));
+   assert.equal(deck.criaturas.filter(id=>id===committed.card.id).length,1);
+  }
+  console.log('PASS: reload repeated a committed claim with the same receipt, DNA, album card and 1x1/3x3 deck references.');
+ }
  if(gameBootstrap){
   assert.ok(rpcCalls.includes('chaotic_get_duardin_client_capabilities'));
   if(legacyActivation)assert.deepEqual(rpcCalls,['chaotic_get_duardin_client_capabilities']);
@@ -663,7 +715,7 @@ try {
   assert.equal(pg(`select count(*) from chaotic_internal.duardin_capture_receipts where owner_id='${owner}' and discarded_at is not null`),'1');
   console.log('PASS: Guardar and the album discard button kept the original legacy card and recorded an explicit discard.');
  }
- console.log(legacyActivation?'PASS: the normal scanner bootstrap loaded the legacy album without deployment support.':fromMap
+ if(!claimReload)console.log(legacyActivation?'PASS: the normal scanner bootstrap loaded the legacy album without deployment support.':fromMap
   ? 'PASS: the radar enforced distance, restored an active scan and recovered DNA after reload, then removed the claimed marker.'
   : 'PASS: actual scanner.html and script.js played the authorized fixture into the isolated PostgreSQL album.');
 }finally{

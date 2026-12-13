@@ -250,7 +250,10 @@ pg "$work" -c 'update chaotic_internal.duardin_capture_control set enabled=true 
 pg "$work" <"$fixture_dir/duardin-combat-provenance.test.sql"
 bash "$fixture_dir/duardin-scanner-concurrency.test.sh" "$container" "$work" pause
 browser_mode=journey-paused
-if [[ "$mode" == full ]]; then browser_mode=journey-activated; fi
+if [[ "$mode" == full ]]; then
+  node "$fixture_dir/duardin-scanner-browser.test.mjs" "$container" "$work" claim-reload
+  browser_mode=journey-activated
+fi
 node "$fixture_dir/duardin-scanner-browser.test.mjs" "$container" "$work" "$browser_mode"
 test "$(pg "$work" -c 'select not exists(select 1 from auth.users) and not exists(select 1 from public.chaotic_lobbies)
  and not exists(select 1 from public.chaotic_game_nodes)

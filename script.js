@@ -411,6 +411,7 @@ document.getElementById("btn-acao-esq").onclick = function() {
     if (tipoDeCartaAtual === "local") {
         location.reload(); 
     } else if (tipoDeCartaAtual === "monstro") {
+        if (capturaDuardin) limparResgateDuardin(capturaDuardin.id);
         capturaDuardin = null;
         mostrarMensagemScanner("CÓDIGO DE DNA DELETADO!");
         voltarAoRadar();
@@ -485,6 +486,43 @@ async function rpcCapturaDuardin(method, args) {
     const {data, error} = await window.ChaoticAuth.getClient().rpc(method, args);
     if (error) throw new Error(error.message);
     return data;
+}
+
+const chaveResgateDuardin = 'chaotic-go:duardin:guardar:' + uid;
+
+function resgatePendenteDuardin() {
+    try {
+        return window.sessionStorage.getItem(chaveResgateDuardin);
+    } catch {
+        return null;
+    }
+}
+
+function limparResgateDuardin(id) {
+    try {
+        if (resgatePendenteDuardin() === id) window.sessionStorage.removeItem(chaveResgateDuardin);
+    } catch {}
+}
+
+async function confirmarResgateDuardin(id) {
+    const recibo = await rpcCapturaDuardin('chaotic_claim_duardin_capture', {p_capture_id: id});
+    const dados = (await get(albumRef)).val();
+    window.inventario = cartasDoAlbum(dados);
+    limparResgateDuardin(id);
+    if (window.inventario.some(carta => carta.id === recibo.card.id)) {
+        mostrarMensagemScanner('CARTA ARMAZENADA NO ÁLBUM!');
+    }
+}
+
+async function retomarResgateDuardin() {
+    if (window.CHAOTIC_DUARDIN_CAPTURE_STAGING !== true) return;
+    const id = resgatePendenteDuardin();
+    if (!id) return;
+    try {
+        await confirmarResgateDuardin(id);
+    } catch (error) {
+        mostrarMensagemScanner('Não foi possível confirmar a captura de Duardin. ' + error.message);
+    }
 }
 
 function marcarAlvosDuardin(captura, hits) {
@@ -613,12 +651,14 @@ async function guardarDuardin() {
     const botao = document.getElementById('btn-acao-dir');
     botao.disabled = true;
     try {
-        await rpcCapturaDuardin('chaotic_claim_duardin_capture', {p_capture_id: captura.id});
-        const dados = (await get(albumRef)).val();
+        try {
+            window.sessionStorage.setItem(chaveResgateDuardin, captura.id);
+        } catch {
+            // Guardar continua disponível quando o navegador não oferece armazenamento de sessão.
+        }
+        await confirmarResgateDuardin(captura.id);
         if (capturaDuardin !== captura) return;
-        window.inventario = cartasDoAlbum(dados);
         capturaDuardin = null;
-        mostrarMensagemScanner('CARTA ARMAZENADA NO ÁLBUM!');
         voltarAoRadar();
     } catch (error) {
         if (capturaDuardin === captura) mostrarMensagemScanner(error.message);
@@ -3369,3 +3409,5 @@ window.iniciarBatalhaDrome = function(modoEscolhido) {
     arena.style.display = 'flex';
     mostrarMensagemScanner("DROME " + modoEscolhido + ": FORMAÇÃO PREPARADA (SEM PREMIAÇÃO).");
 };
+
+void retomarResgateDuardin();
