@@ -641,3 +641,13 @@ A proteção contra veneno zera apenas o dano daquele evento; não cura nem reti
 - Passaram os 753 testes JavaScript no Node 24.22.3, em 115 processos separados na projeção com `main` em `57a84b488d8b67144aa922d6e91644ec8a5b7734`. O Chromium também passou pela atualização e pelo retorno da PWA.
 - Próxima ação. Interromper a resposta também na primeira retomada de Guardar. Após outra recarga, conferir que o servidor entrega o mesmo recibo e que, depois da confirmação no álbum, uma nova recarga não envia outro resgate.
 - Direitos do perfil. O PNG oficial de Maxxor aguarda autorização escrita para incorporação. A migração de produção e a publicação continuam pendentes.
+
+## Retomadas consecutivas de Guardar
+
+- O modo `claim-reload` de `duardin-scanner-browser.test.mjs`, já incluído na suíte `full`, passou a interromper duas respostas no Chromium. Tanto o clique original em Guardar quanto a primeira retomada chegam ao PostgreSQL 17.11 descartável. O navegador perde as duas respostas e mostra a falha de confirmação da primeira retomada.
+- Na segunda retomada, o Chromium recebe o mesmo recibo das chamadas anteriores, com o mesmo identificador e DNA. O álbum contém um único exemplar, e os decks 1x1 e 3x3 referenciam esse exemplar. Após a confirmação, a recarga abre o álbum, consulta o mapa e não emite uma quarta chamada de resgate.
+- Duas cópias temporárias falharam como esperado. Apagar a intenção ao relatar a falha interrompeu a segunda retomada. Mantê-la após a confirmação disparou a quarta chamada. O primeiro ensaio negativo expirou no radar antes de chegar a Guardar. A repetição isolada verificou ambos os defeitos.
+- A suíte completa saiu com código zero no PostgreSQL 17.11 isolado. Passaram as 67 verificações de prontidão, os 26 cenários do Vento Forte próprio, as corridas de captura e reflexão, os combates 1x1 e 3x3 e a restauração do backup.
+- Passaram os 753 testes JavaScript no Node 24.22.3, em 115 processos separados na projeção com `main` em `57a84b488d8b67144aa922d6e91644ec8a5b7734`. O ensaio de atualização e retorno da PWA também passou. O pacote de 46 migrações manteve o SHA-256 `5d2cc7a3efe54c4576a3ea21a85d6b46fa2b0a592d391c587313adfc29819c1a`.
+- Próxima ação. Expirar uma autorização de captura depois de Guardar ser interrompido antes do SQL. Conferir se recarregar repete um erro definitivo e, se necessário, limpar somente a intenção expirada, preservando a retomada de falhas transitórias.
+- Direitos do perfil. O PNG oficial de Maxxor aguarda autorização escrita para incorporação. A migração de produção e a publicação continuam pendentes.

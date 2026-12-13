@@ -14,7 +14,8 @@ assert.ok(!mode||['map','album','claim-reload','claim-intent','claim-account','j
 const mixed=mode==='mixed-version';
 const claimAccount=mode==='claim-account';
 const claimIntent=mode==='claim-intent'||claimAccount;
-const claimRecovery=mode==='claim-reload'||claimIntent;
+const claimReload=mode==='claim-reload';
+const claimRecovery=claimReload||claimIntent;
 if(mixed)assert.match(legacyRef||'',/^[0-9a-f]{40}$/,'Pass the deployed legacy client SHA.');
 const legacyLobby=mixed?execFileSync('git',['show',legacyRef+':chaotic-lobby.js'],{cwd:new URL('..',import.meta.url),encoding:'utf8'}):null;
 const legacyActivation=mode==='legacy-activation';
@@ -184,9 +185,28 @@ const testScript=actor=>`<pre id="test-result">pending</pre><script src="/cartas
    get('test-result').textContent='ACCOUNT-CHECKED';
    return;
   }
-  if(phase==='claim-pending'){
+  if(${claimReload}&&phase==='claim-pending'){
+   await until(()=>get('mensagem-global')?.innerText.includes('Não foi possível confirmar a captura de Duardin.'));
+   sessionStorage.setItem('phase','claim-retry');
+   location.reload();
+   return;
+  }
+  if(phase==='claim-pending'||phase==='claim-retry'){
    await until(()=>get('mensagem-global')?.innerText.includes('CARTA ARMAZENADA NO ÁLBUM'));
    await verifyAlbumAndDecks();
+   if(${claimReload}){
+    sessionStorage.setItem('phase','claim-confirmed');
+    location.reload();
+    return;
+   }
+   get('test-result').textContent='PASS';
+   return;
+  }
+  if(phase==='claim-confirmed'){
+   await until(()=>window.inventario.some(card=>card.nome==='Duardin'));
+   if(window.inventario.length!==${baseline.length+1})throw Error('Reload after confirmation changed the album');
+   const {data,error}=await window.ChaoticAuth.getClient().rpc('chaotic_list_duardin_map_encounters');
+   if(error||!Array.isArray(data)||data.length!==0)throw Error('Reload after confirmation still listed the encounter');
    get('test-result').textContent='PASS';
    return;
   }
@@ -459,8 +479,8 @@ const server=createServer(async(req,res)=>{
    if(claimRecovery&&method==='chaotic_preview_duardin_capture')previewCards.push(data.card);
    if(claim){
     claimReceipts.push(data);
-    // psql has already committed the claim. The browser loses only the response.
-    if(!claimIntent&&claimReceipts.length===1)return await interruptClaimResponse(res);
+    // Both the original claim and its first replay reach PostgreSQL before the response is cut.
+    if(claimReload&&claimReceipts.length<=2)return await interruptClaimResponse(res);
    }
    res.setHeader('Content-Type','application/json');return res.end(JSON.stringify({data,error:null}));
   }
@@ -672,7 +692,7 @@ try {
  await send('Page.navigate',{url:origin},sessionId);
  let state;
  let accountChecked=false;
- for(let i=0;i<160;i++){
+ for(let i=0;i<(claimReload?240:160);i++){
   state=(await send('Runtime.evaluate',{expression:"document.getElementById('test-result')?.textContent",returnByValue:true},sessionId)).result.value;
   if(state==='ACCOUNT-CHECKED'&&claimAccount){
    if(!accountChecked){
@@ -699,20 +719,21 @@ try {
  if(claimRecovery){
   assert.deepEqual(claimAttempts,[
    {actor:owner,phase:claimIntent?'claim-clicked':'won',id:encounter},
-   {actor:owner,phase:'claim-pending',id:encounter}
-  ]);
+   {actor:owner,phase:'claim-pending',id:encounter},
+   ...(claimReload?[{actor:owner,phase:'claim-retry',id:encounter}]:[])
+  ],'Expected one replay after each interrupted response and no resubmission after confirmation.');
   if(claimAccount){
    assert.equal(accountChecked,true);
    assert.deepEqual(JSON.parse(pg(`select data from public.chaotic_game_nodes
     where user_id='${secondAccount}' and node_path='album'`)),secondAlbum);
   }
-  const [committed,repeated]=claimReceipts;
+  const [committed,...repeated]=claimReceipts;
   if(claimIntent){
    assert.deepEqual(interruptedClaim,{capture_id:encounter,claimed_at:null,album:baseline});
    assert.equal(claimReceipts.length,1);
   }else{
-   assert.equal(claimReceipts.length,2);
-   assert.deepEqual(repeated,committed);
+   assert.equal(claimReceipts.length,3);
+   for(const receipt of repeated)assert.deepEqual(receipt,committed);
   }
   assert.equal(committed.capture_id,encounter);
   assert.ok(committed.claimed_at);
@@ -727,7 +748,7 @@ try {
   }
   if(claimAccount)console.log('PASS: the second account saw its own album and sent no claim. Switching back in the same tab recovered the owner DNA and both deck references.');
   else if(claimIntent)console.log('PASS: preview and reload left the capture unclaimed. Guardar interrupted before SQL resumed after reload with one claim, the same DNA and both deck references.');
-  else console.log('PASS: reload repeated a committed claim with the same receipt, DNA, album card and 1x1/3x3 deck references.');
+  else console.log('PASS: two lost claim responses recovered the same receipt and DNA. Reload after confirmation sent no claim and preserved both deck references.');
  }
  if(gameBootstrap){
   assert.ok(rpcCalls.includes('chaotic_get_duardin_client_capabilities'));
