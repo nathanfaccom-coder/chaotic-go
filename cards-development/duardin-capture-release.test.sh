@@ -252,6 +252,7 @@ bash "$fixture_dir/duardin-scanner-concurrency.test.sh" "$container" "$work" pau
 browser_mode=journey-paused
 if [[ "$mode" == full ]]; then
   node "$fixture_dir/duardin-scanner-browser.test.mjs" "$container" "$work" claim-reload
+  node "$fixture_dir/duardin-scanner-browser.test.mjs" "$container" "$work" claim-intent
   browser_mode=journey-activated
 fi
 node "$fixture_dir/duardin-scanner-browser.test.mjs" "$container" "$work" "$browser_mode"
