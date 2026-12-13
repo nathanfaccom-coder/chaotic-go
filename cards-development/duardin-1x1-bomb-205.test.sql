@@ -51,7 +51,7 @@ begin
  where lobby_id=r;
  update public.chaotic_preview_mugic_token_wallets set remaining_tokens=p_attacker_tokens where lobby_id=r and actor_id=h;
  perform pg_temp.prepare_bomb_205_hit(r,h,g,3,p_reveal);
- reply:=public.chaotic_apply_preview_hp_projection(r,3);
+ reply:=pg_temp.begin_duardin_1x1(r,3);
  if reply->>'status'='awaiting_choice' then
   perform set_config('request.jwt.claim.sub',g::text,true);
   reply:=public.chaotic_respond_preview_duardin_1x1(r,3,p_choice);
@@ -141,7 +141,7 @@ begin
   then raise exception 'Expected pending bomb before any victory: %, %',reply,bomb;end if;
 
   perform set_config('request.jwt.claim.sub',h::text,true);
-  if public.chaotic_apply_preview_hp_projection(r,3) is distinct from reply
+  if pg_temp.begin_duardin_1x1(r,3) is distinct from reply
   then raise exception 'Pending primary combat receipt changed';end if;
   perform pg_temp.expect_bomb_205_error(format(
    'select public.chaotic_pass_turn(%L,3)',r),'Conclua o efeito da Bomba de Fogo');
@@ -195,7 +195,7 @@ begin
    or exists(select 1 from chaotic_internal.duardin_1x1_reflections where lobby_id=r)
   then raise exception 'Unexpected 205 resolution: %, %',s,result;end if;
   perform set_config('request.jwt.claim.sub',h::text,true);
-  reply:=public.chaotic_apply_preview_hp_projection(r,3);
+  reply:=pg_temp.begin_duardin_1x1(r,3);
   if reply->>'training_outcome' is distinct from (case when remaining=0 then 'draw' else 'attacker_won' end)
    or result is distinct from public.chaotic_get_preview_1x1_bomb_205(r)
   then raise exception 'Reconnected player lost poison-free combat result';end if;
@@ -251,13 +251,13 @@ begin
  where user_id=g and node_path='album';
  perform public.chaotic_prepare_preview_hand(r,4);
  perform pg_temp.prepare_bomb_205_hit(r,g,h,4,true,3);
- perform public.chaotic_apply_preview_hp_projection(r,4);
+ perform pg_temp.begin_duardin_1x1(r,4);
  perform set_config('request.jwt.claim.sub',h::text,true);
  perform public.chaotic_respond_preview_duardin_1x1(r,4,'pass');
  perform set_config('request.jwt.claim.sub',g::text,true);
  perform public.chaotic_pass_turn(r,4);
  perform pg_temp.prepare_bomb_205_hit(r,h,g,5,false);
- perform public.chaotic_apply_preview_hp_projection(r,5);
+ perform pg_temp.begin_duardin_1x1(r,5);
  perform set_config('request.jwt.claim.sub',g::text,true);
  perform public.chaotic_respond_preview_duardin_1x1(r,5,'duardin_refletir');
  perform set_config('request.jwt.claim.sub',h::text,true);

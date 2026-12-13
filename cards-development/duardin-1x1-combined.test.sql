@@ -20,12 +20,12 @@ $setup$;
 \if :{?duardin_1x1_combined_concurrency}
 \if :{?duardin_1x1_combined_reflection}
 select pg_temp.prepare_duardin_1x1_paid_vento(:'lobby',:'host',:'guest',10,5,true);
-select public.chaotic_apply_preview_hp_projection(:'lobby',3);
+select pg_temp.begin_duardin_1x1(:'lobby',3);
 select set_config('request.jwt.claim.sub',:'guest',true);
 select public.chaotic_respond_preview_duardin_1x1(:'lobby',3,'duardin_refletir');
 \else
 select pg_temp.prepare_duardin_1x1_paid_vento(:'lobby',:'host',:'guest',70,5);
-select public.chaotic_apply_preview_hp_projection(:'lobby',3);
+select pg_temp.begin_duardin_1x1(:'lobby',3);
 \endif
 commit;
 \else
@@ -56,7 +56,17 @@ begin
  then raise exception 'Incomplete Burst opened the choice or wrote HP';end if;
 
  perform pg_temp.finish_1x1_training_burst(r,h,g,3);
- offer:=public.chaotic_apply_preview_hp_projection(r,3);
+ if to_regprocedure('public.chaotic_begin_preview_duardin_1x1(uuid,integer)') is not null then
+  perform pg_temp.expect_1x1_combined_error(format('select public.chaotic_pass_turn(%L,3)',r),'Resolva o dano de treino');
+  perform pg_temp.expect_1x1_combined_error(format('select public.chaotic_apply_preview_hp_projection(%L,3)',r),
+   'Atualize o Chaotic GO');
+  if not exists(select 1 from public.chaotic_match_turns where lobby_id=r and turn_no=3 and current_player=h)
+   or exists(select 1 from public.chaotic_preview_duardin_1x1_reactions where lobby_id=r)
+   or exists(select 1 from public.chaotic_preview_hp_events where lobby_id=r)
+   or (select sum(hp_remaining) from public.chaotic_preview_hp_wallets where lobby_id=r)<>75
+  then raise exception 'Legacy pass or projection changed the paid hit before a choice';end if;
+ end if;
+ offer:=pg_temp.begin_duardin_1x1(r,3);
  if not offer @> '{"status":"awaiting_choice","raw_damage":5,"reflect_available":true}'::jsonb
   or not exists(select 1 from public.chaotic_preview_attack_hand where lobby_id=r and actor_id=h
    and card_slot=3 and attack_instance_id='vento-one' and draw_position between 1 and 3
@@ -69,7 +79,8 @@ begin
  if not protected_receipt @> '{"status":"settled","hp_before":5,"hp_after":5,"duardin_prevented_damage":5}'::jsonb
  then raise exception 'Protection failed after the original Burst: %',protected_receipt;end if;
  perform set_config('request.jwt.claim.sub',h::text,true);
- if (public.chaotic_pass_turn(r,3)).turn_no<>4 or public.chaotic_apply_preview_hp_projection(r,3) is distinct from protected_receipt
+ if (public.chaotic_pass_turn(r,3)).turn_no<>4
+  or public.chaotic_apply_preview_hp_projection(r,3) is distinct from protected_receipt
  then raise exception 'The turn did not advance or lost the protection receipt';end if;
  perform set_config('request.jwt.claim.sub',g::text,true);
  if public.chaotic_respond_preview_duardin_1x1(r,3,'duardin_proteger') is distinct from protected_receipt
@@ -113,10 +124,14 @@ begin
  ) v(host_hp,guest_hp,tokens,choice,counter,host_after,guest_after,tokens_after,terminal) loop
   r:=gen_random_uuid();h:=gen_random_uuid();g:=gen_random_uuid();host_choice:=s.counter is not null;
   perform pg_temp.prepare_duardin_1x1_paid_vento(r,h,g,s.host_hp,s.guest_hp,host_choice,s.tokens);
-  receipt:=public.chaotic_apply_preview_hp_projection(r,3);
+  if s.tokens=0 then
+   receipt:=public.chaotic_apply_preview_hp_projection(r,3);
+  else
+   receipt:=pg_temp.begin_duardin_1x1(r,3);
+  end if;
   if s.choice is not null then
    if not receipt @> jsonb_build_object('status','awaiting_choice','raw_damage',5,'reflect_available',s.tokens=2)
-    or public.chaotic_apply_preview_hp_projection(r,3) is distinct from receipt
+    or pg_temp.begin_duardin_1x1(r,3) is distinct from receipt
     or exists(select 1 from public.chaotic_preview_hp_events where lobby_id=r)
    then raise exception 'Wrong initial choice or HP changed before settlement: %',receipt;end if;
    perform set_config('request.jwt.claim.sub',g::text,true);
@@ -132,8 +147,12 @@ begin
     or public.chaotic_respond_preview_duardin_1x1(r,3,s.choice) is distinct from pending
    then raise exception 'Wrong reflected option or defender lost the pending state: %',pending;end if;
    perform set_config('request.jwt.claim.sub',h::text,true);
-   if public.chaotic_apply_preview_hp_projection(r,3) is distinct from pending
+   if pg_temp.begin_duardin_1x1(r,3) is distinct from pending
    then raise exception 'Attacker lost the outstanding reflected option';end if;
+   if to_regprocedure('public.chaotic_begin_preview_duardin_1x1(uuid,integer)') is not null then
+    perform pg_temp.expect_1x1_combined_error(format('select public.chaotic_apply_preview_hp_projection(%L,3)',r),
+     'Atualize o Chaotic GO');
+   end if;
    perform pg_temp.expect_1x1_combined_error(format('select public.chaotic_pass_turn(%L,3)',r),'Aguarde a escolha');
    perform pg_temp.expect_1x1_combined_error(format(
     'select public.chaotic_respond_preview_duardin_1x1_reflection(%L,3,%L)',r,'duardin_refletir'),'inválida');
@@ -141,7 +160,7 @@ begin
    perform pg_temp.expect_1x1_combined_error(format(
     'select public.chaotic_respond_preview_duardin_1x1_reflection(%L,3,%L)',r,s.counter),'Falha sintética');
    perform set_config('duardin_test.reject_combined_outcome','off',true);
-   if public.chaotic_apply_preview_hp_projection(r,3) is distinct from pending
+   if pg_temp.begin_duardin_1x1(r,3) is distinct from pending
     or exists(select 1 from public.chaotic_preview_hp_events where lobby_id=r)
     or exists(select 1 from chaotic_internal.duardin_1x1_reflections where lobby_id=r)
     or (select sum(remaining_tokens) from public.chaotic_preview_mugic_token_wallets where lobby_id=r)<>4
@@ -159,7 +178,7 @@ begin
    'training_outcome',s.terminal,'training_winner_id',winner,'official_hp_changed',false,
    'reflected_raw_damage',case s.choice when 'duardin_refletir' then 10 else 0 end,
    'reflected_prevented_damage',case s.counter when 'duardin_proteger' then 10 else 0 end)
-   or public.chaotic_apply_preview_hp_projection(r,3) is distinct from receipt
+   or pg_temp.begin_duardin_1x1(r,3) is distinct from receipt
    or (select count(*) from public.chaotic_preview_hp_events where lobby_id=r and turn_no=3)<>1
    or (select remaining_tokens from public.chaotic_preview_mugic_token_wallets where lobby_id=r and actor_id=g)<>s.tokens_after
    or (select hp_remaining from public.chaotic_preview_hp_wallets where lobby_id=r and actor_id=h)<>s.host_after
@@ -179,7 +198,7 @@ begin
    then raise exception 'Defender lost the final receipt';end if;
   end if;
   perform set_config('request.jwt.claim.sub',gen_random_uuid()::text,true);
-  perform pg_temp.expect_1x1_combined_error(format('select public.chaotic_apply_preview_hp_projection(%L,3)',r),'não autorizado');
+  perform pg_temp.expect_1x1_combined_error(format('select pg_temp.begin_duardin_1x1(%L,3)',r),'não autorizado');
  end loop;
 end;
 $choices$;

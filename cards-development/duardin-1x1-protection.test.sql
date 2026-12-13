@@ -3,6 +3,17 @@
 -- The only synthetic writes in this file are rolled back.
 begin;
 
+-- These fixtures also run against earlier combat pilots.
+create function pg_temp.begin_duardin_1x1(r uuid,t integer)
+returns jsonb language plpgsql as $fixture$
+begin
+ if to_regprocedure('public.chaotic_begin_preview_duardin_1x1(uuid,integer)') is not null then
+  return public.chaotic_begin_preview_duardin_1x1(r,t);
+ end if;
+ return public.chaotic_apply_preview_hp_projection(r,t);
+end;
+$fixture$;
+
 create function pg_temp.seed_duardin_1x1(p_id uuid,p_host uuid,p_guest uuid,
  p_defender_name text default 'Duardin',p_tribe text default 'Azul',
  p_stats jsonb default '{"c":85,"p":50,"s":65,"v":40,"e":60}',
@@ -98,13 +109,13 @@ $hit$;
 \if :{?duardin_1x1_reflection_concurrency}
 select pg_temp.seed_duardin_1x1(:'lobby',:'host',:'guest',p_host_duardin=>true);
 select pg_temp.seed_duardin_1x1_hit(:'lobby',2,75);
-select public.chaotic_apply_preview_hp_projection(:'lobby',2);
+select pg_temp.begin_duardin_1x1(:'lobby',2);
 select set_config('request.jwt.claim.sub',:'guest',true);
 select public.chaotic_respond_preview_duardin_1x1(:'lobby',2,'duardin_refletir');
 \else
 select pg_temp.seed_duardin_1x1(:'lobby',:'host',:'guest');
 select pg_temp.seed_duardin_1x1_hit(:'lobby',1,75);
-select public.chaotic_apply_preview_hp_projection(:'lobby',1);
+select pg_temp.begin_duardin_1x1(:'lobby',1);
 \endif
 commit;
 \else
@@ -141,7 +152,7 @@ declare
  host constant uuid:='d1700000-0000-4000-8000-000000000011';
  guest constant uuid:='d1700000-0000-4000-8000-000000000012';
  outsider constant uuid:='d1700000-0000-4000-8000-000000000013';
- apply_sql constant text:=format('select public.chaotic_apply_preview_hp_projection(%L,1)',lobby);
+ apply_sql constant text:=format('select pg_temp.begin_duardin_1x1(%L,1)',lobby);
  react_sql constant text:=format(
   'select public.chaotic_respond_preview_duardin_1x1(%L,1,%L)',lobby,'duardin_proteger');
  offered jsonb;
@@ -149,12 +160,12 @@ declare
 begin
  perform pg_temp.seed_duardin_1x1(lobby,host,guest);
  perform pg_temp.seed_duardin_1x1_hit(lobby,1,75);
- offered:=public.chaotic_apply_preview_hp_projection(lobby,1);
+ offered:=pg_temp.begin_duardin_1x1(lobby,1);
  if offered->>'status' is distinct from 'awaiting_choice'
   or offered->>'raw_damage' is distinct from '75'
   or exists(select 1 from public.chaotic_preview_hp_events where lobby_id=lobby)
  then raise exception 'Expected optional Duardin protection before damage, got %',offered;end if;
- if public.chaotic_apply_preview_hp_projection(lobby,1) is distinct from offered
+ if pg_temp.begin_duardin_1x1(lobby,1) is distinct from offered
   or (select remaining_tokens from public.chaotic_preview_mugic_token_wallets
       where lobby_id=lobby and actor_id=guest) is distinct from 2
  then raise exception 'Opening/reopening the reaction spent tokens';end if;
@@ -196,7 +207,7 @@ begin
 
  perform set_config('request.jwt.claim.sub',host::text,true);
  perform public.chaotic_pass_turn(lobby,1);
- if public.chaotic_apply_preview_hp_projection(lobby,1) is distinct from receipt then
+ if pg_temp.begin_duardin_1x1(lobby,1) is distinct from receipt then
   raise exception 'Attacker lost receipt after turn advanced';
  end if;
  perform set_config('request.jwt.claim.sub',guest::text,true);
@@ -206,7 +217,7 @@ begin
  perform public.chaotic_pass_turn(lobby,2);
  perform set_config('request.jwt.claim.sub',host::text,true);
  perform pg_temp.seed_duardin_1x1_hit(lobby,3,15);
- if public.chaotic_apply_preview_hp_projection(lobby,3)->>'status' is distinct from 'awaiting_choice'
+ if pg_temp.begin_duardin_1x1(lobby,3)->>'status' is distinct from 'awaiting_choice'
  then raise exception 'Expected new reaction on the next attack';end if;
  perform set_config('request.jwt.claim.sub',guest::text,true);
  receipt:=public.chaotic_respond_preview_duardin_1x1(lobby,3,'pass');
@@ -227,7 +238,7 @@ begin
  perform pg_temp.seed_duardin_1x1(lobby,host,guest);
  perform pg_temp.seed_duardin_1x1_hit(lobby,1,5,false);
  perform pg_temp.expect_duardin_1x1_error(
-  format('select public.chaotic_apply_preview_hp_projection(%L,1)',lobby),
+  format('select pg_temp.begin_duardin_1x1(%L,1)',lobby),
   'inspeção Burst incompleta');
  if exists(select 1 from public.chaotic_preview_duardin_1x1_reactions where lobby_id=lobby)
  then raise exception 'Opened priority before the original Burst guard';end if;
@@ -238,13 +249,13 @@ begin
  insert into public.chaotic_preview_burst_order_plans(lobby_id,turn_no,attacker_id,defender_id,
   attack_instance_id,defender_response,inspection_steps)
  values(lobby,1,host,guest,'test-attack-1','pass','[{"stage":"inspect_attack"}]');
- if public.chaotic_apply_preview_hp_projection(lobby,1)->>'status' is distinct from 'awaiting_choice'
+ if pg_temp.begin_duardin_1x1(lobby,1)->>'status' is distinct from 'awaiting_choice'
  then raise exception 'Priority did not open after verified Burst';end if;
 
  -- Another supported effect consumes the remaining shared tokens before the choice.
  update public.chaotic_preview_mugic_token_wallets set remaining_tokens=0
   where lobby_id=lobby and actor_id=guest;
- if public.chaotic_apply_preview_hp_projection(lobby,1)->>'status' is distinct from 'awaiting_choice'
+ if pg_temp.begin_duardin_1x1(lobby,1)->>'status' is distinct from 'awaiting_choice'
  then raise exception 'Retransmission implicitly declined an open reaction';end if;
  perform set_config('request.jwt.claim.sub',guest::text,true);
  perform pg_temp.expect_duardin_1x1_error(
@@ -258,9 +269,9 @@ begin
  perform public.chaotic_pass_turn(lobby,2);
  perform set_config('request.jwt.claim.sub',host::text,true);
  perform pg_temp.seed_duardin_1x1_hit(lobby,3,5);
- receipt:=public.chaotic_apply_preview_hp_projection(lobby,3);
+ receipt:=pg_temp.begin_duardin_1x1(lobby,3);
  if receipt->>'hp_after' is distinct from '60'
-  or public.chaotic_apply_preview_hp_projection(lobby,3) is distinct from receipt
+  or pg_temp.begin_duardin_1x1(lobby,3) is distinct from receipt
  then raise exception 'Zero-token Duardin should take ordinary damage once: %',receipt;end if;
 end;
 $test$;
@@ -286,13 +297,13 @@ begin
 
  perform pg_temp.seed_duardin_1x1(lobby,host,guest,'Johnes');
  perform pg_temp.seed_duardin_1x1_hit(lobby,1,15);
- receipt:=public.chaotic_apply_preview_hp_projection(lobby,1);
+ receipt:=pg_temp.begin_duardin_1x1(lobby,1);
  if receipt->>'hp_after' is distinct from '55'
   or exists(select 1 from public.chaotic_preview_duardin_1x1_reactions where lobby_id=lobby)
   or exists(select 1 from public.chaotic_preview_mugic_token_wallets where lobby_id=lobby)
  then raise exception 'Legacy HP behavior changed: %',receipt;end if;
  perform pg_temp.expect_duardin_1x1_error(
-  format('select public.chaotic_apply_preview_hp_projection(%L,1)',lobby),'já acumulado');
+  format('select pg_temp.begin_duardin_1x1(%L,1)',lobby),'já acumulado');
  if has_function_privilege('anon','public.chaotic_respond_preview_duardin_1x1(uuid,integer,text)','execute')
   or has_function_privilege('authenticated','chaotic_internal.settle_duardin_1x1(uuid,integer,text,boolean)','execute')
   or has_table_privilege('authenticated','public.chaotic_preview_duardin_1x1_reactions','insert,update')
@@ -328,7 +339,7 @@ begin
   turn:=case when scenario.both_duardin then 2 else 1 end;
   perform pg_temp.seed_duardin_1x1(lobby,host,guest,p_host_duardin=>scenario.both_duardin);
   perform pg_temp.seed_duardin_1x1_hit(lobby,turn,scenario.damage);
-  offered:=public.chaotic_apply_preview_hp_projection(lobby,turn);
+  offered:=pg_temp.begin_duardin_1x1(lobby,turn);
   if offered->>'reflect_available' is distinct from 'true' then
    raise exception 'Expected reflection for Duardin, got %',offered;
   end if;
@@ -361,7 +372,7 @@ begin
    perform pg_temp.expect_duardin_1x1_error(format(
     'select public.chaotic_respond_preview_duardin_1x1_reflection(%L,%s,%L)',lobby,turn,'pass'),'sem prioridade');
    perform set_config('request.jwt.claim.sub',host::text,true);
-   if public.chaotic_apply_preview_hp_projection(lobby,turn) is distinct from reply then
+   if pg_temp.begin_duardin_1x1(lobby,turn) is distinct from reply then
     raise exception 'Attacker did not recover pending protection';
    end if;
    perform pg_temp.expect_duardin_1x1_error(format(
@@ -392,7 +403,7 @@ begin
   stored:=public.chaotic_respond_preview_duardin_1x1(lobby,turn,'duardin_refletir');
   if reply is distinct from stored then raise exception 'Defender lost the settled reflection';end if;
   perform set_config('request.jwt.claim.sub',host::text,true);
-  if public.chaotic_apply_preview_hp_projection(lobby,turn) is distinct from reply then
+  if pg_temp.begin_duardin_1x1(lobby,turn) is distinct from reply then
    raise exception 'Attacker lost the settled reflection';
   end if;
   expected_winner:=case scenario.outcome when 'attacker_won' then host when 'defender_won' then guest end;

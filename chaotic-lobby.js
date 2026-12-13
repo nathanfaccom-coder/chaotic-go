@@ -4898,7 +4898,9 @@
     });
     $("lobby-hp-apply").onclick = () => action(async()=>{
       if(!room||!match||room.mode!=="1x1"||match.current_player!==userId)return;
-      const r=await rpc("chaotic_apply_preview_hp_projection",{
+      const method=globalThis.CHAOTIC_DUARDIN_1X1_EXPLICIT_DEFENSE_STAGING===true
+        ?"chaotic_begin_preview_duardin_1x1":"chaotic_apply_preview_hp_projection";
+      const r=await rpc(method,{
         p_lobby_id:room.id,p_expected_turn:match.turn_no
       });
       await refreshHpLedger();

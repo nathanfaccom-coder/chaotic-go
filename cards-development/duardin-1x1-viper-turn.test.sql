@@ -20,7 +20,7 @@ begin
   where lobby_id=r and actor_id=g;
  end if;
  perform pg_temp.prepare_viper_1x1_hit(r,h,g);
- hit:=public.chaotic_apply_preview_hp_projection(r,3);
+ hit:=pg_temp.begin_duardin_1x1(r,3);
  if hit->>'status'='awaiting_choice' then
   perform set_config('request.jwt.claim.sub',g::text,true);
   perform public.chaotic_respond_preview_duardin_1x1(r,3,'pass');
@@ -233,7 +233,7 @@ begin
   null; -- Rebuild the test attack with a completed Burst below.
  end;
  perform pg_temp.prepare_viper_1x1_hit(r,g,h,t=>4);
- pending:=public.chaotic_apply_preview_hp_projection(r,4);
+ pending:=pg_temp.begin_duardin_1x1(r,4);
  if pending->>'status' is distinct from 'awaiting_choice' then raise exception 'Expected opposing Duardin choice';end if;
  perform pg_temp.expect_viper_1x1_turn_error(format(
   'select public.chaotic_pass_turn_with_duardin_106(%L,4,%L)',r,'{"6":"pass"}'),'Aguarde a escolha');

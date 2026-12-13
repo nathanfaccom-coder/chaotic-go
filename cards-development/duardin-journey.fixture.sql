@@ -4,7 +4,7 @@
 \ir duardin-1x1-viper.test.sql
 
 select pg_temp.seed_viper_1x1(:'protect_room',:'protect_host',:'owner',p_captured_guest=>true);
-select pg_temp.seed_viper_1x1(:'reflect_room',:'reflect_host',:'owner',p_captured_guest=>true);
+select pg_temp.seed_viper_1x1(:'reflect_room',:'reflect_host',:'owner',p_host=>'Duardin',p_captured_guest=>true);
 update public.chaotic_preview_hp_wallets set hp_remaining=case when actor_id=:'owner' then 5 else 10 end
  where lobby_id in (:'protect_room',:'reflect_room');
 select pg_temp.prepare_viper_1x1_hit(:'protect_room',:'protect_host',:'owner',p_slot=>3);

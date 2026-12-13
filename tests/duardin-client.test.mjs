@@ -11,10 +11,13 @@ assert.ok(flags.size>0);
 test('the authenticated Duardin protocol activates every client consumer',async()=>{
  const client={rpc:async(name)=>{
   assert.equal(name,'chaotic_get_duardin_client_capabilities');
-  return {data:{protocol:1},error:null};
+  return {data:{protocol:1,explicit_defense_1x1:true},error:null};
  }};
  assert.equal(await activateDuardinClient(client),true);
  for(const flag of flags)assert.equal(globalThis[flag],true,flag);
+ assert.equal(await activateDuardinClient({rpc:async()=>({data:{protocol:1}})}),true);
+ assert.equal(globalThis.CHAOTIC_DUARDIN_1X1_STAGING,true);
+ assert.equal(globalThis.CHAOTIC_DUARDIN_1X1_EXPLICIT_DEFENSE_STAGING,false);
 });
 
 test('legacy, invalid and failed responses leave the client on legacy RPCs',async()=>{

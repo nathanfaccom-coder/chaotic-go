@@ -27,6 +27,9 @@ const pg=(sql,...args)=>execFileSync('docker',['exec','-i',container,'psql','-Xq
  input:sql,encoding:'utf8',stdio:['pipe','pipe','pipe']
 }).trim();
 assert.equal(pg('select count(*) from auth.users'),'0');
+const explicit1x1=pg("select to_regprocedure('public.chaotic_begin_preview_duardin_1x1(uuid,integer)') is not null")==='t';
+const project1x1=explicit1x1?'chaotic_begin_preview_duardin_1x1':'chaotic_apply_preview_hp_projection';
+if(mixed)assert.equal(explicit1x1,true);
 const owner=randomUUID(),encounter=randomUUID();
 const rooms={protect:{id:randomUUID(),host:randomUUID()},reflect:{id:randomUUID(),host:randomUUID()},
  team:{id:randomUUID()},'team-reflect':{id:randomUUID()},'team-draw':{id:randomUUID()}};
@@ -237,7 +240,10 @@ const arenaTables=new Set([
 ]);
 const arenaMethods={
  chaotic_apply_preview_hp_projection:['p_expected_turn'],
+ chaotic_begin_preview_duardin_1x1:['p_expected_turn'],
  chaotic_respond_preview_duardin_1x1:['p_expected_turn','p_choice'],
+ chaotic_respond_preview_duardin_1x1_reflection:['p_expected_turn','p_choice'],
+ chaotic_pass_turn:['p_expected_turn'],
  chaotic_get_preview_1x1_viper_result:[],
  chaotic_get_preview_1x1_bomb_205:[],
  chaotic_get_preview_3x3_bomb_205:[],
@@ -264,6 +270,7 @@ function arenaPage(base,actor,room,legacy=false){
  window.fixturePageKey=${JSON.stringify(randomUUID())};
  if(!${gameBootstrap}){
   window.CHAOTIC_DUARDIN_1X1_STAGING=true;
+  window.CHAOTIC_DUARDIN_1X1_EXPLICIT_DEFENSE_STAGING=${explicit1x1};
   window.CHAOTIC_DUARDIN_105_STAGING=true;
  }
  window.ChaoticAuthUser={id:${JSON.stringify(actor)}};
@@ -369,7 +376,7 @@ const server=createServer(async(req,res)=>{
       ?`select coalesce(jsonb_agg(k),'[]') from ${rpc} k;`:`select coalesce(to_jsonb(${rpc}),'null');`;
      data=JSON.parse(pg(`${signed(actor)} ${query}`));
      if(body.method.startsWith('chaotic_apply_preview')||body.method.startsWith('chaotic_respond_preview')
-       ||body.method==='chaotic_preview_duardin_105_choose'||body.args.p_choice){
+       ||body.method==='chaotic_begin_preview_duardin_1x1'||body.method==='chaotic_preview_duardin_105_choose'||body.args.p_choice){
       arenaCalls.push({scenario,side,method:body.method,choice:body.args.p_choice??null});
      }
     }
@@ -445,6 +452,15 @@ async function playArena(host,guest,scenario,button){
  const roomSql=sql(rooms[scenario].id);
  assert.equal(pg(`select sum(hp_remaining) from public.chaotic_preview_hp_wallets where lobby_id=${roomSql};`),'15');
  await evaluate(guest,`document.getElementById('${button}').click()`);
+ if(scenario==='reflect'){
+  await waitFor(guest,hasText('lobby-duardin-1x1-status','Aguardando a resposta ao reflexo'));
+  if(mixed)await verifyLegacyProjection(host,scenario,true);
+  await openArena(host,scenario,'host');
+  await waitFor(host,visible('lobby-duardin-1x1-pass'));
+  assert.equal(await evaluate(host,visible('lobby-duardin-1x1-reflect')),false);
+  await click(host,'lobby-duardin-1x1-pass');
+  await openArena(guest,scenario,'guest');
+ }
  const result=scenario==='protect'
   ?"document.getElementById('lobby-hp-events')?.textContent.includes('5 → 5')"
   :"document.getElementById('lobby-duardin-1x1-status')?.textContent.includes('Empate no treino')";
@@ -461,6 +477,26 @@ async function playArena(host,guest,scenario,button){
 const choiceButton=label=>`[...document.querySelectorAll('[role="dialog"] button')].find(b=>b.textContent.startsWith(${JSON.stringify(label)}))`;
 const hasText=(id,value)=>`document.getElementById(${JSON.stringify(id)})?.textContent.includes(${JSON.stringify(value)})`;
 const click=(tab,id)=>evaluate(tab,`document.getElementById(${JSON.stringify(id)}).click()`);
+async function verifyLegacyProjection(host,scenario,reflected){
+ const room=sql(rooms[scenario].id);
+ const snapshot=()=>pg(`select turn_no,
+  (select sum(hp_remaining) from public.chaotic_preview_hp_wallets where lobby_id=${room}),
+  (select sum(remaining_tokens) from public.chaotic_preview_mugic_token_wallets where lobby_id=${room}),
+  (select count(*) from public.chaotic_preview_hp_events where lobby_id=${room}),
+  (select count(*) from public.chaotic_preview_duardin_1x1_reactions where lobby_id=${room} and awaiting_reflection)
+  from public.chaotic_match_turns where lobby_id=${room};`);
+ await openArena(host,scenario,'host',true);
+ await waitFor(host,hasText('lobby-notice','Sala recuperada'));
+ const before=snapshot();
+ assert.equal(before,reflected?'3|15|4|0|1':'3|15|2|0|0');
+ await evaluate(host,"document.getElementById('lobby-turn-pass').onclick()");
+ const passError=reflected?'Aguarde a escolha do Duardin':'Resolva o dano de treino';
+ await waitFor(host,hasText('lobby-notice',passError));
+ await evaluate(host,"document.getElementById('lobby-hp-apply').onclick()");
+ await waitFor(host,hasText('lobby-notice','Atualize o Chaotic GO'));
+ assert.equal(snapshot(),before);
+ assert.equal(pg(`select count(*) from public.chaotic_preview_duardin_1x1_reactions where lobby_id=${room}`),reflected?'1':'0');
+}
 async function verifyLegacyDefense(host,guest){
  const room=sql(rooms.team.id);
  const snapshot=()=>pg(`select status,defender_passed_at is null,
@@ -586,27 +622,29 @@ try {
   if(mixed){
    pg(readFileSync(new URL('duardin-capture-pause.sql',import.meta.url),'utf8'));
    await verifyLegacyDefense(host,sessionId);
-  }else{
-   await playArena(host,sessionId,'protect','lobby-duardin-1x1-protect');
-   if(pauseDuringJourney){
-    const protectedReceipt=`select receipt from public.chaotic_preview_duardin_1x1_reactions where lobby_id='${rooms.protect.id}' and turn_no=3`;
-    const saved=pg(protectedReceipt);
-    assert.ok(saved,'The first match must already have a settled protection receipt.');
-    pg(readFileSync(new URL('duardin-capture-pause.sql',import.meta.url),'utf8'));
-    assert.equal(pg('select enabled from chaotic_internal.duardin_capture_control where singleton'),'f');
-    assert.equal(pg(protectedReceipt),saved);
-    console.log('PASS: the operator paused capture without changing an existing 1x1 receipt.');
-   }
-   await playArena(host,sessionId,'reflect','lobby-duardin-1x1-reflect');
-   assert.deepEqual(arenaCalls.map(x=>[x.scenario,x.side,x.method,x.choice]),[
-    ['protect','host','chaotic_apply_preview_hp_projection',null],
-    ['protect','guest','chaotic_respond_preview_duardin_1x1','duardin_proteger'],
-    ['reflect','host','chaotic_apply_preview_hp_projection',null],
-    ['reflect','guest','chaotic_respond_preview_duardin_1x1','duardin_refletir']
-   ]);
-   console.log('PASS: the radar capture entered both native formats from decks saved in Chromium.');
-   console.log('PASS: both 1x1 sessions recovered optional protection and the draw from lethal reflected damage without replaying mutations.');
+   await verifyLegacyProjection(host,'protect',false);
   }
+  await playArena(host,sessionId,'protect','lobby-duardin-1x1-protect');
+  if(pauseDuringJourney&&!mixed){
+   const protectedReceipt=`select receipt from public.chaotic_preview_duardin_1x1_reactions where lobby_id='${rooms.protect.id}' and turn_no=3`;
+   const saved=pg(protectedReceipt);
+   assert.ok(saved,'The first match must already have a settled protection receipt.');
+   pg(readFileSync(new URL('duardin-capture-pause.sql',import.meta.url),'utf8'));
+   assert.equal(pg('select enabled from chaotic_internal.duardin_capture_control where singleton'),'f');
+   assert.equal(pg(protectedReceipt),saved);
+   console.log('PASS: the operator paused capture without changing an existing 1x1 receipt.');
+  }
+  await playArena(host,sessionId,'reflect','lobby-duardin-1x1-reflect');
+  assert.deepEqual(arenaCalls.map(x=>[x.scenario,x.side,x.method,x.choice]),[
+   ['protect','host',project1x1,null],
+   ['protect','guest','chaotic_respond_preview_duardin_1x1','duardin_proteger'],
+   ['reflect','host',project1x1,null],
+   ['reflect','guest','chaotic_respond_preview_duardin_1x1','duardin_refletir'],
+   ['reflect','host','chaotic_respond_preview_duardin_1x1_reflection','pass']
+  ]);
+  if(mixed)console.log('PASS: 0.1.133 could neither skip the paid hit nor mistake an outstanding 1x1 reaction for settled damage.');
+  console.log('PASS: the radar capture entered both native formats from decks saved in Chromium.');
+  console.log('PASS: both 1x1 sessions recovered optional protection and the draw from lethal reflected damage without replaying mutations.');
   for(const scenario of ['team','team-reflect','team-draw'])await playTeam(host,sessionId,scenario);
   console.log('PASS: the same captured Duardin protected an ally and reflected a lethal 3x3 hit. Both browsers restored the guarded reflection and the draw without replay.');
  }

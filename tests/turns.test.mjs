@@ -1235,7 +1235,7 @@ function makeClient(actor) {
           host_hp:hpFor(host),guest_hp:hpFor(guest),
           location_id:loc.catalog_location_id,official_hp_changed:false},error:null};
       }
-      if(name==="chaotic_apply_preview_hp_projection"){
+      if(name==="chaotic_apply_preview_hp_projection"||name==="chaotic_begin_preview_duardin_1x1"){
         const match=matches.get(room.id),key=room.id+"/"+args.p_expected_turn;
         const dmg=individualDamage.get(key),attack=attackInstances.get(key);
         const card=hands.get(room.id+"/"+actor)?.find(x=>

@@ -1,6 +1,17 @@
 -- Run only in a disposable 1x1 training database.
 begin;
 
+-- These fixtures also run against earlier combat pilots.
+create function pg_temp.begin_duardin_1x1(r uuid,t integer)
+returns jsonb language plpgsql as $fixture$
+begin
+ if to_regprocedure('public.chaotic_begin_preview_duardin_1x1(uuid,integer)') is not null then
+  return public.chaotic_begin_preview_duardin_1x1(r,t);
+ end if;
+ return public.chaotic_apply_preview_hp_projection(r,t);
+end;
+$fixture$;
+
 create function pg_temp.seed_viper_1x1(
  r uuid,h uuid,g uuid,p_host text default 'Johnes',p_guest text default 'Duardin',p_bomb_on text default null,
  p_captured_guest boolean default false
@@ -112,7 +123,7 @@ declare
 begin
  perform pg_temp.seed_viper_1x1(r,h,g);
  perform pg_temp.prepare_viper_1x1_hit(r,h,g);
- if public.chaotic_apply_preview_hp_projection(r,3)->>'raw_damage' is distinct from '15'
+ if pg_temp.begin_duardin_1x1(r,3)->>'raw_damage' is distinct from '15'
  then raise exception 'Missing authentic Viper damage quote';end if;
  perform set_config('request.jwt.claim.sub',g::text,true);
  answer:=public.chaotic_respond_preview_duardin_1x1(r,3,'pass');
@@ -128,7 +139,7 @@ $red$;
 \if :{?viper_1x1_concurrency}
 select pg_temp.seed_viper_1x1(:'lobby',:'host',:'guest');
 select pg_temp.prepare_viper_1x1_hit(:'lobby',:'host',:'guest');
-select public.chaotic_apply_preview_hp_projection(:'lobby',3);
+select pg_temp.begin_duardin_1x1(:'lobby',3);
 commit;
 \else
 
@@ -202,7 +213,7 @@ begin
   infected:=s.slot=1 and victim_hp>0 and victim_hp<s.guest_hp and attacker_hp>0;
   expected_tokens:=s.tokens-case when reflected then 2 when s.choice='duardin_proteger' then 1 else 0 end;
 
-  answer:=public.chaotic_apply_preview_hp_projection(r,3);
+  answer:=pg_temp.begin_duardin_1x1(r,3);
   if s.choice is not null then
    if answer->>'status' is distinct from 'awaiting_choice' or answer->>'raw_damage' is distinct from damage::text
    then raise exception 'Missing 1x1 damage choice: %',answer;end if;
@@ -250,11 +261,11 @@ begin
   end if;
   perform set_config('request.jwt.claim.sub',h::text,true);
   if s.guest_name='Duardin' then
-   if public.chaotic_apply_preview_hp_projection(r,3) is distinct from answer
+   if pg_temp.begin_duardin_1x1(r,3) is distinct from answer
    then raise exception 'The attack replay returned a different receipt';end if;
   else
    perform pg_temp.expect_viper_1x1_error(
-    format('select public.chaotic_apply_preview_hp_projection(%L,3)',r),'já acumulado');
+    format('select pg_temp.begin_duardin_1x1(%L,3)',r),'já acumulado');
   end if;
   if infected and s.choice='pass' then
    execute 'set local role authenticated';
@@ -294,7 +305,7 @@ begin
   end;
   if not calculation_blocked then
    perform pg_temp.expect_viper_1x1_error(
-    format('select public.chaotic_apply_preview_hp_projection(%L,3)',r),'inspeção Burst incompleta');
+    format('select pg_temp.begin_duardin_1x1(%L,3)',r),'inspeção Burst incompleta');
   end if;
   if exists(select 1 from public.chaotic_preview_1x1_viper_statuses where lobby_id=r)
   then raise exception 'An unresolved Burst registered poison';end if;
@@ -303,7 +314,7 @@ begin
   null; -- Roll back the intentionally incomplete Burst and the test payment.
  end;
  perform pg_temp.prepare_viper_1x1_hit(r,h,g);
- perform public.chaotic_apply_preview_hp_projection(r,3);
+ perform pg_temp.begin_duardin_1x1(r,3);
  perform set_config('request.jwt.claim.sub',g::text,true);
  perform public.chaotic_respond_preview_duardin_1x1(r,3,'pass');
  for i in 3..8 loop
@@ -315,7 +326,7 @@ begin
   end if;
  end loop;
  perform pg_temp.prepare_viper_1x1_hit(r,h,g,t=>9,p_slot=>2);
- perform public.chaotic_apply_preview_hp_projection(r,9);
+ perform pg_temp.begin_duardin_1x1(r,9);
  perform set_config('request.jwt.claim.sub',g::text,true);
  perform public.chaotic_respond_preview_duardin_1x1(r,9,'pass');
  if (select count(*) from public.chaotic_preview_1x1_viper_statuses where lobby_id=r)<>1
