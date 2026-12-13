@@ -559,3 +559,13 @@ A proteção contra veneno zera apenas o dano daquele evento; não cura nem reti
 - Passaram os 753 testes JavaScript no Node 22.24.0 em projeção local com `main` em `57a84b488d8b67144aa922d6e91644ec8a5b7734`. Os dois conflitos conhecidos foram resolvidos apenas na cópia de teste.
 - Próxima ação. Exercitar o passe legado quando uma vítima elegível precisa responder ao veneno da Víbora no início do seu turno, em 1x1 e 3x3. Conferir que a orientação para atualizar aparece e que a recarga recupera a escolha sem aplicar ou repetir o tique.
 - Direitos do perfil. O PNG oficial de Maxxor segue aguardando autorização escrita. A versão pública e o banco de produção continuam pendentes.
+
+## Passe legado durante o veneno da Víbora
+
+- No PostgreSQL isolado, o passe antigo já mantinha o turno aberto quando Duardin podia proteger a vítima. A versão 0.1.133 recebia uma instrução para escolher proteção ou recusa, embora seu DROME não oferecesse essa escolha.
+- `duardin-poison-legacy-pass.sql` identifica a falta de escolha nos dois liquidadores de veneno. Só o RPC legado `chaotic_pass_turn` traduz esse motivo em um aviso para atualizar. O RPC com escolhas continua usando a mesma validação e os mesmos recibos. O passe sem reação disponível continua resolvendo o tique. O pacote completo ordena 46 migrações.
+- Passaram sete grupos SQL de regressão e as corridas de proteção e dano letal do veneno em 1x1 e 3x3. A sessão concorrente recebeu o mesmo recibo, com uma ficha debitada e um único resultado por partida.
+- Para repetir no Chromium, rodar `node cards-development/duardin-3x3-bomb-205-drome-browser.test.mjs CONTAINER BASE poison-1x1 SHA_LEGADO` e repetir com `poison` para o 3x3. Com `57a84b488d8b67144aa922d6e91644ec8a5b7734`, o cliente antigo mostrou o aviso e preservou turno, HP e fichas. A recarga recuperou a escolha sem aplicar o tique. No 1x1 a proteção conservou os 5 HP, e no 3x3 a recusa disparou uma única Bomba e permitiu retomar o passe depois da explosão.
+- O ensaio completo passou pela instalação, reversão, recuperação do backup e jornada do radar ao álbum e às partidas. As bases isoladas terminaram sem contas ou partidas. Passaram os 753 testes JavaScript no Node 22.24.0 na projeção local com `main` no SHA acima. Os conflitos conhecidos foram resolvidos apenas na cópia de teste.
+- Próxima ação. Executar `duardin-release-readiness.sql` apenas em leitura no projeto autorizado. Conferir as assinaturas dos RPCs, as políticas e as permissões antes de preparar a integração com `main` e a recuperação correspondente à versão candidata.
+- Direitos do perfil. O PNG oficial de Maxxor segue aguardando autorização escrita. A publicação e a migração de produção continuam pendentes.

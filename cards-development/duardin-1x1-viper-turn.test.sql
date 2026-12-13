@@ -118,6 +118,10 @@ begin
   then raise exception 'Wrong quote or poison applied early: %, %',s,offer;end if;
   if s.tokens>0 then
    perform pg_temp.expect_viper_1x1_turn_error(format('select public.chaotic_pass_turn(%L,4)',r),'Escolha proteger ou recusar');
+   if public.chaotic_preview_duardin_1x1_viper_turn(r,4) is distinct from offer
+    or exists(select 1 from chaotic_internal.duardin_1x1_viper_ticks where lobby_id=r)
+    or not exists(select 1 from public.chaotic_preview_hp_wallets where lobby_id=r and actor_id=g and hp_remaining=first_hp)
+   then raise exception 'Rejected legacy pass changed the offer, HP or poison ledger';end if;
   else
    perform pg_temp.expect_viper_1x1_turn_error(format(
     'select public.chaotic_pass_turn_with_duardin_106(%L,4,%L)',r,'{"6":"duardin_proteger"}'),'Proteção contra veneno 1x1 indisponível');

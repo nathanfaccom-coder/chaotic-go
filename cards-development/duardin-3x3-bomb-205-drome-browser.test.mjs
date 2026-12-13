@@ -12,16 +12,21 @@ import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
 
-const [container, database, scenario='combat'] = process.argv.slice(2);
+const [container, database, scenario='combat', legacyRef] = process.argv.slice(2);
 const handEffects = {
  'hand-108':{name:'SPEED',rpc:'chaotic_apply_preview_3x3_training_speed_108',history:'1 carta adicional comprada'},
  'hand-109':{name:'TORNADO',rpc:'chaotic_apply_preview_3x3_training_tornado_109',history:'2 carta(s) da mão adversária embaralhada(s)'},
  'hand-115':{name:'SOPRO',rpc:'chaotic_apply_preview_3x3_training_sopro_115',history:'uma carta aleatória da mão adversária foi descartada'}
 };
-assert.ok(container && database && ['combat','poison','reflection','vento','borrowed','borrowed-reflection','acid','fire','vine','sonar','hands-111','hands-112','fallen-113','fallen-114',...Object.keys(handEffects)].includes(scenario),
- 'Pass a disposable container, database, and a valid Bomb scenario');
+assert.ok(container && database && ['combat','poison','poison-1x1','reflection','vento','borrowed','borrowed-reflection','acid','fire','vine','sonar','hands-111','hands-112','fallen-113','fallen-114',...Object.keys(handEffects)].includes(scenario),
+ 'Pass a disposable container, database, and a valid scenario');
 const handEffect = handEffects[scenario];
 const poison = scenario==='poison';
+const poisonDuel = scenario==='poison-1x1';
+if(legacyRef)assert.ok((poison||poisonDuel)&&/^[0-9a-f]{40}$/.test(legacyRef),'Pass the legacy client SHA for a poison scenario.');
+const legacyLobby=legacyRef?execFileSync('git',['show',legacyRef+':chaotic-lobby.js'],{
+ cwd:new URL('..',import.meta.url),encoding:'utf8'
+}):null;
 const reflection = scenario==='reflection';
 const vento = scenario==='vento';
 const acid = scenario==='acid';
@@ -40,7 +45,8 @@ const psql = (sql, args=[]) => docker(['exec','-i',container,'psql','-XqAt','-U'
  '-v','ON_ERROR_STOP=1',...args],sql);
 assert.equal(psql('select count(*) from public.chaotic_lobbies;'), '0');
 
-const fixtures = ['duardin-113-114-integration.test.sql','duardin-3x3-bomb-205.test.sql',
+const fixtures = poisonDuel?['duardin-1x1-viper.test.sql','duardin-1x1-viper-turn.test.sql']:
+ ['duardin-113-114-integration.test.sql','duardin-3x3-bomb-205.test.sql',
  'duardin-3x3-bomb-205-viper.test.sql',
  ...(borrowedReflection?['duardin-3x3-bomb-205-borrowed.test.sql']:[]),
  ...(fire||vine||sonar||hands||fallen||handEffect?['duardin-3x3-bomb-205-acid.test.sql']:[]),
@@ -75,6 +81,7 @@ const rpcSignatures = new Map([
  ['chaotic_respond_preview_3x3_bomb_205',['p_expected_turn','p_blast_no','p_choice']],
  ['chaotic_continue_preview_3x3_bomb_205_turn',['p_expected_turn']],
  ['chaotic_preview_duardin_106_poison',['p_expected_turn']],
+ ['chaotic_preview_duardin_1x1_viper_turn',['p_expected_turn']],
  ['chaotic_pass_turn_with_duardin_106',['p_expected_turn','p_choices']],
  ['chaotic_preview_duardin_fallen_allies_protection',['p_expected_turn','p_choice']],
  ['chaotic_preview_duardin_fallen_allies_reflection',['p_expected_turn','p_choice']],
@@ -102,6 +109,7 @@ const requiredRows = new Set(['chaotic_lobbies','chaotic_match_turns','chaotic_p
  'chaotic_preview_3x3_attack_spends','chaotic_preview_3x3_defense_windows','chaotic_preview_3x3_elemental_inspections',
  'chaotic_preview_3x3_private_equipment_checks','chaotic_preview_3x3_training_damage_events',
  'chaotic_preview_3x3_training_knockouts','chaotic_preview_3x3_training_outcomes']);
+if(poisonDuel)for(const table of ['chaotic_preview_hp_wallets','chaotic_preview_mugic_token_wallets'])requiredRows.add(table);
 if(borrowed){
  for(const table of ['chaotic_preview_3x3_contact_intents','chaotic_preview_3x3_attack_hand',
   'chaotic_preview_3x3_borrowed_105_plans','chaotic_preview_3x3_borrowed_105_reveal_events',
@@ -156,7 +164,7 @@ function rpc(actor, method, args){
  return roleSql(actor,`select public.${method}(${[sqlText(lobby),...values].join(',')})`);
 }
 
-function html(side){
+function html(side,legacy){
  const actor=users[side];
  return `<!doctype html><meta charset="utf-8"><style>[hidden]{display:none!important}</style>
  <main id="tela-menu"></main><section id="tela-entrada-drome"></section><script>
@@ -171,6 +179,7 @@ function html(side){
  window.CHAOTIC_DUARDIN_105_STAGING=${JSON.stringify(reflection||vento||acid||Boolean(handEffect))};
  window.CHAOTIC_DUARDIN_BORROWED_105_STAGING=${JSON.stringify(borrowed)};
  window.CHAOTIC_DUARDIN_106_TURN_STAGING=${JSON.stringify(poison)};
+ window.CHAOTIC_DUARDIN_1X1_VIPER_TURN_STAGING=${JSON.stringify(poisonDuel)};
  window.CHAOTIC_DUARDIN_3X3_BOMB_205_STAGING=true;
  window.ChaoticAuthUser={id:actor};
  const call=async (kind,body)=>(await fetch('/'+side+'/'+kind,{
@@ -188,12 +197,12 @@ function html(side){
  window.ChaoticAuth={getClient:()=>({from,rpc:(method,args)=>call('rpc',{method,args}),
   channel:()=>({on(){return this;},subscribe(){return this;}}),removeChannel(){}})};
  localStorage.setItem('chaotic-go:last-room:'+actor,JSON.stringify({id:lobby,expires_at:new Date(Date.now()+3600000).toISOString()}));
- </script><script src="/chaotic-lobby.js"></script><script>window.abrirSalaPrivadaDrome()</script>`;
+ </script><script src="${legacy?'/legacy-drome.js':'/chaotic-lobby.js'}"></script><script>window.abrirSalaPrivadaDrome()</script>`;
 }
 
 const server=createServer(async(req,res)=>{
  try{
-  const path=new URL(req.url,'http://127.0.0.1').pathname;
+  const {pathname:path,searchParams}=new URL(req.url,'http://127.0.0.1');
   const side=path.split('/')[1];
   res.setHeader('Cache-Control','no-store');
   if(req.method==='POST'&&Object.hasOwn(users,side)){
@@ -206,19 +215,23 @@ const server=createServer(async(req,res)=>{
     :requiredRows.has(data.table)?rows(data.table,actor):[];
    res.setHeader('Content-Type','application/json');
    res.end(JSON.stringify({data:data.single?result[0]??null:result,error:null}));
+  }else if(path==='/legacy-drome.js'&&legacyLobby){
+   res.setHeader('Content-Type','text/javascript');
+   res.end(legacyLobby);
   }else if(path==='/chaotic-lobby.js'||/^\/cards-development\/[a-z0-9-]+\.mjs$/.test(path)){
    res.setHeader('Content-Type','text/javascript');
    res.end(readFileSync(new URL('..'+path,import.meta.url)));
   }else if(Object.hasOwn(users,side)){
    res.setHeader('Content-Type','text/html; charset=utf-8');
-   res.end(html(side));
+   res.end(html(side,Boolean(legacyLobby)&&searchParams.has('legacy')));
   }else{
    res.writeHead(404).end();
   }
  }catch(error){
-  browserErrors.push(error.message);
+  const message=error.stderr?.split('\n')[0]||error.message;
+  browserErrors.push(message);
   res.setHeader('Content-Type','application/json');
-  res.end(JSON.stringify({data:null,error:{message:error.message}}));
+  res.end(JSON.stringify({data:null,error:{message}}));
  }
 });
 
@@ -227,7 +240,7 @@ try{
  for(const fixture of fixtures)
   docker(['cp',fileURLToPath(new URL(fixture,import.meta.url)),container+':'+fixtureDir+'/'+fixture]);
  const seedFlag=hands?'bomb_hands_concurrency':fallen?'bomb_fallen_bomb_concurrency':handEffect?'bomb_hand_effect_concurrency':{
-  combat:'bomb_drome_browser',poison:'bomb_poison_concurrency',reflection:'bomb_reflection_concurrency',
+  combat:'bomb_drome_browser',poison:'bomb_poison_concurrency','poison-1x1':'viper_1x1_turn_concurrency',reflection:'bomb_reflection_concurrency',
   vento:'bomb_vento_concurrency',borrowed:'bomb_borrowed_concurrency','borrowed-reflection':'bomb_borrowed_reflection_concurrency',
   acid:'bomb_acid_concurrency',fire:'bomb_fire_concurrency',vine:'bomb_vine_concurrency',sonar:'bomb_sonar_concurrency'
  }[scenario];
@@ -285,9 +298,9 @@ try{
    document.getElementById('lobby-3x3-bomb-205-status')?.textContent]`);
   throw new Error(t.side+' did not reach '+expression+' '+JSON.stringify({state,browserErrors}));
  };
- const navigate=async t=>{
+ const navigate=async(t,legacy=false)=>{
   const previous=t.pageKey??null;
-  await send('Page.navigate',{url:origin+'/'+t.side+'/lobby'},t.sessionId);
+  await send('Page.navigate',{url:origin+'/'+t.side+'/lobby'+(legacy?'?legacy=1':'')},t.sessionId);
   await wait(t,'window.fixturePageKey && window.fixturePageKey!=='+JSON.stringify(previous));
   t.pageKey=await evaluate(t,'window.fixturePageKey');
  };
@@ -298,7 +311,51 @@ try{
  const refuse=`[...document.querySelectorAll('[role="dialog"] button')].find(b=>b.textContent==='Receber o dano normalmente')`;
  const [guest,host]=await Promise.all([tab('guest'),tab('host')]);
 
- await Promise.all([navigate(guest),navigate(host)]);
+ await Promise.all([navigate(guest,Boolean(legacyLobby)),navigate(host)]);
+ if(poison||poisonDuel){
+  const room=sqlText(lobby),victim=sqlText(users.guest);
+  const snapshot=()=>psql(`select turn_no,
+   (select hp_remaining from public.${poisonDuel?'chaotic_preview_hp_wallets':'chaotic_preview_3x3_hp_wallets'}
+    where lobby_id=${room} and actor_id=${victim}${poisonDuel?'':' and position=4'}),
+   (select remaining_tokens from public.${poisonDuel?'chaotic_preview_mugic_token_wallets':'chaotic_preview_3x3_allies'}
+    where lobby_id=${room} and actor_id=${victim}${poisonDuel?'':' and position=4'}),
+   (select count(*) from chaotic_internal.${poisonDuel?'duardin_1x1_viper_ticks':'duardin_106_poison_ticks'} where lobby_id=${room})
+   from public.chaotic_match_turns where lobby_id=${room};`);
+  const before=snapshot();
+  assert.equal(before,poisonDuel?'4|5|2|0':'2|5|2|0');
+  if(legacyLobby){
+   await wait(guest,"document.getElementById('lobby-notice')?.textContent.includes('Sala recuperada')");
+   await evaluate(guest,"document.getElementById('lobby-turn-pass').onclick()");
+   const warning='Atualize o Chaotic GO para responder ao veneno da Víbora';
+   await wait(guest,`document.getElementById('lobby-notice')?.textContent.includes(${JSON.stringify(warning)})`);
+   assert.equal(snapshot(),before);
+   assert.equal(browserErrors.length,1);
+   assert.match(browserErrors.pop(),new RegExp(warning));
+   await navigate(guest);
+  }
+  await wait(guest,visible('lobby-turn-pass'));
+  await click(guest,'lobby-turn-pass');
+  await wait(guest,'Boolean('+refuse+')');
+  if(legacyLobby){
+   await navigate(guest);
+   await wait(guest,visible('lobby-turn-pass'));
+   await click(guest,'lobby-turn-pass');
+   await wait(guest,'Boolean('+refuse+')');
+  }
+  assert.equal(snapshot(),before);
+  if(legacyLobby)console.log('PASS: the legacy '+(poisonDuel?'1x1':'3x3')+' client requested an update and left the poison choice untouched.');
+  if(poisonDuel){
+   const protect=`[...document.querySelectorAll('[role="dialog"] button')].find(b=>b.textContent.startsWith('Proteção'))`;
+   await evaluate(guest,protect+'.click()');
+   await wait(guest,"document.getElementById('lobby-turn-count')?.textContent==='5'");
+   await Promise.all([navigate(guest),navigate(host)]);
+   await wait(guest,"document.getElementById('lobby-turn-count')?.textContent==='5'");
+   assert.equal(snapshot(),'5|5|1|1');
+   assert.deepEqual(mutations,['chaotic_pass_turn_with_duardin_106']);
+   assert.deepEqual(browserErrors,[]);
+   console.log('PASS: the 1x1 poison choice survived reload and protection settled one tick with one token.');
+  }
+ }
  if(handEffect){
   const defense='lobby-3x3-defense-pass';
   const attack='lobby-3x3-training-damage';
@@ -327,9 +384,6 @@ try{
   assert.deepEqual(browserErrors,[]);
   console.log('PASS: two Chromium sessions recovered the '+handEffect.name+' hand effect with zero damage, and advanced without firing the Bomb.');
  }else if(poison){
-  await wait(guest,visible('lobby-turn-pass'));
-  await click(guest,'lobby-turn-pass');
-  await wait(guest,'Boolean('+refuse+')');
   await evaluate(guest,refuse+'.click()');
   await wait(guest,visible(suffix+'targeting'));
   await navigate(guest);
@@ -465,7 +519,7 @@ try{
   assert.deepEqual(browserErrors,[]);
   console.log(sonar?'PASS: two Chromium sessions recovered the Bomb and resumed the private SONAR search in the same turn.'
    :'PASS: two Chromium sessions recovered the Bomb and saw the same draw in scenario '+scenario+'.');
- }else{
+ }else if(scenario==='combat'){
   await wait(guest,visible(suffix+'reserve'));
   await wait(host,visible('lobby-turns')+' && '+ref('')+'?.hidden');
   assert.equal(mutations.length,0);

@@ -96,6 +96,11 @@ begin
   then raise exception 'Unexpected Viper choice for %: %',s,offer;end if;
   if protector_available then
    perform pg_temp.expect_viper_error(format('select public.chaotic_pass_turn(%L,2)',r),'Escolha proteger ou recusar');
+   if public.chaotic_preview_duardin_106_poison(r,2) is distinct from offer
+    or exists(select 1 from chaotic_internal.duardin_106_poison_ticks where lobby_id=r)
+    or not exists(select 1 from public.chaotic_preview_3x3_hp_wallets where lobby_id=r and actor_id=g
+      and position=s.slot and hp_remaining=s.hp-15)
+   then raise exception 'Rejected legacy pass changed the offer, HP or poison ledger';end if;
   end if;
   perform pg_temp.expect_viper_error(format(
    'select public.chaotic_pass_turn_with_duardin_106(%L,2,%L)',r,jsonb_build_object(s.slot::text,'duardin_refletir')),
@@ -135,7 +140,8 @@ begin
    end;
   end if;
 
-  updated:=public.chaotic_pass_turn_with_duardin_106(r,2,choices);
+  updated:=case when s.choice is null then public.chaotic_pass_turn(r,2)
+   else public.chaotic_pass_turn_with_duardin_106(r,2,choices) end;
   if updated is distinct from public.chaotic_pass_turn_with_duardin_106(r,2,choices)
    or updated.status is distinct from (case when terminal then 'finished' else 'active' end)
    or updated.turn_no is distinct from (case when terminal then 2 else 3 end)
