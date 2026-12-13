@@ -484,11 +484,12 @@ function mostrarCenaScanner(monstro) {
 
 async function rpcCapturaDuardin(method, args) {
     const {data, error} = await window.ChaoticAuth.getClient().rpc(method, args);
-    if (error) throw new Error(error.message);
+    if (error) throw Object.assign(new Error(error.message), {code: error.code});
     return data;
 }
 
 const chaveResgateDuardin = 'chaotic-go:duardin:guardar:' + uid;
+const erroCapturaDuardinExpirada = 'PDU01';
 
 function resgatePendenteDuardin() {
     try {
@@ -505,7 +506,10 @@ function limparResgateDuardin(id) {
 }
 
 async function confirmarResgateDuardin(id) {
-    const recibo = await rpcCapturaDuardin('chaotic_claim_duardin_capture', {p_capture_id: id});
+    const recibo = await rpcCapturaDuardin('chaotic_claim_duardin_capture', {p_capture_id: id}).catch(error => {
+        if (error.code === erroCapturaDuardinExpirada) limparResgateDuardin(id);
+        throw error;
+    });
     const dados = (await get(albumRef)).val();
     window.inventario = cartasDoAlbum(dados);
     limparResgateDuardin(id);

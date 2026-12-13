@@ -89,7 +89,7 @@ begin
  if capture.capture_id is null or capture.owner_id is distinct from auth.uid()
  then raise exception 'Captura de Duardin não autorizada';end if;
  if capture.claimed_at is null and capture.expires_at<=statement_timestamp()
- then raise exception 'Autorização de captura expirada';end if;
+ then raise exception 'Autorização de captura expirada' using errcode='PDU01';end if;
  return jsonb_build_object('capture_id',capture.capture_id,'catalog_id',17,
   'expires_at',capture.expires_at,'claimed_at',capture.claimed_at,
   'card',jsonb_build_object('id','duardin-'||capture.instance_id::text,'nome','Duardin','tribo','Azul',

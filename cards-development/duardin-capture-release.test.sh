@@ -247,6 +247,7 @@ if [[ "$mode" == full ]]; then
   bash "$fixture_dir/duardin-3x3-bomb-205-concurrency.test.sh" "$container" "$work" reflection
 fi
 pg "$work" -c 'update chaotic_internal.duardin_capture_control set enabled=true where singleton'
+pg "$work" <"$fixture_dir/duardin-capture.test.sql"
 pg "$work" <"$fixture_dir/duardin-combat-provenance.test.sql"
 bash "$fixture_dir/duardin-scanner-concurrency.test.sh" "$container" "$work" pause
 browser_mode=journey-paused
@@ -254,6 +255,7 @@ if [[ "$mode" == full ]]; then
   node "$fixture_dir/duardin-scanner-browser.test.mjs" "$container" "$work" claim-reload
   node "$fixture_dir/duardin-scanner-browser.test.mjs" "$container" "$work" claim-intent
   node "$fixture_dir/duardin-scanner-browser.test.mjs" "$container" "$work" claim-account
+  node "$fixture_dir/duardin-scanner-browser.test.mjs" "$container" "$work" claim-expiry
   browser_mode=journey-activated
 fi
 node "$fixture_dir/duardin-scanner-browser.test.mjs" "$container" "$work" "$browser_mode"

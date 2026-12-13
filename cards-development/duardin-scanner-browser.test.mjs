@@ -10,10 +10,11 @@ import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 
 const [container,database,mode,legacyRef]=process.argv.slice(2);
-assert.ok(!mode||['map','album','claim-reload','claim-intent','claim-account','journey','journey-paused','journey-activated','legacy-activation','mixed-version'].includes(mode),'Unknown scanner fixture mode.');
+assert.ok(!mode||['map','album','claim-reload','claim-intent','claim-account','claim-expiry','journey','journey-paused','journey-activated','legacy-activation','mixed-version'].includes(mode),'Unknown scanner fixture mode.');
 const mixed=mode==='mixed-version';
 const claimAccount=mode==='claim-account';
-const claimIntent=mode==='claim-intent'||claimAccount;
+const claimExpiry=mode==='claim-expiry';
+const claimIntent=mode==='claim-intent'||claimAccount||claimExpiry;
 const claimReload=mode==='claim-reload';
 const claimRecovery=claimReload||claimIntent;
 if(mixed)assert.match(legacyRef||'',/^[0-9a-f]{40}$/,'Pass the deployed legacy client SHA.');
@@ -191,6 +192,20 @@ const testScript=actor=>`<pre id="test-result">pending</pre><script src="/cartas
    location.reload();
    return;
   }
+  if(${claimExpiry}&&phase==='claim-pending'){
+   await until(()=>get('mensagem-global')?.innerText.includes('Autorização de captura expirada'));
+   sessionStorage.setItem('phase','claim-expired');
+   location.reload();
+   return;
+  }
+  if(phase==='claim-expired'){
+   await until(()=>window.inventario.some(card=>card.id==='legacy'));
+   if(window.inventario.length!==${baseline.length})throw Error('Expired claim changed the album');
+   const {data,error}=await window.ChaoticAuth.getClient().rpc('chaotic_list_duardin_map_encounters');
+   if(error||!Array.isArray(data)||data.length!==0)throw Error('The expired encounter is still visible on the map');
+   get('test-result').textContent='PASS';
+   return;
+  }
   if(phase==='claim-pending'||phase==='claim-retry'){
    await until(()=>get('mensagem-global')?.innerText.includes('CARTA ARMAZENADA NO ÁLBUM'));
    await verifyAlbumAndDecks();
@@ -284,6 +299,7 @@ const dom=read('script.js')+'\nexport {iniciarMinigame};';
 const rpcCalls=[];
 const claimAttempts=[];
 const claimReceipts=[];
+const claimErrors=[];
 const previewCards=[];
 let interruptedClaim;
 function captureProgress(){
@@ -471,10 +487,13 @@ const server=createServer(async(req,res)=>{
     claimAttempts.push({actor,phase,id:args.p_capture_id});
     if(claimIntent&&claimAttempts.length===1){
      interruptedClaim=captureProgress();
+     if(claimExpiry)pg(`update chaotic_internal.duardin_capture_receipts
+      set expires_at=statement_timestamp()-interval '1 second' where capture_id='${encounter}';`);
      return await interruptClaimResponse(res);
     }
    }
-   const result=pg(`${signed(actor)} select public.${method}(${allowed[method].map(key=>sql(args[key])).join(',')});`);
+   const query=`${signed(actor)} select public.${method}(${allowed[method].map(key=>sql(args[key])).join(',')});`;
+   const result=claim&&claimExpiry?pg(query,'-v','VERBOSITY=verbose'):pg(query);
    const data=JSON.parse(result);
    if(claimRecovery&&method==='chaotic_preview_duardin_capture')previewCards.push(data.card);
    if(claim){
@@ -485,7 +504,14 @@ const server=createServer(async(req,res)=>{
    res.setHeader('Content-Type','application/json');return res.end(JSON.stringify({data,error:null}));
   }
   res.writeHead(204).end();
- }catch(e){res.writeHead(500,{'Content-Type':'application/json'});res.end(JSON.stringify({data:null,error:{message:e.stderr?.split('\n')[0]||e.message}}));}
+ }catch(e){
+  const firstLine=e.stderr?.split('\n')[0];
+  const sqlError=firstLine?.match(/^ERROR:\s+([A-Z0-9]{5}): (.+)$/);
+  const error=sqlError?{code:sqlError[1],message:sqlError[2]}:{message:firstLine||e.message};
+  if(claimExpiry&&sqlError)claimErrors.push(error);
+  res.writeHead(500,{'Content-Type':'application/json'});
+  res.end(JSON.stringify({data:null,error}));
+ }
 });
 server.listen(0,'127.0.0.1');await once(server,'listening');
 const profile=mkdtempSync(join(tmpdir(),'duardin-scanner-'));
@@ -715,13 +741,21 @@ try {
   targets:document.querySelectorAll('.alvo-circulo').length,ready:document.readyState,watch:typeof window.testGps
  })`,returnByValue:true},sessionId)).result.value;
  assert.equal(state,'PASS',`UI: ${diagnosis}; RPCs: ${rpcCalls.join(', ')}`);
- if(!legacyActivation)assert.equal(pg(`select count(*) from chaotic_internal.duardin_capture_receipts where owner_id='${owner}' and claimed_at is not null`),'1');
+ if(!legacyActivation)assert.equal(pg(`select count(*) from chaotic_internal.duardin_capture_receipts where owner_id='${owner}' and claimed_at is not null`),claimExpiry?'0':'1');
  if(claimRecovery){
   assert.deepEqual(claimAttempts,[
    {actor:owner,phase:claimIntent?'claim-clicked':'won',id:encounter},
    {actor:owner,phase:'claim-pending',id:encounter},
    ...(claimReload?[{actor:owner,phase:'claim-retry',id:encounter}]:[])
-  ],'Expected one replay after each interrupted response and no resubmission after confirmation.');
+  ],'Expected one replay after each interruption and no replay after the result was final.');
+ }
+ if(claimExpiry){
+  assert.deepEqual(claimErrors,[{code:'PDU01',message:'Autorização de captura expirada'}]);
+  assert.deepEqual(interruptedClaim,{capture_id:encounter,claimed_at:null,album:baseline});
+  assert.deepEqual(captureProgress(),interruptedClaim);
+  assert.equal(pg(`select count(*) from public.chaotic_game_nodes where user_id='${owner}' and node_path like 'decks/%'`),'0');
+  console.log('PASS: the expired authorization was shown once, dropped from the map, and was not replayed on reload. Album and decks were unchanged.');
+ }else if(claimRecovery){
   if(claimAccount){
    assert.equal(accountChecked,true);
    assert.deepEqual(JSON.parse(pg(`select data from public.chaotic_game_nodes

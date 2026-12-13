@@ -16,13 +16,13 @@ insert into public.chaotic_game_nodes(user_id,node_path,data)
  values(:'owner','album','{"legacy":{"id":"legacy","nome":"Johnes"}}');
 commit;
 \else
-create function pg_temp.expect_duardin_capture_error(statement text,message text)
+create function pg_temp.expect_duardin_capture_error(statement text,message text,expected_code text default 'P0001')
 returns void language plpgsql as $check$
 begin
  begin
   execute statement;
- exception when raise_exception then
-  if position(message in sqlerrm)>0 then return;end if;
+ exception when others then
+  if sqlstate=expected_code and position(message in sqlerrm)>0 then return;end if;
   raise;
  end;
  raise exception 'Expected error (%): %',message,statement;
@@ -83,6 +83,15 @@ begin
  then raise exception 'The session time zone changed the stored receipt';end if;
  set local timezone='UTC';
  reset role;
+
+ update chaotic_internal.duardin_capture_receipts set expires_at=statement_timestamp()-interval '1 second' where capture_id=capture;
+ set local role authenticated;
+ if (public.chaotic_claim_duardin_capture(capture)-'expires_at') is distinct from (receipt-'expires_at')
+  or (select data from public.chaotic_game_nodes where user_id=owner and node_path='album')
+     is distinct from jsonb_build_array(receipt->'card')
+ then raise exception 'Retry after expiry did not preserve the redeemed capture';end if;
+ reset role;
+ update chaotic_internal.duardin_capture_receipts set expires_at=expires where capture_id=capture;
 
  -- If the player later discards the card, replay still returns the receipt.
  if to_regprocedure('public.chaotic_discard_duardin(text)') is not null then
@@ -147,8 +156,8 @@ begin
  capture:=gen_random_uuid();
  perform public.chaotic_authorize_duardin_capture(capture,owner,expires);
  update chaotic_internal.duardin_capture_receipts set expires_at=statement_timestamp()-interval '1 second' where capture_id=capture;
- perform pg_temp.expect_duardin_capture_error(format('select public.chaotic_preview_duardin_capture(%L)',capture),'expirada');
- perform pg_temp.expect_duardin_capture_error(format('select public.chaotic_claim_duardin_capture(%L)',capture),'expirada');
+ perform pg_temp.expect_duardin_capture_error(format('select public.chaotic_preview_duardin_capture(%L)',capture),'expirada','PDU01');
+ perform pg_temp.expect_duardin_capture_error(format('select public.chaotic_claim_duardin_capture(%L)',capture),'expirada','PDU01');
 
  capture:=gen_random_uuid();
  perform public.chaotic_authorize_duardin_capture(capture,owner,expires);

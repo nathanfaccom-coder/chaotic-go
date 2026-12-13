@@ -651,3 +651,14 @@ A proteção contra veneno zera apenas o dano daquele evento; não cura nem reti
 - Passaram os 753 testes JavaScript no Node 24.22.3, em 115 processos separados na projeção com `main` em `57a84b488d8b67144aa922d6e91644ec8a5b7734`. O ensaio de atualização e retorno da PWA também passou. O pacote de 46 migrações manteve o SHA-256 `5d2cc7a3efe54c4576a3ea21a85d6b46fa2b0a592d391c587313adfc29819c1a`.
 - Próxima ação. Expirar uma autorização de captura depois de Guardar ser interrompido antes do SQL. Conferir se recarregar repete um erro definitivo e, se necessário, limpar somente a intenção expirada, preservando a retomada de falhas transitórias.
 - Direitos do perfil. O PNG oficial de Maxxor aguarda autorização escrita para incorporação. A migração de produção e a publicação continuam pendentes.
+
+## Autorização expirada durante Guardar
+
+- Após interromper Guardar antes do RPC e expirar a autorização na cópia descartável, o Chromium recebeu o aviso de expiração. A candidata anterior reenviava o mesmo resgate na recarga seguinte.
+- `duardin-capture.sql` agora retorna o SQLSTATE `PDU01` quando a autorização pertence à conta autenticada, expirou e ainda aguarda resgate. A mensagem continua sendo “Autorização de captura expirada”. `script.js` remove da sessão apenas a intenção correspondente a esse erro. Uma falha transitória conserva a intenção para nova tentativa.
+- `duardin-capture.test.sql` verifica o código de expiração na prévia e no resgate. Também confirma que uma captura já gravada continua retornando o mesmo exemplar após o prazo. O modo `claim-expiry` do Chromium verifica um aviso, a remoção do encontro do mapa, a ausência de nova chamada na recarga e a preservação do álbum e dos decks. A suíte completa inclui os dois testes e o cenário de perdas transitórias repetidas.
+- A suíte completa saiu com código zero no PostgreSQL 17.11 isolado. Passaram as 67 verificações de prontidão, os 26 cenários do Vento Forte próprio, as corridas de instalação, captura e reflexão, as partidas 1x1 e 3x3 com captura pausada e a restauração do backup.
+- Passaram os 753 testes JavaScript no Node 24.22.3, em 115 processos na projeção local com `main` em `57a84b488d8b67144aa922d6e91644ec8a5b7734`. O Chromium também passou pela atualização e pelo retorno da PWA.
+- O pacote de 46 migrações da candidata tem SHA-256 `20a56241ec438fe04c6afa8ff8ce945f1afee7a5c3dccc26dafdbde096c408c0`.
+- Próxima ação. Interromper Guardar e simular uma sessão autenticada expirada na primeira retomada. Verificar que o erro de autenticação preserva a intenção e que voltar à mesma conta permite resgatar uma única vez.
+- Direitos do perfil. O PNG oficial de Maxxor aguarda autorização escrita para incorporação. A migração de produção e a publicação continuam pendentes.
