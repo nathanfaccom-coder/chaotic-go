@@ -67,6 +67,7 @@ begin
       and v_lobby.status = 'ready' and v_lobby.expires_at > now()
       and v_match.turn_no between 1 and 120
       and not v_has_turn_action and not v_has_creature
+      and coalesce(jsonb_array_length(v_slots), 0) > 0
     ),
     'can_declare_attack', (
       v_match.status = 'active' and v_match.current_player = v_actor
