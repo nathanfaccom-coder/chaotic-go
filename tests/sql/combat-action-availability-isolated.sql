@@ -1,0 +1,68 @@
+\set ON_ERROR_STOP on
+-- Run ONLY against the disposable CI PostgreSQL database, never production.
+begin;
+create role anon nologin;
+create role authenticated nologin;
+create schema auth;
+create function auth.uid() returns uuid language sql stable as $$
+  select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid
+$$;
+create table public.chaotic_match_turns (lobby_id uuid primary key, host_id uuid, guest_id uuid, current_player uuid, turn_no integer, status text);
+create table public.chaotic_lobbies (id uuid primary key, host_id uuid, guest_id uuid, mode text, status text, expires_at timestamptz);
+create table public.chaotic_combat_declarations (lobby_id uuid, actor_id uuid, kind text, turn_no integer);
+create table public.chaotic_game_nodes (user_id uuid, node_path text);
+grant usage on schema auth, public to authenticated;
+grant execute on function auth.uid() to authenticated;
+grant select on public.chaotic_match_turns, public.chaotic_lobbies, public.chaotic_combat_declarations, public.chaotic_game_nodes to authenticated;
+alter table public.chaotic_match_turns enable row level security;
+alter table public.chaotic_lobbies enable row level security;
+alter table public.chaotic_game_nodes enable row level security;
+alter table public.chaotic_combat_declarations enable row level security;
+create policy match_participant on public.chaotic_match_turns for select to authenticated using (auth.uid() in (host_id, guest_id));
+create policy lobby_participant on public.chaotic_lobbies for select to authenticated using (auth.uid() in (host_id, guest_id));
+create policy own_decks on public.chaotic_game_nodes for select to authenticated using (user_id=auth.uid());
+create policy match_declarations on public.chaotic_combat_declarations for select to authenticated using (exists(select 1 from public.chaotic_match_turns m where m.lobby_id=chaotic_combat_declarations.lobby_id));
+\ir ../../supabase/migrations/20261120140500_combat_action_availability.sql
+insert into public.chaotic_match_turns values ('00000000-0000-4000-8000-000000000010','00000000-0000-4000-8000-000000000001','00000000-0000-4000-8000-000000000002','00000000-0000-4000-8000-000000000001',1,'active');
+insert into public.chaotic_lobbies values ('00000000-0000-4000-8000-000000000010','00000000-0000-4000-8000-000000000001','00000000-0000-4000-8000-000000000002','1x1','ready',now()+interval '1 hour');
+insert into public.chaotic_game_nodes values ('00000000-0000-4000-8000-000000000002','decks/1x1_slot_3');
+set local role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',true);
+do $$ declare r jsonb; begin
+  r:=public.chaotic_my_combat_action_availability('00000000-0000-4000-8000-000000000010');
+  if r->'can_declare_creature' is distinct from 'false'::jsonb or r->'available_deck_slots' is distinct from '[]'::jsonb then raise exception 'Empty host deck or guest slot leaked: %',r; end if;
+end $$;
+reset role;
+insert into public.chaotic_game_nodes values ('00000000-0000-4000-8000-000000000001','decks/1x1_slot_2');
+set local role authenticated;
+do $$ declare r jsonb; begin
+  r:=public.chaotic_my_combat_action_availability('00000000-0000-4000-8000-000000000010');
+  if r->'can_declare_creature' is distinct from 'true'::jsonb or r->'available_deck_slots' is distinct from '[2]'::jsonb then raise exception 'Host slot unavailable: %',r; end if;
+end $$;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000002',true);
+do $$ declare r jsonb; begin
+  r:=public.chaotic_my_combat_action_availability('00000000-0000-4000-8000-000000000010');
+  if r->'can_declare_creature' is distinct from 'false'::jsonb or r->'available_deck_slots' is distinct from '[3]'::jsonb then raise exception 'Guest wrong turn or slot: %',r; end if;
+end $$;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000003',true);
+do $$ begin
+  begin
+    perform public.chaotic_my_combat_action_availability('00000000-0000-4000-8000-000000000010');
+    raise exception 'Outsider must be denied';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+select set_config('request.jwt.claim.sub','',true);
+do $$ begin
+  begin
+    perform public.chaotic_my_combat_action_availability('00000000-0000-4000-8000-000000000010');
+    raise exception 'Missing identity must be denied';
+  exception when invalid_authorization_specification then null;
+  end;
+end $$;
+reset role;
+do $$ begin
+  if has_function_privilege('anon','public.chaotic_my_combat_action_availability(uuid)','execute') then raise exception 'anon has execute'; end if;
+end $$;
+rollback;
+\echo 'PASS: empty deck, own deck, guest turn, outsider, missing identity, anonymous grant'
