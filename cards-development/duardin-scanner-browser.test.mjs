@@ -893,12 +893,23 @@ try {
   for(const name of ['duardin-journey.fixture.sql','duardin-journey-3x3.fixture.sql','duardin-1x1-viper.test.sql']){
    docker('cp',new URL(name,import.meta.url).pathname,container+':'+fixtureDir+'/'+name);
   }
-  pg('',...fixtureVars,'-f',fixtureDir+'/duardin-journey.fixture.sql');
+  const prepareMatch=scenario=>{
+   const {id,host=rooms.protect.host}=rooms[scenario];
+   pg('',...fixtureVars,'-v','scenario='+scenario,'-v','match_room='+id,'-v','match_host='+host,
+    '-f',fixtureDir+'/duardin-journey.fixture.sql');
+  };
+  const closeMatch=scenario=>{
+   const {id,host=rooms.protect.host}=rooms[scenario];
+   pg(`${signed(host)}
+    select public.chaotic_stop_match(lobby_id) from public.chaotic_match_turns
+     where lobby_id='${id}' and status='active';
+    select public.chaotic_close_lobby('${id}');`);
+  };
+  prepareMatch('protect');
   const host=await newTab();
   if(mixed){
    pg(readFileSync(new URL('duardin-capture-pause.sql',import.meta.url),'utf8'));
    verifyPausedCombatProtocol();
-   await verifyLegacyDefense(host,sessionId);
    await verifyLegacyProjection(host,'protect',false);
   }
   await playArena(host,sessionId,'protect','lobby-duardin-1x1-protect');
@@ -911,7 +922,10 @@ try {
    assert.equal(pg(protectedReceipt),saved);
    console.log('PASS: the operator paused capture without changing an existing 1x1 receipt.');
   }
+  closeMatch('protect');
+  prepareMatch('reflect');
   await playArena(host,sessionId,'reflect','lobby-duardin-1x1-reflect');
+  closeMatch('reflect');
   assert.deepEqual(arenaCalls.map(x=>[x.scenario,x.side,x.method,x.choice]),[
    ['protect','host',project1x1,null],
    ['protect','guest','chaotic_respond_preview_duardin_1x1','duardin_proteger'],
@@ -922,7 +936,12 @@ try {
   if(mixed)console.log('PASS: 0.1.133 could neither skip the paid hit nor mistake an outstanding 1x1 reaction for settled damage.');
   console.log('PASS: the radar capture entered both native formats from decks saved in Chromium.');
   console.log('PASS: both 1x1 sessions recovered optional protection and the draw from lethal reflected damage without replaying mutations.');
-  for(const scenario of ['team','team-reflect','team-draw'])await playTeam(host,sessionId,scenario);
+  for(const scenario of ['team','team-reflect','team-draw']){
+   prepareMatch(scenario);
+   if(mixed&&scenario==='team')await verifyLegacyDefense(host,sessionId);
+   await playTeam(host,sessionId,scenario);
+   closeMatch(scenario);
+  }
   if(mixed){
    verifyPausedCombatProtocol();
    console.log('PASS: both formats recovered on the compatible frontend while capture stayed paused and the combat protocol remained available.');

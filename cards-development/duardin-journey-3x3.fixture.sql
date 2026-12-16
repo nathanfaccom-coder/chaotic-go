@@ -93,6 +93,7 @@ begin
 end;
 $seed$;
 
+\if :first_team_match
 update public.chaotic_game_nodes set data=data||'[
  {"id":"team-duardin","nome":"Duardin","tipoCarta":"Criatura","tribo":"Azul","tipo":"Líder","stats":{"c":90,"p":55,"s":70,"v":40,"e":65}},
  {"id":"team-promos","nome":"Promos","tipoCarta":"Criatura","tribo":"Azul","stats":{"e":45}},
@@ -103,8 +104,8 @@ insert into chaotic_internal.duardin_combat_legacy_copies(owner_id,creature_inst
  values(:'protect_host','team-duardin','{"c":90,"p":55,"s":70,"v":40,"e":65}');
 insert into public.chaotic_game_nodes(user_id,node_path,data)
  values(:'protect_host','decks/3x3_1','{"criaturas":[null,null,null,"team-duardin","team-promos","team-alakazaz"],"ataques":["journey-vento"]}');
+\endif
 
-select pg_temp.prepare_team_vento(:'team_room',:'protect_host',:'owner',5,false);
-select pg_temp.prepare_team_vento(:'team_reflect_room',:'protect_host',:'owner',4,true);
-select pg_temp.prepare_team_vento(:'team_draw_room',:'protect_host',:'owner',4,true);
+select pg_temp.prepare_team_vento(:'match_room',:'match_host',:'owner',
+ case when :'terminal_match'::boolean then 4 else 5 end,:'terminal_match'::boolean);
 drop trigger test_team_starting_wounds on public.chaotic_preview_3x3_hp_wallets;
