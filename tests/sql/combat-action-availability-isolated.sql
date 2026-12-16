@@ -40,6 +40,21 @@ do $$ declare r jsonb; begin
   if r->'can_declare_creature' is distinct from 'true'::jsonb or r->'available_deck_slots' is distinct from '[2]'::jsonb then raise exception 'Host slot unavailable: %',r; end if;
 end $$;
 reset role;
+-- A deck for a different combat mode must not unlock this lobby.
+update public.chaotic_game_nodes set node_path='decks/3x3_slot_2' where user_id='00000000-0000-4000-8000-000000000001';
+set local role authenticated;
+do $ declare r jsonb; begin
+  r:=public.chaotic_my_combat_action_availability('00000000-0000-4000-8000-000000000010');
+  if r->'can_declare_creature' is distinct from 'false'::jsonb or r->'available_deck_slots' is distinct from '[]'::jsonb then raise exception 'Wrong-mode deck unlocked creature: %',r; end if;
+end $;
+reset role;
+update public.chaotic_game_nodes set node_path='decks/1x1_2' where user_id='00000000-0000-4000-8000-000000000001';
+set local role authenticated;
+do $ declare r jsonb; begin
+  r:=public.chaotic_my_combat_action_availability('00000000-0000-4000-8000-000000000010');
+  if r->'can_declare_creature' is distinct from 'true'::jsonb or r->'available_deck_slots' is distinct from '[2]'::jsonb then raise exception 'Legacy own slot unavailable: %',r; end if;
+end $;
+reset role;
 insert into public.chaotic_combat_declarations values ('00000000-0000-4000-8000-000000000010','00000000-0000-4000-8000-000000000001','creature',1);
 set local role authenticated;
 do $$ declare r jsonb; begin
@@ -79,4 +94,4 @@ do $$ begin
   if has_function_privilege('anon','public.chaotic_my_combat_action_availability(uuid)','execute') then raise exception 'anon has execute'; end if;
 end $$;
 rollback;
-\echo 'PASS: empty deck, own deck, duplicate action, subsequent attack, guest turn, outsider, missing identity, anonymous grant'
+\echo 'PASS: empty deck, own deck, wrong mode, legacy slot, duplicate action, subsequent attack, guest turn, outsider, missing identity, anonymous grant'
