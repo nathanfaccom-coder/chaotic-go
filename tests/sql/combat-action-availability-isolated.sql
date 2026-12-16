@@ -39,6 +39,20 @@ do $$ declare r jsonb; begin
   r:=public.chaotic_my_combat_action_availability('00000000-0000-4000-8000-000000000010');
   if r->'can_declare_creature' is distinct from 'true'::jsonb or r->'available_deck_slots' is distinct from '[2]'::jsonb then raise exception 'Host slot unavailable: %',r; end if;
 end $$;
+reset role;
+insert into public.chaotic_combat_declarations values ('00000000-0000-4000-8000-000000000010','00000000-0000-4000-8000-000000000001','creature',1);
+set local role authenticated;
+do $ declare r jsonb; begin
+  r:=public.chaotic_my_combat_action_availability('00000000-0000-4000-8000-000000000010');
+  if r->'can_declare_creature' is distinct from 'false'::jsonb or r->'can_declare_attack' is distinct from 'false'::jsonb then raise exception 'Second action in same turn allowed: %',r; end if;
+end $;
+reset role;
+update public.chaotic_match_turns set turn_no=3;
+set local role authenticated;
+do $ declare r jsonb; begin
+  r:=public.chaotic_my_combat_action_availability('00000000-0000-4000-8000-000000000010');
+  if r->'can_declare_creature' is distinct from 'false'::jsonb or r->'can_declare_attack' is distinct from 'true'::jsonb then raise exception 'Attack unavailable on subsequent turn: %',r; end if;
+end $;
 select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000002',true);
 do $$ declare r jsonb; begin
   r:=public.chaotic_my_combat_action_availability('00000000-0000-4000-8000-000000000010');
@@ -65,4 +79,4 @@ do $$ begin
   if has_function_privilege('anon','public.chaotic_my_combat_action_availability(uuid)','execute') then raise exception 'anon has execute'; end if;
 end $$;
 rollback;
-\echo 'PASS: empty deck, own deck, guest turn, outsider, missing identity, anonymous grant'
+\echo 'PASS: empty deck, own deck, duplicate action, subsequent attack, guest turn, outsider, missing identity, anonymous grant'
