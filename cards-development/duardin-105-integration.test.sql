@@ -8,7 +8,7 @@ alter table public.chaotic_preview_3x3_training_damage_events
  add constraint duardin_test_final_write_failure check(attack_instance_id not in ('duardin-test-14','duardin-test-22'));
 do $verify$
 declare
- host uuid:=gen_random_uuid(); guest uuid:=gen_random_uuid(); room uuid;
+ host uuid; guest uuid; room uuid;
  i int; t int:=1; slot int; instance text; err text; opts jsonb; choice text;
  target_hp integer; source_hp integer; expected_hp integer; expected_source integer;
  expected_tokens integer; leader_visible boolean; leader_tokens integer;
@@ -24,10 +24,12 @@ declare
 begin
  if pg_catalog.to_regprocedure('chaotic_internal.settle_duardin_105(uuid,integer,integer)') is null then
    raise exception 'Install the staged pilot on an isolated test database first';end if;
- insert into auth.users(id,instance_id,role,aud,email,created_at,updated_at)
- values(host,'00000000-0000-0000-0000-000000000000','authenticated','authenticated',host::text||'@example.invalid',now(),now()),
- (guest,'00000000-0000-0000-0000-000000000000','authenticated','authenticated',guest::text||'@example.invalid',now(),now());
  for scenario in 1..(case when to_regprocedure('public.chaotic_preview_duardin_105_decline(uuid,integer)') is null then 25 else 26 end) loop
+  -- Each synthetic host may own only one active lobby.
+  host:=gen_random_uuid(); guest:=gen_random_uuid();
+  insert into auth.users(id,instance_id,role,aud,email,created_at,updated_at)
+  values(host,'00000000-0000-0000-0000-000000000000','authenticated','authenticated',host::text||'@example.invalid',now(),now()),
+  (guest,'00000000-0000-0000-0000-000000000000','authenticated','authenticated',guest::text||'@example.invalid',now(),now());
   room:=gen_random_uuid();i:=1;instance:='duardin-test-'||scenario;
   slot:=case when scenario in (1,4,5) then 5 else 4 end;
   target_hp:=case when scenario in (4,7,9,10,12,13,14,15,21,22) then 5 else 40 end;

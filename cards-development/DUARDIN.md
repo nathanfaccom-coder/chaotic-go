@@ -696,3 +696,10 @@ A proteção contra veneno zera apenas o dano daquele evento; não cura nem reti
 - A base nativa local anterior se perdeu com a troca de ambiente. Esta repetição montou as tabelas e RPCs de captura usando o SQL da branch. Ainda falta repetir a suíte integral desta revisão sobre a base do combate nativo e comprovar a restauração nessa base.
 - Próxima ação. Reconstruir a base nativa isolada e conferir as 67 verificações de prontidão. Na próxima regressão de Guardar, simular HTTP 200 com álbum desatualizado e verificar a atualização na recarga e a preservação do descarte explícito.
 - Direitos do perfil. O PNG oficial de Maxxor aguarda autorização escrita para incorporação. A migração de produção e a publicação continuam pendentes.
+
+## Fixture do Vento Forte com uma sala ativa por anfitrião
+
+- A base PostgreSQL 17.11 foi reconstruída com definições consultadas nos catálogos do Supabase, sem copiar dados de usuários ou partidas. Os papéis e as contas do ensaio são locais. As 67 verificações de prontidão passaram e o fingerprint da RPC original do ataque 105 foi `6edf1778104ce00d6d9804d38f8f8e5a`.
+- Com o índice nativo `chaotic_lobbies_one_active_host`, a segunda sala do fixture SQL anterior era recusada porque repetia o anfitrião. `duardin-105-integration.test.sql` cria dois participantes sintéticos por cenário. Os 26 casos passaram, incluindo reflexão letal, nocaute simultâneo, Proteção contra o reflexo e recusa explícita.
+- Passaram instalação e reversão, os ensaios concorrentes de reflexão 1x1 e 3x3, captura e pausa, procedência do DNA e as retomadas de Guardar no Chromium. A jornada com a mesma captura encontrou a regra nativa de uma partida ativa por jogador quando tentou abrir as duas salas 1x1 ao mesmo tempo.
+- Próxima ação. Preparar e encerrar uma sala por vez no ensaio do Chromium, com o mesmo exemplar do álbum. Depois repetir a suíte integral até a restauração do backup. A autorização escrita do PNG oficial de Maxxor segue pendente.
