@@ -511,15 +511,18 @@ async function confirmarResgateDuardin(id) {
         throw error;
     });
     const album = await get(albumRef).catch(() => null);
-    if (!album) {
+    const cartas = album ? cartasDoAlbum(album.val()) : null;
+    const noAlbum = cartas?.some(carta => carta.id === recibo.card.id);
+    const situacao = cartas && !noAlbum
+        ? await rpcCapturaDuardin('chaotic_preview_duardin_capture', {p_capture_id: id}).catch(() => null)
+        : null;
+    if (!noAlbum && situacao?.discarded !== true) {
         mostrarMensagemScanner('Captura salva. Recarregue esta aba para atualizar o álbum.');
         return false;
     }
-    window.inventario = cartasDoAlbum(album.val());
+    window.inventario = cartas;
     limparResgateDuardin(id);
-    if (window.inventario.some(carta => carta.id === recibo.card.id)) {
-        mostrarMensagemScanner('CARTA ARMAZENADA NO ÁLBUM!');
-    }
+    mostrarMensagemScanner(noAlbum ? 'CARTA ARMAZENADA NO ÁLBUM!' : 'Duardin descartado do álbum.');
     return true;
 }
 

@@ -26,7 +26,9 @@ create table chaotic_internal.duardin_capture_receipts (
  expires_at timestamptz not null,
  instance_id uuid not null unique default pg_catalog.gen_random_uuid(),
  dna jsonb not null,
- claimed_at timestamptz
+ claimed_at timestamptz,
+ discarded_at timestamptz,
+ constraint duardin_discard_requires_claim check(discarded_at is null or claimed_at is not null)
 );
 alter table chaotic_internal.duardin_capture_receipts enable row level security;
 revoke all on chaotic_internal.duardin_capture_receipts from public,anon,authenticated,service_role;
@@ -105,10 +107,15 @@ returns jsonb language plpgsql stable security definer set search_path=''
 as $fn$
 declare
  capture chaotic_internal.duardin_capture_receipts;
+ receipt jsonb;
 begin
  select * into capture from chaotic_internal.duardin_capture_receipts
   where capture_id=p_capture_id and owner_id=auth.uid();
- return chaotic_internal.describe_duardin_capture(capture);
+ receipt:=chaotic_internal.describe_duardin_capture(capture);
+ if capture.discarded_at is not null then
+  return receipt||'{"discarded":true}'::jsonb;
+ end if;
+ return receipt;
 end;
 $fn$;
 revoke all on function public.chaotic_preview_duardin_capture(uuid) from public,anon,authenticated,service_role;

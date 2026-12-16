@@ -1,8 +1,6 @@
 -- Staging only. Install after duardin-capture.sql.
 begin;
 
-alter table chaotic_internal.duardin_capture_receipts add column discarded_at timestamptz,
- add constraint duardin_discard_requires_claim check(discarded_at is null or claimed_at is not null);
 create index duardin_claimed_capture_owner on chaotic_internal.duardin_capture_receipts(owner_id)
  where claimed_at is not null;
 

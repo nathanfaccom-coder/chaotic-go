@@ -96,6 +96,8 @@ begin
  -- If the player later discards the card, replay still returns the receipt.
  if to_regprocedure('public.chaotic_discard_duardin(text)') is not null then
   perform public.chaotic_discard_duardin(receipt->'card'->>'id');
+  if public.chaotic_preview_duardin_capture(capture) is distinct from receipt||'{"discarded":true}'::jsonb
+  then raise exception 'Preview did not report the committed discard';end if;
  else
   update public.chaotic_game_nodes set data='[]' where user_id=owner and node_path='album';
  end if;

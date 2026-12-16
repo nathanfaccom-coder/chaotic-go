@@ -74,11 +74,13 @@ begin
  end;
  perform set_config('duardin_test.fail_album_save','off',true);
  if (select data from public.chaotic_game_nodes where user_id=owner and node_path='album') is distinct from stored
- then raise exception 'A failing discard removed the card';end if;
+  or public.chaotic_preview_duardin_capture(capture) is distinct from receipt
+ then raise exception 'A failing discard changed the album or the capture status';end if;
  unchanged:=public.chaotic_discard_duardin(card->>'id');
  if unchanged is distinct from snapshot
   or public.chaotic_discard_duardin(card->>'id') is distinct from snapshot
   or public.chaotic_claim_duardin_capture(capture) is distinct from receipt
+  or public.chaotic_preview_duardin_capture(capture) is distinct from receipt||'{"discarded":true}'::jsonb
  then raise exception 'Discard and claim replays did not preserve their committed outcome';end if;
  update public.chaotic_game_nodes set data=stored where user_id=owner and node_path='album' returning data into stored;
  if stored is distinct from snapshot then raise exception 'A stale copy restored a discarded Duardin: %',stored;end if;
