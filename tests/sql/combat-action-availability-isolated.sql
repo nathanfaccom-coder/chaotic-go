@@ -42,17 +42,17 @@ end $$;
 reset role;
 insert into public.chaotic_combat_declarations values ('00000000-0000-4000-8000-000000000010','00000000-0000-4000-8000-000000000001','creature',1);
 set local role authenticated;
-do $ declare r jsonb; begin
+do $$ declare r jsonb; begin
   r:=public.chaotic_my_combat_action_availability('00000000-0000-4000-8000-000000000010');
   if r->'can_declare_creature' is distinct from 'false'::jsonb or r->'can_declare_attack' is distinct from 'false'::jsonb then raise exception 'Second action in same turn allowed: %',r; end if;
-end $;
+end $$;
 reset role;
 update public.chaotic_match_turns set turn_no=3;
 set local role authenticated;
-do $ declare r jsonb; begin
+do $$ declare r jsonb; begin
   r:=public.chaotic_my_combat_action_availability('00000000-0000-4000-8000-000000000010');
   if r->'can_declare_creature' is distinct from 'false'::jsonb or r->'can_declare_attack' is distinct from 'true'::jsonb then raise exception 'Attack unavailable on subsequent turn: %',r; end if;
-end $;
+end $$;
 select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000002',true);
 do $$ declare r jsonb; begin
   r:=public.chaotic_my_combat_action_availability('00000000-0000-4000-8000-000000000010');
