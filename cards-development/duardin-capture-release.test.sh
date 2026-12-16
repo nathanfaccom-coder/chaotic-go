@@ -261,6 +261,7 @@ if [[ "$mode" == full ]]; then
   node "$fixture_dir/duardin-scanner-browser.test.mjs" "$container" "$work" claim-album
   node "$fixture_dir/duardin-scanner-browser.test.mjs" "$container" "$work" claim-stale
   node "$fixture_dir/duardin-scanner-browser.test.mjs" "$container" "$work" claim-discarded
+  node "$fixture_dir/duardin-scanner-browser.test.mjs" "$container" "$work" claim-discarded-stale
   browser_mode=journey-activated
 fi
 node "$fixture_dir/duardin-scanner-browser.test.mjs" "$container" "$work" "$browser_mode"

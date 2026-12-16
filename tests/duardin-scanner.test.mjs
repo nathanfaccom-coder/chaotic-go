@@ -6,7 +6,7 @@ import {runInNewContext} from 'node:vm';
 const source=readFileSync(new URL('../script.js',import.meta.url),'utf8');
 const block=(from,to)=>source.slice(source.indexOf(from),source.indexOf(to,source.indexOf(from)+from.length));
 const dnaSource=block('function gerarDNA(', 'window.abrirDetalheCarta');
-const albumSource=block('function cartasDoAlbum(', 'onValue(albumRef,');
+const albumSource=block('const duardinsDescartados', 'onValue(albumRef,');
 const buttons=block('document.getElementById("btn-acao-dir").onclick', 'window.cancelarExclusao');
 const discardSource=block('window.excluirCartaConfirmada =', 'function voltarAoRadar(');
 const scannerSource=block('function mostrarCenaScanner(', 'function criarMarcadorMonstro(');
@@ -19,7 +19,7 @@ const flush=()=>new Promise(resolve=>setImmediate(resolve));
 
 function fixture({enabled=true,status='active',beginDelay=0}={}){
  const nodes=new Map(),timers=new Map(),calls=[],messages=[],scans=[];
- let clock=0, timerId=0, failures=0, albumFailures=0, writes=0, id=0, album=[previous];
+ let clock=0, timerId=0, failures=0, albumFailures=0, unavailableStatus=false, writes=0, id=0, album=[previous];
  function element(){
   const children=[],classes=new Set();
   return {style:{},disabled:false,innerText:'',children,classes,
@@ -39,7 +39,10 @@ function fixture({enabled=true,status='active',beginDelay=0}={}){
     if(failures>0){failures--;return {error:{message:'Conexão indisponível'}};}
     return {data:scans.shift()};
    }
-   if(method==='chaotic_preview_duardin_capture')return {data:{card}};
+   if(method==='chaotic_preview_duardin_capture'){
+    if(unavailableStatus)return {error:{message:'Estado do resgate indisponível'}};
+    return {data:{card}};
+   }
    if(method==='chaotic_claim_duardin_capture'){
     album={legacy:previous,[card.id]:card};
     return {data:{card}};
@@ -68,7 +71,8 @@ function fixture({enabled=true,status='active',beginDelay=0}={}){
  };
  runInNewContext(dnaSource+albumSource+buttons+discardSource+scannerSource,context);
  return {window,document,calls,messages,scans,context,advance(ms){clock+=ms;for(const draw of timers.values())draw();},
-  get writes(){return writes;},failScan(){failures++;},failAlbum(){albumFailures++;}};
+  get writes(){return writes;},failScan(){failures++;},failAlbum(){albumFailures++;},
+  setStatusUnavailable(value){unavailableStatus=value;}};
 }
 
 test('Duardin requires the staging switch and a server-issued encounter',async()=>{
@@ -168,9 +172,17 @@ test('a reconnected player can recover and save the same receipt after an album 
  await flush();
  assert.equal(save.disabled,false);
  assert.deepEqual(f.window.inventario,[previous]);
+ f.setStatusUnavailable(true);
  save.onclick();
  await flush();
- assert.deepEqual(f.calls.at(-1),f.calls.at(-2));
+ assert.equal(save.disabled,false);
+ assert.deepEqual(f.window.inventario,[previous]);
+ f.setStatusUnavailable(false);
+ save.onclick();
+ await flush();
+ assert.deepEqual(f.calls.filter(call=>call.method==='chaotic_claim_duardin_capture'),
+  Array.from({length:3},()=>({method:'chaotic_claim_duardin_capture',args:{p_capture_id:encounter}})));
+ assert.deepEqual(f.calls.at(-1),{method:'chaotic_preview_duardin_capture',args:{p_capture_id:encounter}});
  assert.deepEqual([...f.window.inventario],[previous,card]);
  assert.equal(f.writes,0);
 });

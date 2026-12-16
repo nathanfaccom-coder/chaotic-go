@@ -105,8 +105,10 @@ onValue(perfilRef, (snapshot) => {
 
 // 2.2 Puxando Álbum (Inventário)
 const albumRef = ref(db, 'jogadores/' + uid + '/album');
+const duardinsDescartados = new Set();
 function cartasDoAlbum(dados) {
-    return (Array.isArray(dados) ? dados : Object.values(dados ?? {})).filter(item => item != null);
+    return (Array.isArray(dados) ? dados : Object.values(dados ?? {}))
+        .filter(item => item != null && !duardinsDescartados.has(item.id));
 }
 onValue(albumRef, (snapshot) => {
 
@@ -433,6 +435,7 @@ window.excluirCartaConfirmada = async function() {
         typeof carta.id === 'string' && carta.id.startsWith('duardin-')) {
         try {
             const album = await rpcCapturaDuardin('chaotic_discard_duardin', {p_instance_id: carta.id});
+            duardinsDescartados.add(carta.id);
             window.inventario = cartasDoAlbum(album);
             mostrarMensagemScanner("CARTA EXCLUÍDA!");
         } catch (error) {
@@ -511,18 +514,20 @@ async function confirmarResgateDuardin(id) {
         throw error;
     });
     const album = await get(albumRef).catch(() => null);
-    const cartas = album ? cartasDoAlbum(album.val()) : null;
-    const noAlbum = cartas?.some(carta => carta.id === recibo.card.id);
-    const situacao = cartas && !noAlbum
+    const situacao = album
         ? await rpcCapturaDuardin('chaotic_preview_duardin_capture', {p_capture_id: id}).catch(() => null)
         : null;
-    if (!noAlbum && situacao?.discarded !== true) {
+    const descartado = situacao?.discarded === true;
+    if (descartado) duardinsDescartados.add(recibo.card.id);
+    const cartas = album ? cartasDoAlbum(album.val()) : [];
+    if (!situacao || (!descartado && !cartas.some(carta => carta.id === recibo.card.id))) {
         mostrarMensagemScanner('Captura salva. Recarregue esta aba para atualizar o álbum.');
         return false;
     }
     window.inventario = cartas;
+    if (document.getElementById('tela-album').style.display === 'flex') renderizarListaAlbum();
     limparResgateDuardin(id);
-    mostrarMensagemScanner(noAlbum ? 'CARTA ARMAZENADA NO ÁLBUM!' : 'Duardin descartado do álbum.');
+    mostrarMensagemScanner(descartado ? 'Duardin descartado do álbum.' : 'CARTA ARMAZENADA NO ÁLBUM!');
     return true;
 }
 

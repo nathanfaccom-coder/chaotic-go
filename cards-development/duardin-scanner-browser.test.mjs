@@ -10,7 +10,7 @@ import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 
 const [container,database,mode,legacyRef]=process.argv.slice(2);
-assert.ok(!mode||['map','album','claim-reload','claim-intent','claim-account','claim-expiry','claim-session','claim-session-click','claim-album','claim-stale','claim-discarded','journey','journey-paused','journey-activated','legacy-activation','mixed-version'].includes(mode),'Unknown scanner fixture mode.');
+assert.ok(!mode||['map','album','claim-reload','claim-intent','claim-account','claim-expiry','claim-session','claim-session-click','claim-album','claim-stale','claim-discarded','claim-discarded-stale','journey','journey-paused','journey-activated','legacy-activation','mixed-version'].includes(mode),'Unknown scanner fixture mode.');
 const mixed=mode==='mixed-version';
 const claimAccount=mode==='claim-account';
 const claimExpiry=mode==='claim-expiry';
@@ -19,7 +19,8 @@ const claimSession=mode==='claim-session'||claimSessionClick;
 const claimIntent=mode==='claim-intent'||claimAccount||claimExpiry||claimSession;
 const claimReload=mode==='claim-reload';
 const claimStale=mode==='claim-stale';
-const claimDiscarded=mode==='claim-discarded';
+const claimDiscardedStale=mode==='claim-discarded-stale';
+const claimDiscarded=mode==='claim-discarded'||claimDiscardedStale;
 const claimAlbum=mode==='claim-album'||claimStale||claimDiscarded;
 const claimRecovery=claimReload||claimIntent||claimAlbum;
 if(mixed)assert.match(legacyRef||'',/^[0-9a-f]{40}$/,'Pass the deployed legacy client SHA.');
@@ -79,7 +80,11 @@ const allowed={
 };
 const adapter=`export const db={};export const ref=(_,path)=>path;
  export const onValue=(path,callback)=>{
-  if(path==='jogadores/'+window.ChaoticAuthUser.id+'/album')get(path).then(callback);
+  if(path==='jogadores/'+window.ChaoticAuthUser.id+'/album'){
+   const refresh=()=>get(path).then(callback);
+   if(${claimDiscardedStale})window.refreshFixtureAlbum=refresh;
+   refresh();
+  }
   return ()=>{};
  };
  function pathToDeck(path){
@@ -142,9 +147,11 @@ const testScript=actor=>`<pre id="test-result">pending</pre><script src="/cartas
   window.CHAOTIC_DUARDIN_CAPTURE_STAGING=true;
   window.ChaoticAuthUser=user;
  }
+ let claimAcknowledged=false;
  const rpc=async(method,args={})=>{
   const phase=sessionStorage.getItem('phase');
   const result=await (await fetch('/rpc'+location.search,{method:'POST',body:JSON.stringify({method,args,phase})})).json();
+  if(method==='chaotic_claim_duardin_capture'&&result.data)claimAcknowledged=true;
   if(fromMap&&method==='chaotic_begin_duardin_map_encounter'&&result.data){
    const started=sessionStorage.getItem('started');
    if(started&&started!==result.data.started_at)throw Error('Reload restarted the scan');
@@ -160,7 +167,8 @@ const testScript=actor=>`<pre id="test-result">pending</pre><script src="/cartas
    eq(key,value){filters[key]=value;return this;},
    async maybeSingle(){
     if(filters.user_id!==user.id||filters.node_path!=='album')throw Error('Unexpected album query');
-    const response=await fetch('/album?phase='+encodeURIComponent(sessionStorage.getItem('phase')||''));
+    const params=new URLSearchParams({phase:sessionStorage.getItem('phase')||'',claimAcknowledged});
+    const response=await fetch('/album?'+params);
     return response.ok?{data:{data:await response.json()},error:null}:{data:null,error:await response.json()};
    }
   };
@@ -215,7 +223,7 @@ const testScript=actor=>`<pre id="test-result">pending</pre><script src="/cartas
     return;
    }
   }
-  const {iniciarMinigame}=await import('/script.js?v=release-134');
+   const {iniciarMinigame,abrirAlbum}=await import('/script.js?v=release-134');
   const phase=sessionStorage.getItem('phase');
   if(${actor===secondAccount}){
    if(phase!=='claim-pending'||window.ChaoticAuthUser.id!==user.id)throw Error('Account change did not keep the same tab and authenticate the second user');
@@ -254,8 +262,17 @@ const testScript=actor=>`<pre id="test-result">pending</pre><script src="/cartas
   }
   if(phase==='claim-pending'||phase==='claim-retry'||phase==='claim-authenticated'){
    if(${claimDiscarded}){
-    await until(()=>get('mensagem-global')?.innerText===${JSON.stringify(discardNotice)});
+    const mensagem=()=>get('mensagem-global')?.innerText;
+    await until(()=>mensagem()===${JSON.stringify(discardNotice)}||mensagem()?.includes('CARTA ARMAZENADA NO ÁLBUM'));
+    if(mensagem()!==${JSON.stringify(discardNotice)})throw Error('Claim replay confirmed a discarded Duardin from a stale album');
     if(window.inventario.some(card=>card.nome==='Duardin'))throw Error('Claim replay restored a discarded Duardin');
+    if(${claimDiscardedStale}){
+     abrirAlbum();
+     await window.refreshFixtureAlbum();
+     const nomes=[...get('lista-cartas').querySelectorAll('strong')].map(el=>el.textContent);
+     if(!nomes.includes('Johnes')||nomes.includes('Duardin')||window.inventario.some(card=>card.nome==='Duardin'))
+      throw Error('A later album notification restored a discarded Duardin');
+    }
    }else{
     await until(()=>get('mensagem-global')?.innerText.includes('CARTA ARMAZENADA NO ÁLBUM'));
     await verifyAlbumAndDecks();
@@ -354,7 +371,7 @@ const read=path=>readFileSync(new URL('../'+path,import.meta.url),'utf8');
 const html=read('scanner.html').replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,'');
 const login=claimSession?read('login-completo.html').replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,'')
  .replace('</body>',`<script>${sessionAdapter}</script><script src="/auth-client.js"></script><script src="/login-auth.js"></script></body>`):null;
-const dom=read('script.js')+'\nexport {iniciarMinigame};';
+const dom=read('script.js')+'\nexport {iniciarMinigame,abrirAlbum};';
 const rpcCalls=[];
 const claimAttempts=[];
 const claimReceipts=[];
@@ -449,6 +466,7 @@ function arenaPage(base,actor,room,legacy=false){
  </script>`;
 }
 let albumFailure;
+let discardedAlbumReads=0;
 const discardChecks=[];
 const server=createServer(async(req,res)=>{
  const {pathname:path,searchParams}=new URL(req.url,'http://127.0.0.1');
@@ -547,6 +565,11 @@ const server=createServer(async(req,res)=>{
   }
   if(path==='/album'){
    res.setHeader('Content-Type','application/json');
+   if(claimDiscardedStale&&searchParams.get('phase')==='claim-pending'&&searchParams.get('claimAcknowledged')==='true'){
+    assert.deepEqual(captureProgress().album,baseline);
+    discardedAlbumReads++;
+    return res.end(JSON.stringify(albumFailure.album));
+   }
    if(claimAlbum&&searchParams.get('phase')==='won'&&claimReceipts.length===1&&!albumFailure){
     albumFailure=captureProgress();
     if(claimStale||claimDiscarded)return res.end(JSON.stringify(baseline));
@@ -893,11 +916,13 @@ try {
   const album=JSON.parse(pg(`select data from public.chaotic_game_nodes where user_id='${owner}' and node_path='album'`));
   assert.deepEqual(album,claimDiscarded?baseline:[...baseline,committed.card]);
   if(claimDiscarded){
+   if(claimDiscardedStale)assert.ok(discardedAlbumReads>=2);
    assert.deepEqual(discardChecks,[{phase:'won',discarded:false},{phase:'claim-pending',discarded:true}]);
    assert.equal(pg(`select count(*) from chaotic_internal.duardin_capture_receipts where capture_id='${encounter}' and discarded_at is not null`),'1');
    assert.equal(pg(`select count(*) from public.chaotic_game_nodes where user_id='${owner}' and node_path like 'decks/%'`),'0');
   }else{
-   if(claimStale)assert.deepEqual(discardChecks,[{phase:'won',discarded:false}]);
+   if(claimStale)assert.deepEqual(discardChecks,[{phase:'won',discarded:false},{phase:'claim-pending',discarded:false}]);
+   else if(claimAlbum)assert.deepEqual(discardChecks,[{phase:'claim-pending',discarded:false}]);
    for(const mode of ['1x1','3x3']){
     const deck=JSON.parse(pg(`select data from public.chaotic_game_nodes
      where user_id='${owner}' and node_path in ('decks/${mode}_1','decks/${mode}_slot_1')`));
@@ -907,6 +932,7 @@ try {
   if(claimSessionClick)console.log('PASS: HTTP 401 on Guardar gave a Portuguese recovery message. Signing in again in the same tab recovered one claim with the original DNA and both deck references.');
   else if(claimSession)console.log('PASS: the expired session received HTTP 401 and the scanner redirected to login. Reauthentication in the same tab recovered one claim with the original DNA and both deck references.');
   else if(claimAccount)console.log('PASS: the second account saw its own album and sent no claim. Switching back in the same tab recovered the owner DNA and both deck references.');
+  else if(claimDiscardedStale)console.log('PASS: the discard remained visible through stale album reads and notifications, with no claim after the next reload.');
   else if(claimDiscarded)console.log('PASS: a discard in a separate session ended recovery. The same receipt was replayed and the next reload sent no claim.');
   else if(claimStale)console.log('PASS: Guardar kept the claim pending after HTTP 200 returned a stale album. Reload recovered one card and the next reload sent no claim.');
   else if(claimAlbum)console.log('PASS: Guardar was committed before the album read failed. Reload recovered the same receipt and one album card, and the next reload sent no claim.');

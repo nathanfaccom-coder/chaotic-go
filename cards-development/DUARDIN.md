@@ -721,3 +721,11 @@ A proteção contra veneno zera apenas o dano daquele evento; não cura nem reti
 - Passaram 753 testes em 115 processos no Node 24.22.3 na projeção local com `main` em `57a84b488d8b67144aa922d6e91644ec8a5b7734`. As 46 migrações renderizaram o mesmo pacote na branch e na projeção, com SHA-256 `990074e28eee3ca9d39a8d553b634f4c5d3438584f6d34b919503c8cc5c6adb1`.
 - A suíte integral saiu com código zero no PostgreSQL 17.11 isolado. Passaram as corridas de instalação, captura, pausa e reflexão, as partidas 1x1 e 3x3 com a mesma captura e a restauração do backup pré-migração. A restauração conferiu esquema, permissões e histórico sintético. O Chromium também passou pela atualização e pelo retorno da PWA entre 0.1.133 e a candidata 0.1.134.
 - Próxima ação. Simular a resposta desatualizada que ainda lista um exemplar já descartado e verificar o que a aba exibe. Direitos do perfil continuam pendentes de autorização expressa por escrito para incorporar o PNG oficial de Maxxor.
+
+## Álbum antigo exibindo um exemplar descartado
+
+- No Chromium, o teste `claim-discarded-stale` registrou o descarte em outra sessão e entregou à aba o álbum anterior por HTTP 200. A versão anterior exibiu “CARTA ARMAZENADA NO ÁLBUM!” ao retomar o resgate.
+- `script.js` verifica a situação do recibo depois de ler o álbum, inclusive quando o exemplar aparece. Uma situação indisponível mantém a tentativa pendente. A aba comunica o descarte confirmado pelo servidor e ignora o exemplar nas leituras posteriores da mesma sessão. O recibo do resgate continua estável.
+- Passaram no Chromium a resposta antiga, a notificação atrasada, a ausência de novo resgate na recarga final e os quatro casos anteriores de confirmação e descarte. O teste unitário verifica a retomada quando a consulta de situação falha. Passaram 753 testes JavaScript na projeção com `main` em `57a84b488d8b67144aa922d6e91644ec8a5b7734`.
+- A base PostgreSQL 17.11 isolada passou nas 67 verificações de prontidão e nos 26 cenários do ataque 105. A RPC original tinha fingerprint `6edf1778104ce00d6d9804d38f8f8e5a`. O pacote das 46 migrações manteve o SHA-256 `990074e28eee3ca9d39a8d553b634f4c5d3438584f6d34b919503c8cc5c6adb1`.
+- Próxima ação. Registrar o resultado integral da homologação e da recuperação. A incorporação do PNG oficial do perfil continua condicionada à autorização expressa por escrito.
