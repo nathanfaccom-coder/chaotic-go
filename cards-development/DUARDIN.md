@@ -684,3 +684,15 @@ A proteção contra veneno zera apenas o dano daquele evento; não cura nem reti
 - Passaram os 753 testes JavaScript no Node 24.22.3, em 115 processos separados na projeção local com `main` em `57a84b488d8b67144aa922d6e91644ec8a5b7734`. O Chromium também passou pela atualização e pelo retorno da PWA.
 - Próxima ação. Simular no Chromium uma falha ao ler o álbum depois que o PostgreSQL já registrou o resgate. Recarregar a aba e verificar o mesmo recibo, o aviso de confirmação e um único exemplar no álbum.
 - Direitos do perfil. O PNG oficial de Maxxor aguarda autorização escrita para incorporação. A migração de produção e a publicação continuam pendentes.
+
+## Leitura do álbum indisponível após Guardar
+
+- O modo `claim-album` em `duardin-scanner-browser.test.mjs` devolve HTTP 503 pela leitura real da ponte do álbum, logo após o PostgreSQL 17.11 descartável registrar o resgate. Antes da correção, Guardar mostrava apenas “Álbum indisponível”, embora o recibo e um exemplar já estivessem gravados.
+- `script.js` avisa que a captura foi salva e mantém a confirmação pendente na mesma aba. No Chromium, a primeira recarga recuperou o mesmo recibo, o DNA e a referência nos decks 1x1 e 3x3. A recarga após a confirmação consultou o mapa, encontrou o álbum com um único exemplar e dispensou uma nova chamada de resgate.
+- Passaram também a perda consecutiva de respostas, o HTTP 401 ao pressionar Guardar e o descarte explícito no Chromium. Os testes SQL da captura, do álbum, do scanner, do radar e da pausa passaram no banco descartável. O roteiro `duardin-capture-release.test.sh` inclui o novo caso na suíte completa.
+- Passaram os 11 cenários de combate local com IA, incluindo Proteção, reação ao reflexo, recusa, Bomba e veneno.
+- Passaram 753 testes em 115 processos no Node 24.22.3 na projeção local com `main` em `57a84b488d8b67144aa922d6e91644ec8a5b7734`. Nessa cópia foram preservadas as resoluções já registradas dos dois conflitos. O ensaio da PWA passou na repetição isolada após uma espera expirada pelo service worker. O pacote de 46 migrações preservou o SHA-256 `20a56241ec438fe04c6afa8ff8ce945f1afee7a5c3dccc26dafdbde096c408c0`.
+- Na branch sem a projeção, `official-provenance-v01131.test.mjs` reproduziu as mesmas três falhas de recompensas oficiais observadas na revisão-base `7b535fe3d8e4e883ca0e5b178520a61931fbd02d`. O arquivo passou na projeção com `main`.
+- A base nativa local anterior se perdeu com a troca de ambiente. Esta repetição montou as tabelas e RPCs de captura usando o SQL da branch. Ainda falta repetir a suíte integral desta revisão sobre a base do combate nativo e comprovar a restauração nessa base.
+- Próxima ação. Reconstruir a base nativa isolada e conferir as 67 verificações de prontidão. Na próxima regressão de Guardar, simular HTTP 200 com álbum desatualizado e verificar a atualização na recarga e a preservação do descarte explícito.
+- Direitos do perfil. O PNG oficial de Maxxor aguarda autorização escrita para incorporação. A migração de produção e a publicação continuam pendentes.

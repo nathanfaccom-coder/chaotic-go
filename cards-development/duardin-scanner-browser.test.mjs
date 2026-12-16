@@ -10,7 +10,7 @@ import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 
 const [container,database,mode,legacyRef]=process.argv.slice(2);
-assert.ok(!mode||['map','album','claim-reload','claim-intent','claim-account','claim-expiry','claim-session','claim-session-click','journey','journey-paused','journey-activated','legacy-activation','mixed-version'].includes(mode),'Unknown scanner fixture mode.');
+assert.ok(!mode||['map','album','claim-reload','claim-intent','claim-account','claim-expiry','claim-session','claim-session-click','claim-album','journey','journey-paused','journey-activated','legacy-activation','mixed-version'].includes(mode),'Unknown scanner fixture mode.');
 const mixed=mode==='mixed-version';
 const claimAccount=mode==='claim-account';
 const claimExpiry=mode==='claim-expiry';
@@ -18,7 +18,8 @@ const claimSessionClick=mode==='claim-session-click';
 const claimSession=mode==='claim-session'||claimSessionClick;
 const claimIntent=mode==='claim-intent'||claimAccount||claimExpiry||claimSession;
 const claimReload=mode==='claim-reload';
-const claimRecovery=claimReload||claimIntent;
+const claimAlbum=mode==='claim-album';
+const claimRecovery=claimReload||claimIntent||claimAlbum;
 if(mixed)assert.match(legacyRef||'',/^[0-9a-f]{40}$/,'Pass the deployed legacy client SHA.');
 const legacyLobby=mixed?execFileSync('git',['show',legacyRef+':chaotic-lobby.js'],{cwd:new URL('..',import.meta.url),encoding:'utf8'}):null;
 const legacyActivation=mode==='legacy-activation';
@@ -41,6 +42,7 @@ if(mixed)assert.equal(explicit1x1,true);
 const owner=randomUUID(),encounter=randomUUID();
 const fixtureLogin={email:'duardin@example.test',password:'duardin-fixture'};
 const sessionWarning='Sua sessão expirou. Recarregue esta aba e entre novamente para concluir a captura.';
+const albumWarning='Captura salva. Recarregue esta aba para atualizar o álbum.';
 const secondAccount=claimAccount?randomUUID():null;
 const secondAlbum=[{id:'second-legacy',nome:'Johnes'}];
 const rooms={protect:{id:randomUUID(),host:randomUUID()},reflect:{id:randomUUID(),host:randomUUID()},
@@ -90,6 +92,10 @@ const adapter=`export const db={};export const ref=(_,path)=>path;
  export const remove=set;export const installDbCompat=()=>{};export const migratePreviousTest=async()=>{};
  export const update=path=>{if(!path.endsWith('/posicao'))throw Error('Unexpected update '+path);};
  export async function get(path){
+  if(${claimAlbum}&&path==='jogadores/'+window.ChaoticAuthUser.id+'/album'){
+   const bridge=await import('/fixture-real-game-bridge.js');
+   return bridge.get(bridge.ref(bridge.db,path));
+  }
   const data=await (await fetch(pathToDeck(path)||'/album'+location.search)).json();
   return {val:()=>data,exists:()=>data!=null};
  }`;
@@ -143,7 +149,20 @@ const testScript=actor=>`<pre id="test-result">pending</pre><script src="/cartas
   }
   return result;
  };
- ${claimSession?'window.fixtureRpc=rpc;'+sessionAdapter:'window.ChaoticAuth={requireUser:async()=>user,getClient:()=>({rpc})};'}
+ function from(table){
+  if(table!=='chaotic_game_nodes')throw Error('Unexpected table '+table);
+  const filters={};
+  return {
+   select(){return this;},
+   eq(key,value){filters[key]=value;return this;},
+   async maybeSingle(){
+    if(filters.user_id!==user.id||filters.node_path!=='album')throw Error('Unexpected album query');
+    const response=await fetch('/album?phase='+encodeURIComponent(sessionStorage.getItem('phase')||''));
+    return response.ok?{data:{data:await response.json()},error:null}:{data:null,error:await response.json()};
+   }
+  };
+ }
+ ${claimSession?'window.fixtureRpc=rpc;'+sessionAdapter:'window.ChaoticAuth={requireUser:async()=>user,getClient:()=>({rpc,from})};'}
  ${fromMap?mapAdapter:''}
  window.Audio=class {paused=true;play(){return Promise.resolve();}pause(){}};
  window.addEventListener('error',e=>document.getElementById('test-result').textContent='FAIL '+e.message);
@@ -233,7 +252,7 @@ const testScript=actor=>`<pre id="test-result">pending</pre><script src="/cartas
   if(phase==='claim-pending'||phase==='claim-retry'||phase==='claim-authenticated'){
    await until(()=>get('mensagem-global')?.innerText.includes('CARTA ARMAZENADA NO ÁLBUM'));
    await verifyAlbumAndDecks();
-   if(${claimReload}){
+   if(${claimReload||claimAlbum}){
     sessionStorage.setItem('phase','claim-confirmed');
     location.reload();
     return;
@@ -294,6 +313,8 @@ const testScript=actor=>`<pre id="test-result">pending</pre><script src="/cartas
   get('btn-acao-dir').click(); get('btn-acao-dir').click();
   if(${claimRecovery}){
    await until(()=>!get('btn-acao-dir').disabled);
+   if(${claimAlbum}&&get('mensagem-global')?.innerText!==${JSON.stringify(albumWarning)})
+    throw Error('Guardar did not distinguish success in PostgreSQL from an unavailable album: '+get('mensagem-global')?.innerText);
    if(get('tela-detalhe-carta').style.display!=='flex'||get('mensagem-global')?.innerText.includes('CARTA ARMAZENADA'))
     throw Error('Lost response was reported as success before reload');
    if(${claimSessionClick}&&get('mensagem-global')?.innerText!==${JSON.stringify(sessionWarning)})
@@ -417,6 +438,7 @@ function arenaPage(base,actor,room,legacy=false){
  window.abrirSalaPrivadaDrome();
  </script>`;
 }
+let albumFailure;
 const server=createServer(async(req,res)=>{
  const {pathname:path,searchParams}=new URL(req.url,'http://127.0.0.1');
  const actor=claimAccount&&searchParams.get('account')==='second'?secondAccount:owner;
@@ -508,8 +530,18 @@ const server=createServer(async(req,res)=>{
   if(['/script.js','/supabase-game-bridge.js','/cartas.js'].includes(path)){
    res.setHeader('Content-Type','text/javascript; charset=utf-8');return res.end(path==='/script.js'?dom:path==='/supabase-game-bridge.js'?adapter:read('cartas.js'));
   }
+  if(path==='/fixture-real-game-bridge.js'&&claimAlbum){
+   res.setHeader('Content-Type','text/javascript; charset=utf-8');
+   return res.end(read('supabase-game-bridge.js'));
+  }
   if(path==='/album'){
-   res.setHeader('Content-Type','application/json');return res.end(pg(`${signed(actor)} select data from public.chaotic_game_nodes where user_id='${actor}' and node_path='album';`));
+   res.setHeader('Content-Type','application/json');
+   if(claimAlbum&&searchParams.get('phase')==='won'&&claimReceipts.length===1&&!albumFailure){
+    albumFailure=captureProgress();
+    res.writeHead(503);
+    return res.end(JSON.stringify({message:'Álbum indisponível'}));
+   }
+   return res.end(pg(`${signed(actor)} select data from public.chaotic_game_nodes where user_id='${actor}' and node_path='album';`));
   }
   if(path==='/rpc'&&req.method==='POST'){
    const {method,args,phase}=await readBody(req); if(!Object.hasOwn(allowed,method))throw Error('Unknown RPC');
@@ -828,7 +860,10 @@ try {
    assert.deepEqual(interruptedClaim,{capture_id:encounter,claimed_at:null,album:baseline});
    assert.equal(claimReceipts.length,1);
   }else{
-   assert.equal(claimReceipts.length,3);
+    assert.equal(claimReceipts.length,claimAlbum?2:3);
+    if(claimAlbum)assert.deepEqual(albumFailure,{
+     capture_id:encounter,claimed_at:committed.claimed_at,album:[...baseline,committed.card]
+    });
    for(const receipt of repeated)assert.deepEqual(receipt,committed);
   }
   assert.equal(committed.capture_id,encounter);
@@ -845,6 +880,7 @@ try {
   if(claimSessionClick)console.log('PASS: HTTP 401 on Guardar gave a Portuguese recovery message. Signing in again in the same tab recovered one claim with the original DNA and both deck references.');
   else if(claimSession)console.log('PASS: the expired session received HTTP 401 and the scanner redirected to login. Reauthentication in the same tab recovered one claim with the original DNA and both deck references.');
   else if(claimAccount)console.log('PASS: the second account saw its own album and sent no claim. Switching back in the same tab recovered the owner DNA and both deck references.');
+   else if(claimAlbum)console.log('PASS: Guardar was committed before the album read failed. Reload recovered the same receipt and one album card, and the next reload sent no claim.');
   else if(claimIntent)console.log('PASS: preview and reload left the capture unclaimed. Guardar interrupted before SQL resumed after reload with one claim, the same DNA and both deck references.');
   else console.log('PASS: two lost claim responses recovered the same receipt and DNA. Reload after confirmation sent no claim and preserved both deck references.');
  }

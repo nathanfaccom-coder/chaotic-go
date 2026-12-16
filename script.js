@@ -510,12 +510,17 @@ async function confirmarResgateDuardin(id) {
         if (error.code === erroCapturaDuardinExpirada) limparResgateDuardin(id);
         throw error;
     });
-    const dados = (await get(albumRef)).val();
-    window.inventario = cartasDoAlbum(dados);
+    const album = await get(albumRef).catch(() => null);
+    if (!album) {
+        mostrarMensagemScanner('Captura salva. Recarregue esta aba para atualizar o álbum.');
+        return false;
+    }
+    window.inventario = cartasDoAlbum(album.val());
     limparResgateDuardin(id);
     if (window.inventario.some(carta => carta.id === recibo.card.id)) {
         mostrarMensagemScanner('CARTA ARMAZENADA NO ÁLBUM!');
     }
+    return true;
 }
 
 function mostrarErroResgateDuardin(error, prefixo = '') {
@@ -667,8 +672,8 @@ async function guardarDuardin() {
         } catch {
             // Guardar continua disponível quando o navegador não oferece armazenamento de sessão.
         }
-        await confirmarResgateDuardin(captura.id);
-        if (capturaDuardin !== captura) return;
+        const confirmado = await confirmarResgateDuardin(captura.id);
+        if (!confirmado || capturaDuardin !== captura) return;
         capturaDuardin = null;
         voltarAoRadar();
     } catch (error) {
