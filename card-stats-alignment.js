@@ -34,8 +34,12 @@
       const br = parseFloat(computed.borderRightWidth) || 0;
       const bt = parseFloat(computed.borderTopWidth) || 0;
       const bb = parseFloat(computed.borderBottomWidth) || 0;
-      const innerW = img.width / sx - bl - br;
-      const innerH = img.height / sy - bt - bb;
+      const pl = parseFloat(computed.paddingLeft) || 0;
+      const pr = parseFloat(computed.paddingRight) || 0;
+      const pt = parseFloat(computed.paddingTop) || 0;
+      const pb = parseFloat(computed.paddingBottom) || 0;
+      const innerW = img.width / sx - bl - br - pl - pr;
+      const innerH = img.height / sy - bt - bb - pt - pb;
       if (innerW <= 0 || innerH <= 0) {
         layer.style.visibility = 'hidden';
         return;
@@ -59,7 +63,8 @@
       // keywords (e.g. "top left"). Lengths are offsets, not fractions.
       const position = computed.objectPosition.trim().split(/\s+/);
       const vertical = v => v === 'top' || v === 'bottom';
-      if (vertical(position[0]) && !vertical(position[1])) position.reverse();
+      if (position.length === 1 && vertical(position[0])) position.unshift('center');
+      else if (vertical(position[0]) && !vertical(position[1])) position.reverse();
       function displacement(value, remaining) {
         if (value === 'left' || value === 'top') return 0;
         if (value === 'right' || value === 'bottom') return remaining;
@@ -67,13 +72,13 @@
         if (/%$/.test(value)) return remaining * parseFloat(value) / 100;
         // CSS permits unitless zero and fractional lengths such as .5px.
         // Treat them as absolute offsets rather than silently centering.
-        if (value === '0' || /^[-+]?(?:\\d+\\.?\\d*|\\.\\d+)px$/.test(value)) return parseFloat(value);
+        if (value === '0' || /^[-+]?(?:\d+\.?\d*|\.\d+)px$/.test(value)) return parseFloat(value);
         return remaining / 2;
       }
       const dx = displacement(position[0] || '50%', innerW - paintedW);
       const dy = displacement(position[1] || '50%', innerH - paintedH);
-      const x = (img.left - box.left) / sx - borderX + bl + dx;
-      const y = (img.top - box.top) / sy - borderY + bt + dy;
+      const x = (img.left - box.left) / sx - borderX + bl + pl + dx;
+      const y = (img.top - box.top) / sy - borderY + bt + pt + dy;
       layer.style.left = x + 'px';
       layer.style.top = y + 'px';
       layer.style.width = paintedW + 'px';

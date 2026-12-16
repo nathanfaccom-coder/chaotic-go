@@ -115,11 +115,17 @@ test("stability v0.1.132: authenticated JS and all core loaders refresh together
    "cartas.js","efeitos.js","supabase-config.js",
    "auth-client.js","full-game-bootstrap.js"
   ])assert.ok(page.includes(script+"?v=release-133"),script);
-  assert.ok(page.includes("entrada-drome.js?v=deck-guard-143"),"entrada-drome.js");
   assert.ok(page.includes('id="btn-alert-logout" type="button" hidden>Tentar conexão novamente'));
-  // The legacy scanner has its own card-geometry cache token.
-  const cssVersion=page===scanner?"card-scale-147":"release-133";
-  assert.ok(page.includes("style.css?v="+cssVersion),cssVersion);
+  // These assets use independent cache keys in both authenticated scanners.
+  for(const [asset,rev] of [
+   ["entrada-drome.js","deck-guard-143"],
+   ["style.css","card-scale-147"],
+   ["card-stats-alignment.js","ce11c3b"]
+  ]){
+   const activeTags=[...page.matchAll(/<(?:script|link)\b[^>]*\s(?:src|href)=["']([^"']+)["']/gi)]
+    .map(tag=>tag[1]).filter(url=>url.split("?")[0].replace(/^\.\//,"")===asset);
+   assert.deepEqual(activeTags,[asset+"?v="+rev],asset+" must load exactly once");
+  }
  }
  for(const module of [
   "legacy-import.js","player-backup.js","supabase-game-bridge.js",

@@ -66,7 +66,8 @@ test("v0.1.130: malformed official receipts fail closed, with no partial page or
 test("v0.1.130: empty reward ledger never invents XP or coins",async()=>{
  const h=createHarness([]);
  await h.refresh();
- assert.match(h.ids.get("lobby-rewards-summary").textContent,/Somente os últimos 0 lançamentos: 0 XP e 0 moedas/);
+ assert.equal(h.ids.get("lobby-rewards-summary").textContent,"Somente os últimos 0 lançamentos: 0 XP e 0 moedas. Limite: 20 lançamentos.");
+ assert.equal(h.ids.get("lobby-rewards-list").children.length,0);
  assert.doesNotMatch(h.ids.get("lobby-rewards-summary").textContent,/Total oficial/);
  assert.match(h.ids.get("lobby-rewards-status").textContent,/Treinos 3×3 não geram XP/);
 });

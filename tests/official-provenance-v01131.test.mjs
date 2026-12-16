@@ -36,7 +36,7 @@ function fixture({receipts=[],totals=null,totalsError=null,defer=false}={}){
     insert(){writes++;throw Error("Unexpected mutation");}
    };
   },
-  rpc(name){if(name==="chaotic_my_official_career_by_mode")return Promise.resolve({data:null,error:{message:"not configured"}});
+  rpc(name){if(name==="chaotic_my_official_career_by_mode")return Promise.resolve({data:null,error:{message:"not mocked"}});
    assert.equal(name,"chaotic_my_official_reward_totals");rpcs++;
    return defer?held.promise:Promise.resolve({data:[totals],error:totalsError});
   }
