@@ -117,7 +117,9 @@ test("stability v0.1.132: authenticated JS and all core loaders refresh together
   ])assert.ok(page.includes(script+"?v=release-133"),script);
   assert.ok(page.includes("entrada-drome.js?v=deck-guard-143"),"entrada-drome.js");
   assert.ok(page.includes('id="btn-alert-logout" type="button" hidden>Tentar conexão novamente'));
-  assert.ok(page.includes("style.css?v=release-133"));
+  // The legacy scanner has its own card-geometry cache token.
+  const cssVersion=page===scanner?"card-scale-147":"release-133";
+  assert.ok(page.includes("style.css?v="+cssVersion),cssVersion);
  }
  for(const module of [
   "legacy-import.js","player-backup.js","supabase-game-bridge.js",
