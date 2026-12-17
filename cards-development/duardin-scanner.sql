@@ -38,9 +38,11 @@ begin
  if not chaotic_internal.lock_duardin_capture_admission()
  then raise exception 'Captura de Duardin temporariamente suspensa';end if;
  insert into chaotic_internal.duardin_scanner_encounters(encounter_id,owner_id,available_until)
- select p_encounter_id,p_owner_id,p_available_until where p_available_until>statement_timestamp()
+ select p_encounter_id,p_owner_id,p_available_until where p_available_until>clock_timestamp()
  on conflict(encounter_id) do nothing;
- if not exists(select 1 from chaotic_internal.duardin_scanner_encounters e where e.encounter_id=p_encounter_id
+ -- A concurrent insert can delay a new grant past its deadline. An identical existing grant is a replay.
+ if (found and p_available_until<=clock_timestamp())
+  or not exists(select 1 from chaotic_internal.duardin_scanner_encounters e where e.encounter_id=p_encounter_id
    and e.owner_id=p_owner_id and e.available_until=p_available_until)
  then raise exception 'Encontro expirado ou já registrado com dados diferentes';end if;
  return p_encounter_id;

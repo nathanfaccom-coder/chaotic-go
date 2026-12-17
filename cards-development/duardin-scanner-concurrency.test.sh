@@ -82,8 +82,33 @@ echo 'PASS: concurrent fourth hits returned one winning receipt and issued one u
 
 if [[ -n "$mode" ]]; then
   marker=$("${pg[@]}" -c 'select gen_random_uuid()')
+  expect_expired_grant(){
+    local lock_marker=$1 transaction_end=$2
+    "${pg[@]}" -c "set application_name='$first'; begin;
+      $lock_marker select pg_sleep(5); $transaction_end;" >"$receipts/first" &
+    first_pid=$!
+    wait_for_session "$first" "wait_event='PgSleep'"
+    "${pg[@]}" -c "set application_name='$second'; set role service_role;
+      select public.chaotic_allow_duardin_map_encounter('$marker','$owner',statement_timestamp()+interval '2 seconds',0,0);" \
+      >"$receipts/second" 2>&1 &
+    second_pid=$!
+    wait_for_second_to_block
+    wait "$first_pid"
+    if wait "$second_pid"; then
+      echo 'The radar reported success for a grant that expired while waiting for a lock.' >&2
+      exit 1
+    fi
+    first_pid=
+    second_pid=
+    rg -q 'Encontro expirado ou já registrado com dados diferentes' "$receipts/second"
+    test "$("${pg[@]}" -c "select not exists(select 1 from chaotic_internal.duardin_scanner_encounters where encounter_id='$marker')")" = t
+  }
+  expect_expired_grant 'select enabled from chaotic_internal.duardin_capture_control where singleton for update;' commit
+  expect_expired_grant "insert into chaotic_internal.duardin_scanner_encounters(encounter_id,owner_id,available_until)
+    values('$marker','$owner',now()+interval '1 hour');" rollback
   "${pg[@]}" -c "set role service_role;
     select public.chaotic_allow_duardin_map_encounter('$marker','$owner',now()+interval '1 hour',0,0);" >/dev/null
+  echo 'PASS: grants that expired behind either lock left no marker and allowed a fresh grant with the same ID.'
   attempt="select public.chaotic_begin_duardin_map_encounter('$marker',0,0)-'server_time';"
 fi
 if [[ "$mode" == map ]]; then
