@@ -218,6 +218,19 @@ if [[ "$mode" == full ]]; then
     pg "$failed" -c "drop function $signature"
   done
   echo 'PASS: readiness detected isolated capture, radar and combat functions and the package rolled back.'
+  for column in public.chaotic_preview_3x3_training_damage_events.duardin_prevented_damage \
+    public.chaotic_preview_3x3_training_outcomes.evidence_contact_turn; do
+    relation=${column%.*}
+    column_name=${column##*.}
+    pg "$failed" -c "alter table $relation add column $column_name integer"
+    readiness=$(release_readiness "$failed")
+    test "$(cut -d '|' -f 3 <<<"$readiness")" = 1
+    rg -Fq "\"object\": \"$column\"" <<<"$readiness"
+    rg -q '"observed": "present"' <<<"$readiness"
+    expect_rollback "column \"$column_name\" of relation \"${relation##*.}\" already exists"
+    pg "$failed" -c "alter table $relation drop column $column_name"
+  done
+  echo 'PASS: readiness detected Duardin columns left on native tables and the package rolled back.'
   pg "$failed" -c 'alter publication supabase_realtime rename to duardin_test_native_realtime'
   readiness=$(release_readiness "$failed")
   test "$(cut -d '|' -f 3 <<<"$readiness")" = 1

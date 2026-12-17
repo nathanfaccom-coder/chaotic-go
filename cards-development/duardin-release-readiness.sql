@@ -35,6 +35,7 @@ with native_functions(signature, expected) as (
  values ('auth.users'), ('public.chaotic_game_nodes'), ('public.chaotic_preview_card_reference'),
  ('public.chaotic_preview_mugic_token_catalog'), ('public.chaotic_preview_loadouts'),
  ('public.chaotic_preview_3x3_hp_wallets'), ('public.chaotic_preview_3x3_training_outcomes'),
+ ('public.chaotic_preview_3x3_training_damage_events'), ('public.chaotic_preview_3x3_borrowed_105_base_events'),
  ('public.chaotic_preview_3x3_contact_intents'), ('public.chaotic_preview_burst_order_plans'),
  ('public.chaotic_match_turns')
 ), native_entry_points(signature) as (
@@ -217,6 +218,17 @@ with native_functions(signature, expected) as (
   ('public.chaotic_spend_preview_3x3_viper(uuid,integer)'),
   ('public.chaotic_target_preview_3x3_bomb_205(uuid,integer,uuid,integer)'),
   ('public.chaotic_target_preview_3x3_bomb_205(uuid,integer,uuid,integer,integer)')
+), installation_columns(table_name, column_name) as (
+ -- Columns added to native tables. New tables are checked in installation_markers.
+ values
+  ('public.chaotic_preview_3x3_borrowed_105_base_events', 'duardin_prevented_damage'),
+  ('public.chaotic_preview_3x3_hp_wallets', 'bomb_205_revealed_turn'),
+  ('public.chaotic_preview_3x3_training_damage_events', 'duardin_prevented_damage'),
+  ('public.chaotic_preview_3x3_training_outcomes', 'bomb_205_blast_no'),
+  ('public.chaotic_preview_3x3_training_outcomes', 'bomb_205_source_turn'),
+  ('public.chaotic_preview_3x3_training_outcomes', 'duardin_reflection'),
+  ('public.chaotic_preview_3x3_training_outcomes', 'evidence_contact_turn'),
+  ('public.chaotic_preview_3x3_training_outcomes', 'viper_source_turn')
 ), preparation as (
  select pg_get_functiondef(to_regprocedure('public.chaotic_prepare_preview_3x3_allies(uuid,integer,integer)')) as definition,
   $anchor$  card_name:=one_card->>'nome';$anchor$ as anchor
@@ -247,6 +259,11 @@ with native_functions(signature, expected) as (
  union all
  select signature, 'absent', case when to_regprocedure(signature) is null then 'absent' else 'present' end
  from installation_functions
+ union all
+ select table_name||'.'||column_name, 'absent', case when a.attnum is null then 'absent' else 'present' end
+ from installation_columns c
+ left join pg_attribute a on a.attrelid=to_regclass(c.table_name)
+  and a.attname=c.column_name and a.attnum>0 and not a.attisdropped
  union all
  select 'authenticated SELECT on public.chaotic_match_turns', 'true',
   has_table_privilege(to_regrole('authenticated'),to_regclass('public.chaotic_match_turns'),'SELECT')::text
