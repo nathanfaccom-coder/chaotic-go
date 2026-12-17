@@ -55,6 +55,23 @@ do $$ declare r jsonb; begin
   if r->'can_declare_creature' is distinct from 'true'::jsonb or r->'available_deck_slots' is distinct from '[2]'::jsonb then raise exception 'Legacy own slot unavailable: %',r; end if;
 end $$;
 reset role;
+-- A ready lobby must still be unexpired, and the turn must be within the supported range.
+update public.chaotic_lobbies set expires_at=now()-interval '1 second';
+set local role authenticated;
+do $$ declare r jsonb; begin
+  r:=public.chaotic_my_combat_action_availability('00000000-0000-4000-8000-000000000010');
+  if r->'can_declare_creature' is distinct from 'false'::jsonb or r->'can_declare_attack' is distinct from 'false'::jsonb then raise exception 'Expired lobby unlocked action: %',r; end if;
+end $$;
+reset role;
+update public.chaotic_lobbies set expires_at=now()+interval '1 hour';
+update public.chaotic_match_turns set turn_no=121;
+set local role authenticated;
+do $$ declare r jsonb; begin
+  r:=public.chaotic_my_combat_action_availability('00000000-0000-4000-8000-000000000010');
+  if r->'can_declare_creature' is distinct from 'false'::jsonb or r->'can_declare_attack' is distinct from 'false'::jsonb then raise exception 'Out-of-range turn unlocked action: %',r; end if;
+end $$;
+reset role;
+update public.chaotic_match_turns set turn_no=1;
 insert into public.chaotic_combat_declarations values ('00000000-0000-4000-8000-000000000010','00000000-0000-4000-8000-000000000001','creature',1);
 set local role authenticated;
 do $$ declare r jsonb; begin
@@ -94,4 +111,4 @@ do $$ begin
   if has_function_privilege('anon','public.chaotic_my_combat_action_availability(uuid)','execute') then raise exception 'anon has execute'; end if;
 end $$;
 rollback;
-\echo 'PASS: empty deck, own deck, wrong mode, legacy slot, duplicate action, subsequent attack, guest turn, outsider, missing identity, anonymous grant'
+\echo 'PASS: empty deck, own deck, wrong mode, legacy slot, expired lobby, out-of-range turn, duplicate action, subsequent attack, guest turn, outsider, missing identity, anonymous grant'
