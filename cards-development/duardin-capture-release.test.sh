@@ -310,6 +310,7 @@ if [[ "$mode" == full ]]; then
   node "$fixture_dir/duardin-scanner-browser.test.mjs" "$container" "$work" claim-reload
   node "$fixture_dir/duardin-scanner-browser.test.mjs" "$container" "$work" claim-intent
   node "$fixture_dir/duardin-scanner-browser.test.mjs" "$container" "$work" claim-account
+  node "$fixture_dir/duardin-scanner-browser.test.mjs" "$container" "$work" preview-expiry
   node "$fixture_dir/duardin-scanner-browser.test.mjs" "$container" "$work" claim-expiry
   node "$fixture_dir/duardin-scanner-browser.test.mjs" "$container" "$work" claim-expiry-click
   node "$fixture_dir/duardin-scanner-browser.test.mjs" "$container" "$work" claim-session

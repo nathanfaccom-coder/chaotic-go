@@ -458,6 +458,7 @@ window.excluirCartaConfirmada = async function() {
 function voltarAoRadar() {
     mudarMusicaFundo('mapa');
     setTimeout(() => {
+        document.getElementById("tela-minigame").style.display = "none";
         document.getElementById("tela-detalhe-carta").style.display = "none";
         document.getElementById("painel-viagem").style.display = "none";
         document.getElementById("tela-mapa").style.display = "flex";
@@ -658,7 +659,15 @@ async function mostrarDNADuardin(captura) {
         abrirDetalheCarta(monstroAtual.nome, monstroAtual.tribo, monstroAtual.cartaBlank, 'monstro');
         mostrarMensagemScanner('SINCRONIZAÇÃO COMPLETA!');
     } catch (error) {
-        if (capturaDuardin === captura) mostrarMensagemScanner(error.message + ' Pressione Escanear para tentar novamente.');
+        if (capturaDuardin !== captura) return;
+        if (error.code === erroCapturaDuardinExpirada) {
+            limparResgateDuardin(captura.id);
+            capturaDuardin = null;
+            voltarAoRadar();
+            mostrarMensagemScanner(error.message);
+            return;
+        }
+        mostrarMensagemScanner(error.message + ' Pressione Escanear para tentar novamente.');
     } finally {
         captura.consultando = false;
     }
