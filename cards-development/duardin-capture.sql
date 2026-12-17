@@ -46,7 +46,7 @@ begin
 
  select * into registered from chaotic_internal.duardin_capture_receipts where capture_id=p_capture_id;
  if not found then
-  if p_expires_at<=statement_timestamp() then raise exception 'Autorização de captura expirada';end if;
+  if p_expires_at<=clock_timestamp() then raise exception 'Autorização de captura expirada';end if;
   select creature_stats into limits from public.chaotic_preview_card_reference
    where kind='creature' and card_id='17' and card_name='Duardin'
     and creature_elements='["fogo","terra"]'::jsonb and energy_base=70;
@@ -60,6 +60,8 @@ begin
    field(key,trait,minimum);
   insert into chaotic_internal.duardin_capture_receipts(capture_id,owner_id,expires_at,dna)
    values(p_capture_id,p_owner_id,p_expires_at,rolled) on conflict(capture_id) do nothing;
+  -- A new receipt can wait on an uncommitted insert for the same capture.
+  if found and p_expires_at<=clock_timestamp() then raise exception 'Autorização de captura expirada';end if;
   select * into strict registered from chaotic_internal.duardin_capture_receipts where capture_id=p_capture_id;
  end if;
  if registered.owner_id is distinct from p_owner_id or registered.expires_at is distinct from p_expires_at

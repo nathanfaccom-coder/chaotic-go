@@ -43,27 +43,43 @@ wait_for_session(){
 }
 
 race(){
-  local role=$1 first=$2 second=$3
+  local role=$1 first=$2 second=$3 expected_error=${4:-} finish=${5:-commit}
   local first_name="duardin-capture-first-$$" second_name="duardin-capture-second-$$"
   local session="set request.jwt.claim.sub='$owner'; set role $role;"
-  "${pg[@]}" -c "set application_name='$first_name'; $session begin; $first select pg_sleep(5); commit;" >"$receipts/first" &
+  "${pg[@]}" -c "set application_name='$first_name'; $session begin; $first select pg_sleep(5); $finish;" >"$receipts/first" &
   first_pid=$!
   wait_for_session "$first_name" "wait_event='PgSleep'"
-  "${pg[@]}" -c "set application_name='$second_name'; $session $second" >"$receipts/second" &
+  "${pg[@]}" -c "set application_name='$second_name'; $session $second" >"$receipts/second" 2>&1 &
   second_pid=$!
   wait_for_session "$second_name" "wait_event_type='Lock' and exists (
     select 1 from pg_stat_activity blocker where blocker.application_name='$first_name'
       and blocker.pid=any(pg_blocking_pids(pg_stat_activity.pid)))"
   wait "$first_pid"
-  wait "$second_pid"
+  if [[ -z "$expected_error" ]]; then
+    wait "$second_pid" || { cat "$receipts/second" >&2; return 1; }
+  else
+    if wait "$second_pid"; then
+      echo "The waiting request succeeded instead of reporting: $expected_error" >&2
+      return 1
+    fi
+    rg -Fq "$expected_error" "$receipts/second" || { cat "$receipts/second" >&2; return 1; }
+  fi
   first_pid=
   second_pid=
 }
 
 issue="select public.chaotic_authorize_duardin_capture('$first_capture','$owner','$expiry');"
+expiring_issue="select public.chaotic_authorize_duardin_capture('$first_capture','$owner',statement_timestamp()+interval '2 seconds');"
+race service_role 'reset role; select enabled from chaotic_internal.duardin_capture_control where singleton for update;' \
+  "$expiring_issue" 'Autorização de captura expirada'
+test "$("${pg[@]}" -c "select not exists(select 1 from chaotic_internal.duardin_capture_receipts where capture_id='$first_capture')")" = t
+race service_role "$issue" "$expiring_issue" 'Autorização de captura expirada' rollback
+test "$("${pg[@]}" -c "select not exists(select 1 from chaotic_internal.duardin_capture_receipts where capture_id='$first_capture')")" = t
+
 race service_role "$issue" "$issue"
 test "$(head -n 1 "$receipts/first")" = "$first_capture"
 test "$(cat "$receipts/second")" = "$first_capture"
+echo 'PASS: authorizations that expired behind either lock left no receipt, and a fresh authorization replayed the same ID.'
 
 store="select public.chaotic_claim_duardin_capture('$first_capture');"
 race authenticated "$store" "$store"
