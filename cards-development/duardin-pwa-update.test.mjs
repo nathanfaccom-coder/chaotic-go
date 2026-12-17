@@ -1,4 +1,4 @@
-// Run with Node and Chromium. Pass the deployed 0.1.133 Git revision.
+// Run with Node and Chromium. Pass the deployed 0.1.133 Git revision and optionally slow-worker.
 import assert from 'node:assert/strict';
 import {execFileSync, spawn} from 'node:child_process';
 import {once} from 'node:events';
@@ -9,8 +9,10 @@ import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
 
-const [deployedRef]=process.argv.slice(2);
+const [deployedRef,mode]=process.argv.slice(2);
 assert.ok(deployedRef,'Pass the deployed 0.1.133 Git revision.');
+assert.ok(!mode||mode==='slow-worker','Unknown PWA fixture mode.');
+const slowWorker=mode==='slow-worker';
 const repo=fileURLToPath(new URL('..',import.meta.url));
 const scope='/chaotic-go/';
 const cache133='chaotic-go-release-20261116-133';
@@ -33,6 +35,7 @@ const old=new Map(files.filter(path=>!path.startsWith('cards-development/')).map
 ]));
 const mime={html:'text/html',css:'text/css',png:'image/png',json:'application/json',js:'text/javascript',mjs:'text/javascript'};
 let deployed=false;
+let delayedWorkerAsset=false;
 const server=createServer((req,res)=>{
  const {pathname}=new URL(req.url,'http://127.0.0.1');
  const path=pathname.slice(scope.length);
@@ -46,6 +49,12 @@ const server=createServer((req,res)=>{
  res.setHeader('X-Fixture-Release',deployed?candidate:'133');
  res.setHeader('Cache-Control',['js','mjs'].includes(extension)&&path!=='sw.js'?'public, max-age=3600':'no-store');
  if(req.headers.authorization)return res.end('/* authorized response */');
+ // Delay the install-time cache fill without delaying the page's versioned stylesheet.
+ if(slowWorker&&deployed&&!delayedWorkerAsset&&req.url===scope+'style.css'&&req.headers['sec-fetch-dest']==='empty'){
+  delayedWorkerAsset=true;
+  setTimeout(()=>res.end(body),12000);
+  return;
+ }
  return res.end(body);
 });
 server.listen(0,'127.0.0.1');
@@ -78,12 +87,34 @@ async function evaluate(expression){
  if(result.exceptionDetails)throw Error(result.exceptionDetails.exception?.description||result.exceptionDetails.text);
  return result.result.value;
 }
-async function until(expression){
- for(let i=0;i<100;i++){
+async function until(expression,timeoutMs=10000){
+ const deadline=performance.now()+timeoutMs;
+ while(performance.now()<deadline){
   if(await evaluate(expression))return;
   await delay(100);
  }
  throw Error('Timed out waiting for '+expression);
+}
+async function waitForReleaseWorker(release,cacheName,previousCache=null){
+ const expected=JSON.stringify(origin+'sw.js?v=release-'+release);
+ const currentCache=JSON.stringify(cacheName);
+ const obsoleteCache=JSON.stringify(previousCache);
+ try{
+  await until(`navigator.serviceWorker.controller?.scriptURL===${expected}&&
+   caches.keys().then(keys=>keys.includes(${currentCache})&&!keys.includes(${obsoleteCache}))`,30000);
+ }catch(cause){
+  const state=await evaluate(`(async()=>{
+   const registration=await navigator.serviceWorker.getRegistration();
+   return {
+    controller:navigator.serviceWorker.controller?.scriptURL,
+    active:registration?.active?.scriptURL,
+    waiting:registration?.waiting?.scriptURL,
+    installing:registration?.installing?.scriptURL,
+    caches:await caches.keys()
+   };
+  })()`).catch(()=>null);
+  throw Error(`Service worker 0.1.${release} did not control the page with cache ${cacheName}. Browser state: ${JSON.stringify(state)}`,{cause});
+ }
 }
 async function visit(path){
  await send('Page.navigate',{url:origin+path});
@@ -110,8 +141,7 @@ try{
  const {targetId}=await send('Target.createTarget',{url:'about:blank'});
  ({sessionId}=await send('Target.attachToTarget',{targetId,flatten:true}));
  await visit('index.html');
- await until("navigator.serviceWorker.controller?.scriptURL.endsWith('sw.js?v=release-133')");
- await until(`caches.has(${JSON.stringify(cache133)})`);
+ await waitForReleaseWorker('133',cache133);
  await evaluate("caches.open('other-application').then(()=>true)");
  await visit('scanner-completo.html');
  assert.match(await evaluate(bootstrap),/v=release-133$/);
@@ -128,8 +158,7 @@ try{
    .filter(url=>new URL(url).pathname.endsWith(${JSON.stringify('/'+asset)}))`);
   assert.deepEqual(tags,[origin+asset+'?v=release-'+candidate]);
  }
- await until(`navigator.serviceWorker.controller?.scriptURL.endsWith('sw.js?v=release-${candidate}')`);
- await until(`caches.keys().then(keys=>keys.includes(${JSON.stringify(candidateCache)})&&!keys.includes(${JSON.stringify(cache133)}))`);
+ await waitForReleaseWorker(candidate,candidateCache,cache133);
  const imports=await evaluate(`(async()=>{
   const base=location.href;
   async function follow(source,name,parent=base){
@@ -169,8 +198,7 @@ try{
  await verifyPublication('133',cache133);
  await visit('index.html');
  assert.equal(await evaluate("document.querySelector('.versao').textContent.trim()"),'VERSÃO 0.1.133');
- await until("navigator.serviceWorker.controller?.scriptURL.endsWith('sw.js?v=release-133')");
- await until(`caches.keys().then(keys=>keys.includes(${JSON.stringify(cache133)})&&!keys.includes(${JSON.stringify(candidateCache)}))`);
+ await waitForReleaseWorker('133',cache133,candidateCache);
  await visit('scanner-completo.html');
  assert.match(await evaluate(bootstrap),/v=release-133$/);
  assert.equal(await fromServer(bootstrap),'133');
@@ -179,11 +207,12 @@ try{
  await verifyPublication(candidate,candidateCache);
  await visit('scanner-completo.html');
  assert.equal(await fromServer(bootstrap),candidate);
- await until(`navigator.serviceWorker.controller?.scriptURL.endsWith('sw.js?v=release-${candidate}')`);
- await until(`caches.keys().then(keys=>keys.includes(${JSON.stringify(candidateCache)})&&!keys.includes(${JSON.stringify(cache133)}))`);
+ await waitForReleaseWorker(candidate,candidateCache,cache133);
  assert.equal(await evaluate("caches.has('other-application')"),true);
  await visit('index.html');
  assert.equal(await evaluate("document.querySelector('.versao').textContent.trim()"),'VERSÃO 0.1.'+candidate);
+ assert.equal(delayedWorkerAsset,slowWorker);
+ if(slowWorker)console.log('PASS: the candidate worker activated with its public cache after the delayed cache fill.');
  console.log('PASS: the local publication passed the same entry checks after the frontend rollback and the compatible recovery, replacing only its public cache.');
 }finally{
  try{
