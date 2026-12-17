@@ -494,6 +494,7 @@ async function rpcCapturaDuardin(method, args) {
 
 const chaveResgateDuardin = 'chaotic-go:duardin:guardar:' + uid;
 const erroCapturaDuardinExpirada = 'PDU01';
+const mensagemDuardinDescartado = 'Duardin descartado do álbum.';
 
 function resgatePendenteDuardin() {
     try {
@@ -528,7 +529,7 @@ async function confirmarResgateDuardin(id) {
     window.inventario = cartas;
     if (document.getElementById('tela-album').style.display === 'flex') renderizarListaAlbum();
     limparResgateDuardin(id);
-    mostrarMensagemScanner(descartado ? 'Duardin descartado do álbum.' : 'CARTA ARMAZENADA NO ÁLBUM!');
+    mostrarMensagemScanner(descartado ? mensagemDuardinDescartado : 'CARTA ARMAZENADA NO ÁLBUM!');
     return true;
 }
 
@@ -648,12 +649,25 @@ async function lerAcertoDuardin(captura) {
     }
 }
 
+function encerrarPreviaDuardin(captura, mensagem) {
+    limparResgateDuardin(captura.id);
+    capturaDuardin = null;
+    voltarAoRadar();
+    mostrarMensagemScanner(mensagem);
+}
+
 async function mostrarDNADuardin(captura) {
     if (captura.consultando) return;
     captura.consultando = true;
     try {
         const recibo = await rpcCapturaDuardin('chaotic_preview_duardin_capture', {p_capture_id: captura.id});
         if (capturaDuardin !== captura) return;
+        if (recibo.discarded === true) {
+            duardinsDescartados.add(recibo.card.id);
+            window.inventario = cartasDoAlbum(window.inventario);
+            encerrarPreviaDuardin(captura, mensagemDuardinDescartado);
+            return;
+        }
         const campos = {c:'coragem', p:'poder', s:'sabedoria', v:'velocidade', e:'energia'};
         for (const [atributo, campo] of Object.entries(campos)) {
             document.getElementById('stat-' + campo).innerText = recibo.card.stats[atributo];
@@ -666,10 +680,7 @@ async function mostrarDNADuardin(captura) {
     } catch (error) {
         if (capturaDuardin !== captura) return;
         if (error.code === erroCapturaDuardinExpirada) {
-            limparResgateDuardin(captura.id);
-            capturaDuardin = null;
-            voltarAoRadar();
-            mostrarMensagemScanner(error.message);
+            encerrarPreviaDuardin(captura, error.message);
             return;
         }
         mostrarMensagemScanner(error.message + ' Pressione Escanear para tentar novamente.');
