@@ -83,6 +83,26 @@ with native_functions(signature, expected) as (
   ('chaotic_internal.duardin_scanner_presses'),
   ('public.chaotic_preview_1x1_viper_statuses'),
   ('public.chaotic_preview_duardin_1x1_reactions')
+), installation_functions(signature) as (
+ -- Partial-installation markers, including the capture and radar entry points.
+ values
+  ('chaotic_internal.chaotic_begin_duardin_scanner(uuid,boolean)'),
+  ('chaotic_internal.guard_duardin_borrowed_defense_choice()'),
+  ('chaotic_internal.guard_duardin_owned_defense_choice()'),
+  ('chaotic_internal.issue_duardin_capture(uuid,uuid,timestamptz)'),
+  ('chaotic_internal.lock_duardin_capture_admission()'),
+  ('public.chaotic_allow_duardin_map_encounter(uuid,uuid,timestamptz,double precision,double precision)'),
+  ('public.chaotic_allow_duardin_scanner(uuid,uuid,timestamptz)'),
+  ('public.chaotic_authorize_duardin_capture(uuid,uuid,timestamptz)'),
+  ('public.chaotic_begin_duardin_map_encounter(uuid,double precision,double precision)'),
+  ('public.chaotic_begin_duardin_scanner(uuid)'),
+  ('public.chaotic_begin_preview_duardin_1x1(uuid,integer)'),
+  ('public.chaotic_claim_duardin_capture(uuid)'),
+  ('public.chaotic_discard_duardin(text)'),
+  ('public.chaotic_get_duardin_client_capabilities()'),
+  ('public.chaotic_list_duardin_map_encounters()'),
+  ('public.chaotic_preview_duardin_capture(uuid)'),
+  ('public.chaotic_scan_duardin_frame(uuid,uuid,integer)')
 ), preparation as (
  select pg_get_functiondef(to_regprocedure('public.chaotic_prepare_preview_3x3_allies(uuid,integer,integer)')) as definition,
   $anchor$  card_name:=one_card->>'nome';$anchor$ as anchor
@@ -111,20 +131,8 @@ with native_functions(signature, expected) as (
  union all
  select name, 'absent', case when to_regclass(name) is null then 'absent' else 'present' end from installation_markers
  union all
- select 'public.chaotic_discard_duardin(text)', 'absent',
-  case when to_regprocedure('public.chaotic_discard_duardin(text)') is null then 'absent' else 'present' end
- union all
- select 'public.chaotic_get_duardin_client_capabilities()', 'absent',
-  case when to_regprocedure('public.chaotic_get_duardin_client_capabilities()') is null then 'absent' else 'present' end
- union all
- select 'chaotic_internal.guard_duardin_owned_defense_choice()', 'absent',
-  case when to_regprocedure('chaotic_internal.guard_duardin_owned_defense_choice()') is null then 'absent' else 'present' end
- union all
- select 'chaotic_internal.guard_duardin_borrowed_defense_choice()', 'absent',
-  case when to_regprocedure('chaotic_internal.guard_duardin_borrowed_defense_choice()') is null then 'absent' else 'present' end
- union all
- select 'public.chaotic_begin_preview_duardin_1x1(uuid,integer)', 'absent',
-  case when to_regprocedure('public.chaotic_begin_preview_duardin_1x1(uuid,integer)') is null then 'absent' else 'present' end
+ select signature, 'absent', case when to_regprocedure(signature) is null then 'absent' else 'present' end
+ from installation_functions
  union all
  select 'authenticated SELECT on public.chaotic_match_turns', 'true',
   has_table_privilege(to_regrole('authenticated'),to_regclass('public.chaotic_match_turns'),'SELECT')::text

@@ -196,6 +196,17 @@ if [[ "$mode" == full ]]; then
     pg "$failed" -c "drop table $object"
   done
   echo 'PASS: readiness detected isolated Duardin tables left by a partial installation and the package rolled back.'
+  for signature in 'public.chaotic_preview_duardin_capture(uuid)' 'public.chaotic_scan_duardin_frame(uuid,uuid,integer)'; do
+    pg "$failed" -c "create function $signature returns jsonb language sql as 'select null::jsonb'"
+    readiness=$(release_readiness "$failed")
+    test "$(cut -d '|' -f 3 <<<"$readiness")" = 1
+    rg -Fq "\"object\": \"$signature\"" <<<"$readiness"
+    rg -q '"observed": "present"' <<<"$readiness"
+    function_name=${signature%%\(*}
+    expect_rollback "function \"${function_name##*.}\" already exists with same argument types"
+    pg "$failed" -c "drop function $signature"
+  done
+  echo 'PASS: readiness detected isolated capture and radar functions and the package rolled back.'
   pg "$failed" -c 'alter publication supabase_realtime rename to duardin_test_native_realtime'
   readiness=$(release_readiness "$failed")
   test "$(cut -d '|' -f 3 <<<"$readiness")" = 1
