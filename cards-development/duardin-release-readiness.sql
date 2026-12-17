@@ -45,6 +45,15 @@ with native_functions(signature, expected) as (
  ('public.chaotic_apply_preview_3x3_training_base_105(uuid,integer)'),
  ('public.chaotic_pass_preview_3x3_defense(uuid,integer)'),
  ('public.chaotic_prepare_preview_3x3_allies(uuid,integer,integer)')
+), native_triggers(table_name, trigger_name, expected) as (
+ -- Trigger functions can remain intact while their table bindings are missing or disabled.
+ values
+  ('public.chaotic_match_turns', 'chaotic_guard_borrowed_105_reveal_before_next_turn', '14a0d9929f93f4227b9db19e5f35bb70'),
+  ('public.chaotic_preview_3x3_hp_wallets', 'chaotic_preview_3x3_training_knockout_after_hp', '0669b326b09faa7e94b0b32298eccc15'),
+  ('public.chaotic_preview_3x3_poison_statuses', 'chaotic_preview_3x3_poison_source_required', 'f9c725c9b8a4599ed35873577aafe545'),
+  ('public.chaotic_preview_3x3_training_outcomes', 'chaotic_archive_verified_training_result_after_insert', 'bf2e8cb4565cc1472e6ab5c252c901cb'),
+  ('public.chaotic_preview_3x3_training_outcomes', 'chaotic_audit_3x3_training_outcome_source', '14b3c0f80f6c440e777aba0eec3b4d89'),
+  ('public.chaotic_preview_3x3_training_outcomes', 'chaotic_restore_3x3_loans_before_training_outcome', '8e9131bf3e28165f1b6deeb46d1c613d')
 ), installation_markers(name) as (
  -- Relations created by the release bundle, including the public Realtime table.
  values
@@ -254,6 +263,11 @@ with native_functions(signature, expected) as (
  union all
  select 'authenticated EXECUTE on '||signature, 'true',
   has_function_privilege(to_regrole('authenticated'),to_regprocedure(signature),'EXECUTE')::text from native_entry_points
+ union all
+ select table_name||'.'||trigger_name, expected,
+  case t.tgenabled when 'D' then 'disabled' when 'R' then 'replica only' else md5(pg_get_triggerdef(t.oid)) end
+ from native_triggers n
+ left join pg_trigger t on t.tgrelid=to_regclass(n.table_name) and t.tgname=n.trigger_name and not t.tgisinternal
  union all
  select name, 'absent', case when to_regclass(name) is null then 'absent' else 'present' end from installation_markers
  union all

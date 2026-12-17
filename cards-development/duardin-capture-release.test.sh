@@ -231,6 +231,31 @@ if [[ "$mode" == full ]]; then
     pg "$failed" -c "alter table $relation drop column $column_name"
   done
   echo 'PASS: readiness detected Duardin columns left on native tables and the package rolled back.'
+  knockout_table=public.chaotic_preview_3x3_hp_wallets
+  knockout_trigger=chaotic_preview_3x3_training_knockout_after_hp
+  pg "$failed" -c "alter table $knockout_table disable trigger $knockout_trigger"
+  readiness=$(release_readiness "$failed")
+  test "$(cut -d '|' -f 3 <<<"$readiness")" = 1
+  rg -Fq "\"object\": \"$knockout_table.$knockout_trigger\"" <<<"$readiness"
+  rg -q '"observed": "disabled"' <<<"$readiness"
+  pg "$failed" -c "alter table $knockout_table enable replica trigger $knockout_trigger"
+  readiness=$(release_readiness "$failed")
+  test "$(cut -d '|' -f 3 <<<"$readiness")" = 1
+  rg -Fq "\"object\": \"$knockout_table.$knockout_trigger\"" <<<"$readiness"
+  rg -q '"observed": "replica only"' <<<"$readiness"
+  pg "$failed" -c "alter table $knockout_table enable trigger $knockout_trigger"
+  archive_table=public.chaotic_preview_3x3_training_outcomes
+  archive_trigger=chaotic_archive_verified_training_result_after_insert
+  archive_definition=$(pg "$failed" -c "select pg_get_triggerdef(oid) from pg_trigger
+    where tgrelid='$archive_table'::regclass and tgname='$archive_trigger'")
+  pg "$failed" -c "drop trigger $archive_trigger on $archive_table"
+  readiness=$(release_readiness "$failed")
+  test "$(cut -d '|' -f 3 <<<"$readiness")" = 1
+  rg -Fq "\"object\": \"$archive_table.$archive_trigger\"" <<<"$readiness"
+  rg -q '"observed": null' <<<"$readiness"
+  expect_rollback "trigger \"$archive_trigger\" for table \"${archive_table##*.}\" does not exist"
+  pg "$failed" -c "$archive_definition"
+  echo 'PASS: readiness detected missing, disabled and replica-only native triggers.'
   pg "$failed" -c 'alter publication supabase_realtime rename to duardin_test_native_realtime'
   readiness=$(release_readiness "$failed")
   test "$(cut -d '|' -f 3 <<<"$readiness")" = 1
@@ -342,6 +367,14 @@ SQL
 pg "$work" <"$fixture_dir/duardin-capture-pause.test.sql"
 if [[ "$mode" == full ]]; then
   pg "$work" <"$fixture_dir/duardin-client-capabilities.test.sql"
+  pg "$work" -c "alter table $knockout_table disable trigger $knockout_trigger"
+  if pg "$work" <"$fixture_dir/duardin-105-integration.test.sql" >"$temp/failure.log" 2>&1; then
+    echo 'The attack 105 fixture accepted a disabled native knockout trigger.' >&2
+    exit 1
+  fi
+  rg -q 'Wrong knockout count scenario 9' "$temp/failure.log"
+  pg "$work" -c "alter table $knockout_table enable trigger $knockout_trigger"
+  echo 'PASS: the attack 105 fixture caught a disabled native knockout trigger.'
   pg "$work" <"$fixture_dir/duardin-105-integration.test.sql"
   bash "$fixture_dir/duardin-1x1-concurrency.test.sh" "$container" "$work" combined-reflection
   bash "$fixture_dir/duardin-3x3-bomb-205-concurrency.test.sh" "$container" "$work" reflection
