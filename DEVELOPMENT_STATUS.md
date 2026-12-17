@@ -1,6 +1,12 @@
 # Chaotic GO — Development status
 
-Updated: 2026-12-16 America/Sao_Paulo.
+Updated: 2026-12-17 America/Sao_Paulo.
+
+## 2026-12-17 — Availability regression tests
+- Commit `c62d8de8ac2199f04ce08c4f3c313393cdf87ec0`: isolated SQL tests reject expired lobbies and turn 121 even with an own deck. Existing positive and empty-slot tests retained. No production SQL changed.
+- Push CI: 50033869074: in_progress/pending; no local execution in this round.
+- Next: verify exact commit CI, then test authoritative declaration against absent own slot using the real declaration migration in disposable PostgreSQL. Do not merge or deploy yet.
+
 
 ## 2026-12-16 — Draft PR #16: validation and main synchronization
 - Draft PR #16 remains separate from production: https://github.com/nathanfaccom-coder/chaotic-go/pull/16. Parent `e3e573e5e7002f525aee74833fbf53151fdb7f09` fixed four failing assertions, keeping malformed receipt checks fail-closed. That revision passed push run [49910830552](https://github.com/nathanfaccom-coder/chaotic-go/actions/runs/49910830552), including the isolated combat job.
