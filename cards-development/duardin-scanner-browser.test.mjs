@@ -10,14 +10,15 @@ import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 
 const [container,database,mode,legacyRef]=process.argv.slice(2);
-assert.ok(!mode||['map','album','scan-final-replay','preview-expiry','preview-discarded','claim-reload','claim-intent','claim-account','claim-expiry','claim-expiry-click','claim-session','claim-session-click','claim-album','claim-stale','claim-discarded','claim-discarded-stale','journey','journey-paused','journey-activated','legacy-activation','mixed-version'].includes(mode),'Unknown scanner fixture mode.');
+assert.ok(!mode||['map','album','scan-final-replay','preview-expiry','preview-discarded','preview-saved','claim-reload','claim-intent','claim-account','claim-expiry','claim-expiry-click','claim-session','claim-session-click','claim-album','claim-stale','claim-discarded','claim-discarded-stale','journey','journey-paused','journey-activated','legacy-activation','mixed-version'].includes(mode),'Unknown scanner fixture mode.');
 const mixed=mode==='mixed-version';
 const claimAccount=mode==='claim-account';
 const claimExpiryClick=mode==='claim-expiry-click';
 const claimExpiry=mode==='claim-expiry'||claimExpiryClick;
 const previewExpiry=mode==='preview-expiry';
 const previewDiscarded=mode==='preview-discarded';
-const previewClosed=previewExpiry||previewDiscarded;
+const previewSaved=mode==='preview-saved';
+const previewClosed=previewExpiry||previewDiscarded||previewSaved;
 const scanFinalReplay=mode==='scan-final-replay';
 const claimSessionClick=mode==='claim-session-click';
 const claimSession=mode==='claim-session'||claimSessionClick;
@@ -52,7 +53,8 @@ const fixtureLogin={email:'duardin@example.test',password:'duardin-fixture'};
 const sessionWarning='Sua sessão expirou. Recarregue esta aba e entre novamente para concluir a captura.';
 const albumWarning='Captura salva. Recarregue esta aba para atualizar o álbum.';
 const discardNotice='Duardin descartado do álbum.';
-const closedPreviewNotice=previewDiscarded?discardNotice:'Autorização de captura expirada';
+const savedNotice='CARTA ARMAZENADA NO ÁLBUM!';
+const closedPreviewNotice=previewSaved?savedNotice:previewDiscarded?discardNotice:'Autorização de captura expirada';
 const secondAccount=claimAccount?randomUUID():null;
 const secondAlbum=[{id:'second-legacy',nome:'Johnes'}];
 const rooms={protect:{id:randomUUID(),host:randomUUID()},reflect:{id:randomUUID(),host:randomUUID()},
@@ -260,7 +262,7 @@ const testScript=actor=>`<pre id="test-result">pending</pre><script src="/cartas
   }
   if(phase==='claim-expired'||phase==='preview-closed'){
    await until(()=>window.inventario.some(card=>card.id==='legacy'));
-   if(window.inventario.length!==${baseline.length})throw Error('A closed capture changed the album');
+   if(window.inventario.length!==${baseline.length+(previewSaved?1:0)})throw Error('A closed capture changed the album');
    const {data,error}=await window.ChaoticAuth.getClient().rpc('chaotic_list_duardin_map_encounters');
    if(error||!Array.isArray(data)||data.length!==0)throw Error('The closed encounter is still visible on the map');
    get('test-result').textContent='PASS';
@@ -347,6 +349,8 @@ const testScript=actor=>`<pre id="test-result">pending</pre><script src="/cartas
     await window.refreshFixtureAlbum();
     if(window.inventario.some(card=>card.nome==='Duardin'))throw Error('An old album read restored the discarded card');
    }
+   if(${previewSaved}&&window.inventario.filter(card=>card.nome==='Duardin').length!==1)
+    throw Error('The already saved card was not synchronized exactly once');
    sessionStorage.setItem('phase','preview-closed');
    location.reload();
    return;
@@ -498,6 +502,7 @@ let albumFailure;
 let discardedAlbumReads=0;
 let stalePreviewAlbum;
 let stalePreviewRead=false;
+let savedPreviewReceipt;
 const discardChecks=[];
 const server=createServer(async(req,res)=>{
  const {pathname:path,searchParams}=new URL(req.url,'http://127.0.0.1');
@@ -619,6 +624,10 @@ const server=createServer(async(req,res)=>{
    const claim=claimRecovery&&method==='chaotic_claim_duardin_capture';
    const expiredPreview=previewExpiry&&method==='chaotic_preview_duardin_capture';
    const discardedPreview=previewDiscarded&&method==='chaotic_preview_duardin_capture';
+   if(previewSaved&&method==='chaotic_preview_duardin_capture'&&!savedPreviewReceipt){
+    savedPreviewReceipt=JSON.parse(pg(`${signed(owner)} select public.chaotic_claim_duardin_capture(${sql(encounter)});`));
+    assert.ok(savedPreviewReceipt.claimed_at);
+   }
    if(expiredPreview){
     interruptedClaim=captureProgress();
     pg(`update chaotic_internal.duardin_capture_receipts
@@ -958,6 +967,14 @@ try {
   assert.equal(pg(`select count(*) from chaotic_internal.duardin_capture_receipts where capture_id='${encounter}' and discarded_at is not null`),'1');
   assert.equal(pg(`select count(*) from public.chaotic_game_nodes where user_id='${owner}' and node_path like 'decks/%'`),'0');
   console.log('PASS: a discarded DNA preview closed the scanner without reopening the card or issuing another claim.');
+ }
+ if(previewSaved){
+  assert.equal(rpcCalls.filter(method=>method==='chaotic_preview_duardin_capture').length,2);
+  assert.ok(!rpcCalls.includes('chaotic_claim_duardin_capture'));
+  assert.deepEqual(captureProgress(),{capture_id:encounter,claimed_at:savedPreviewReceipt.claimed_at,
+   album:[...baseline,savedPreviewReceipt.card]});
+  assert.equal(pg(`select count(*) from public.chaotic_game_nodes where user_id='${owner}' and node_path like 'decks/%'`),'0');
+  console.log('PASS: a DNA preview for an already saved capture synchronized one album card without reopening Guardar or repeating the claim.');
  }
  if(claimRecovery){
   assert.deepEqual(claimAttempts,[

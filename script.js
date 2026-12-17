@@ -510,11 +510,7 @@ function limparResgateDuardin(id) {
     } catch {}
 }
 
-async function confirmarResgateDuardin(id) {
-    const recibo = await rpcCapturaDuardin('chaotic_claim_duardin_capture', {p_capture_id: id}).catch(error => {
-        if (error.code === erroCapturaDuardinExpirada) limparResgateDuardin(id);
-        throw error;
-    });
+async function sincronizarAlbumDoResgateDuardin(id, recibo) {
     const album = await get(albumRef).catch(() => null);
     const situacao = album
         ? await rpcCapturaDuardin('chaotic_preview_duardin_capture', {p_capture_id: id}).catch(() => null)
@@ -523,14 +519,22 @@ async function confirmarResgateDuardin(id) {
     if (descartado) duardinsDescartados.add(recibo.card.id);
     const cartas = album ? cartasDoAlbum(album.val()) : [];
     if (!situacao || (!descartado && !cartas.some(carta => carta.id === recibo.card.id))) {
-        mostrarMensagemScanner('Captura salva. Recarregue esta aba para atualizar o álbum.');
-        return false;
+        return {confirmado: false, mensagem: 'Captura salva. Recarregue esta aba para atualizar o álbum.'};
     }
     window.inventario = cartas;
     if (document.getElementById('tela-album').style.display === 'flex') renderizarListaAlbum();
-    limparResgateDuardin(id);
-    mostrarMensagemScanner(descartado ? mensagemDuardinDescartado : 'CARTA ARMAZENADA NO ÁLBUM!');
-    return true;
+    return {confirmado: true, mensagem: descartado ? mensagemDuardinDescartado : 'CARTA ARMAZENADA NO ÁLBUM!'};
+}
+
+async function confirmarResgateDuardin(id) {
+    const recibo = await rpcCapturaDuardin('chaotic_claim_duardin_capture', {p_capture_id: id}).catch(error => {
+        if (error.code === erroCapturaDuardinExpirada) limparResgateDuardin(id);
+        throw error;
+    });
+    const {confirmado, mensagem} = await sincronizarAlbumDoResgateDuardin(id, recibo);
+    if (confirmado) limparResgateDuardin(id);
+    mostrarMensagemScanner(mensagem);
+    return confirmado;
 }
 
 function mostrarErroResgateDuardin(error, prefixo = '') {
@@ -666,6 +670,11 @@ async function mostrarDNADuardin(captura) {
             duardinsDescartados.add(recibo.card.id);
             window.inventario = cartasDoAlbum(window.inventario);
             encerrarPreviaDuardin(captura, mensagemDuardinDescartado);
+            return;
+        }
+        if (recibo.claimed_at) {
+            const {mensagem} = await sincronizarAlbumDoResgateDuardin(captura.id, recibo);
+            if (capturaDuardin === captura) encerrarPreviaDuardin(captura, mensagem);
             return;
         }
         const campos = {c:'coragem', p:'poder', s:'sabedoria', v:'velocidade', e:'energia'};
