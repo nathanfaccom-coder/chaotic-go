@@ -746,3 +746,10 @@ A proteção contra veneno zera apenas o dano daquele evento; não cura nem reti
 - A base original passou nas 68 verificações de prontidão. O RPC do ataque 105 manteve o fingerprint `6edf1778104ce00d6d9804d38f8f8e5a` e os 26 cenários passaram. O pacote das 46 migrações manteve o SHA-256 `990074e28eee3ca9d39a8d553b634f4c5d3438584f6d34b919503c8cc5c6adb1`.
 - A suíte integral saiu com código zero, incluindo as duas corridas de instalação, as corridas de captura e reflexão, radar e álbum no Chromium, Proteção e Contra-ataque em partidas controladas 1x1 e 3x3 e restauração do backup em outra base. Os 753 testes JavaScript passaram na projeção com `main` em `57a84b488d8b67144aa922d6e91644ec8a5b7734`.
 - Próxima ação. Após o registro da autorização expressa por escrito para o PNG oficial do perfil de Maxxor, conferir o arquivo e revalidar a prontidão na revisão final antes da migração e da publicação da candidata 0.1.134.
+
+## Reenvio do resgate durante descarte
+
+- As corridas anteriores verificavam reenvios do mesmo resgate, dois encontros no mesmo álbum e o descarte durante uma gravação antiga do álbum. O novo caso de `duardin-capture-concurrency.test.sh` executa o reenvio do recibo e o descarte explícito da mesma carta em duas sessões e nas duas ordens. O teste confirma em `pg_blocking_pids` qual sessão está prendendo a outra.
+- No PostgreSQL 17.11 isolado, as duas ordens devolveram o recibo original, mantiveram os dois descartes gravados e preservaram os outros exemplares e o favorito legado. `duardin-capture-release.test.sh` agora inclui essas corridas, junto com as anteriores, na suíte integral.
+- A base nativa passou nas 68 verificações de prontidão. O fingerprint original do ataque 105 foi `6edf1778104ce00d6d9804d38f8f8e5a` e os 26 cenários integrados passaram. O pacote SQL foi idêntico na branch e na projeção com `main`, que passou nos 753 testes JavaScript.
+- Próxima ação. Registrar a conclusão da suíte integral. O perfil oficial de Maxxor aguarda autorização expressa por escrito.

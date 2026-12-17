@@ -51,7 +51,9 @@ race(){
   wait_for_session "$first_name" "wait_event='PgSleep'"
   "${pg[@]}" -c "set application_name='$second_name'; $session $second" >"$receipts/second" &
   second_pid=$!
-  wait_for_session "$second_name" "wait_event_type='Lock'"
+  wait_for_session "$second_name" "wait_event_type='Lock' and exists (
+    select 1 from pg_stat_activity blocker where blocker.application_name='$first_name'
+      and blocker.pid=any(pg_blocking_pids(pg_stat_activity.pid)))"
   wait "$first_pid"
   wait "$second_pid"
   first_pid=
@@ -112,4 +114,28 @@ if [[ "${3:-}" == album ]]; then
    from public.chaotic_game_nodes $where_album;")
   test "$state" = '5|f'
   echo 'PASS: a concurrent stale album did not restore an explicitly discarded capture.'
+
+  discard_second=$("${pg[@]}" -c "select 'duardin-'||instance_id from chaotic_internal.duardin_capture_receipts where capture_id='$second_capture'")
+  discard_third=$("${pg[@]}" -c "select 'duardin-'||instance_id from chaotic_internal.duardin_capture_receipts where capture_id='$third_capture'")
+  replay_second="select public.chaotic_claim_duardin_capture('$second_capture');"
+  replay_third="select public.chaotic_claim_duardin_capture('$third_capture');"
+  owner_session="set request.jwt.claim.sub='$owner'; set role authenticated;"
+  receipt_second=$("${pg[@]}" -c "$owner_session $replay_second")
+  receipt_third=$("${pg[@]}" -c "$owner_session $replay_third")
+
+  race authenticated "select public.chaotic_discard_duardin('$discard_second');" "$replay_second"
+  test "$(cat "$receipts/second")" = "$receipt_second"
+  race authenticated "$replay_third" "select public.chaotic_discard_duardin('$discard_third');"
+  test "$(head -n 1 "$receipts/first")" = "$receipt_third"
+  test "$("${pg[@]}" -c "$owner_session $replay_third")" = "$receipt_third"
+
+  state=$("${pg[@]}" -c "select
+   (select count(*) from chaotic_internal.duardin_capture_receipts
+    where capture_id in ('$second_capture','$third_capture') and discarded_at is not null),
+   jsonb_array_length(data), data @> '[{\"id\":105,\"favorito\":true}]',
+   not exists(select 1 from jsonb_array_elements(data) as card
+    where card->>'id' in ('$discard_second','$discard_third'))
+   from public.chaotic_game_nodes $where_album;")
+  test "$state" = '2|3|t|t'
+  echo 'PASS: concurrent claim replay and explicit discard preserved the receipt and kept the card out of the album in either order.'
 fi

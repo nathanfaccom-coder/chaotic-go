@@ -290,6 +290,9 @@ fi
 pg "$work" -c 'update chaotic_internal.duardin_capture_control set enabled=true where singleton'
 pg "$work" <"$fixture_dir/duardin-capture.test.sql"
 pg "$work" <"$fixture_dir/duardin-combat-provenance.test.sql"
+if [[ "$mode" == full ]]; then
+  bash "$fixture_dir/duardin-capture-concurrency.test.sh" "$container" "$work" album
+fi
 bash "$fixture_dir/duardin-scanner-concurrency.test.sh" "$container" "$work" pause
 browser_mode=journey-paused
 if [[ "$mode" == full ]]; then
