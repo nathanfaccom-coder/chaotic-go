@@ -185,6 +185,17 @@ docker exec "$container" pg_dump -U postgres --format=custom "$work" >"$temp/bas
 docker exec "$container" createdb -U postgres -T "$work" "$failed"
 databases+=("$failed")
 if [[ "$mode" == full ]]; then
+  pg "$failed" -c 'create schema if not exists chaotic_internal'
+  for object in public.chaotic_preview_duardin_1x1_reactions chaotic_internal.duardin_105_reflections; do
+    pg "$failed" -c "create table $object (fixture integer)"
+    readiness=$(release_readiness "$failed")
+    test "$(cut -d '|' -f 3 <<<"$readiness")" = 1
+    rg -Fq "\"object\": \"$object\"" <<<"$readiness"
+    rg -q '"observed": "present"' <<<"$readiness"
+    expect_rollback "relation \"${object##*.}\" already exists"
+    pg "$failed" -c "drop table $object"
+  done
+  echo 'PASS: readiness detected isolated Duardin tables left by a partial installation and the package rolled back.'
   pg "$failed" -c 'alter publication supabase_realtime rename to duardin_test_native_realtime'
   readiness=$(release_readiness "$failed")
   test "$(cut -d '|' -f 3 <<<"$readiness")" = 1

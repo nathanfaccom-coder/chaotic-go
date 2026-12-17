@@ -754,3 +754,10 @@ A proteção contra veneno zera apenas o dano daquele evento; não cura nem reti
 - A base nativa passou nas 68 verificações de prontidão. O fingerprint original do ataque 105 foi `6edf1778104ce00d6d9804d38f8f8e5a` e os 26 cenários integrados passaram. O pacote SQL foi idêntico na branch e na projeção com `main`, que passou nos 753 testes JavaScript.
 - A suíte integral saiu com código zero, incluindo as corridas de instalação, captura, descarte, pausa e reflexão, a jornada do radar ao álbum, Proteção e Contra-ataque em partidas controladas 1x1 e 3x3 e a restauração do backup pré-migração.
 - Próxima ação. Após o registro de autorização expressa por escrito, conferir o PNG oficial de Maxxor no caminho do perfil e revalidar a prontidão da candidata 0.1.134 antes da sequência de liberação.
+
+## Tabelas deixadas por instalação parcial
+
+- No PostgreSQL 17.11 isolado, a checagem anterior retornou 68 verificações e zero divergências com uma tabela residual de reações 1x1 e, em outra execução, com a tabela residual de reflexos do ataque 105. A instalação abortou ao tentar criar a tabela existente em ambos os casos.
+- `duardin-release-readiness.sql` agora verifica a ausência das 36 tabelas criadas pelo pacote. O inventário foi conferido contra o SQL gerado. `duardin-capture-release.test.sh` reproduz cada tabela residual em uma cópia descartável e verifica o diagnóstico, a reversão do esquema e a preservação do histórico sintético.
+- A checagem retornou 95 verificações e zero divergências no PostgreSQL isolado e no Supabase, em consulta somente leitura. No banco isolado, o RPC original do ataque 105 manteve o fingerprint `6edf1778104ce00d6d9804d38f8f8e5a` e os 26 cenários integrados passaram. O pacote SQL manteve o SHA-256 `990074e28eee3ca9d39a8d553b634f4c5d3438584f6d34b919503c8cc5c6adb1`.
+- Próxima ação. Registrar a conclusão da suíte integral. A candidata 0.1.134 aguarda a autorização expressa por escrito para o PNG oficial de Maxxor.
