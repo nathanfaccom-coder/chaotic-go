@@ -10,12 +10,13 @@ import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 
 const [container,database,mode,legacyRef]=process.argv.slice(2);
-assert.ok(!mode||['map','album','preview-expiry','claim-reload','claim-intent','claim-account','claim-expiry','claim-expiry-click','claim-session','claim-session-click','claim-album','claim-stale','claim-discarded','claim-discarded-stale','journey','journey-paused','journey-activated','legacy-activation','mixed-version'].includes(mode),'Unknown scanner fixture mode.');
+assert.ok(!mode||['map','album','scan-final-replay','preview-expiry','claim-reload','claim-intent','claim-account','claim-expiry','claim-expiry-click','claim-session','claim-session-click','claim-album','claim-stale','claim-discarded','claim-discarded-stale','journey','journey-paused','journey-activated','legacy-activation','mixed-version'].includes(mode),'Unknown scanner fixture mode.');
 const mixed=mode==='mixed-version';
 const claimAccount=mode==='claim-account';
 const claimExpiryClick=mode==='claim-expiry-click';
 const claimExpiry=mode==='claim-expiry'||claimExpiryClick;
 const previewExpiry=mode==='preview-expiry';
+const scanFinalReplay=mode==='scan-final-replay';
 const claimSessionClick=mode==='claim-session-click';
 const claimSession=mode==='claim-session'||claimSessionClick;
 const claimIntent=mode==='claim-intent'||claimAccount||claimExpiry||claimSession;
@@ -28,10 +29,10 @@ const claimRecovery=claimReload||claimIntent||claimAlbum;
 if(mixed)assert.match(legacyRef||'',/^[0-9a-f]{40}$/,'Pass the deployed legacy client SHA.');
 const legacyLobby=mixed?execFileSync('git',['show',legacyRef+':chaotic-lobby.js'],{cwd:new URL('..',import.meta.url),encoding:'utf8'}):null;
 const legacyActivation=mode==='legacy-activation';
-const gameBootstrap=mode==='journey-activated'||legacyActivation||mixed||claimRecovery||previewExpiry;
+const gameBootstrap=mode==='journey-activated'||legacyActivation||mixed||claimRecovery||previewExpiry||scanFinalReplay;
 const pauseDuringJourney=mode==='journey-paused'||mode==='journey-activated'||mixed;
 const journey=mode==='journey'||pauseDuringJourney;
-const withDecks=journey||claimRecovery;
+const withDecks=journey||claimRecovery||scanFinalReplay;
 const fromMap=mode==='map'||withDecks||previewExpiry;
 const discardFromAlbum=mode==='album';
 assert.ok(container&&database,'Pass a disposable PostgreSQL container and database.');
@@ -318,6 +319,8 @@ const testScript=actor=>`<pre id="test-result">pending</pre><script src="/cartas
   await until(()=>{
    if(get('tela-detalhe-carta').style.display==='flex')return true;
    if(${previewExpiry}&&get('mensagem-global')?.innerText.includes('Autorização de captura expirada'))return true;
+   if(${scanFinalReplay}&&get('mensagem-global')?.innerText.includes('SINAL PERDIDO'))
+    throw Error('The scanner lost a win already committed in PostgreSQL');
    if(fromMap&&!phase&&document.querySelector('.alvo-circulo.atingido')){
     sessionStorage.setItem('phase','active');
     location.reload();
@@ -342,7 +345,7 @@ const testScript=actor=>`<pre id="test-result">pending</pre><script src="/cartas
    return;
   }
   if(Number(get('stat-energia').innerText)<15||window.inventario.some(c=>c.nome==='Duardin'))throw Error('DNA preview');
-  if(fromMap&&phase!=='won'){
+  if(fromMap&&phase!=='won'&&!${scanFinalReplay}){
    sessionStorage.setItem('phase','won');
    location.reload();
    return;
@@ -395,6 +398,7 @@ const claimAttempts=[];
 const claimReceipts=[];
 const captureErrors=[];
 const previewCards=[];
+const winningScans=[];
 let interruptedClaim;
 function captureProgress(){
  return JSON.parse(pg(`select jsonb_build_object('capture_id',r.capture_id,'claimed_at',r.claimed_at,'album',n.data)
@@ -629,6 +633,20 @@ const server=createServer(async(req,res)=>{
    const query=`${signed(actor)} select public.${method}(${allowed[method].map(key=>sql(args[key])).join(',')});`;
    const result=expiredPreview||(claim&&claimExpiry)?pg(query,'-v','VERBOSITY=verbose'):pg(query);
    const data=JSON.parse(result);
+   if(scanFinalReplay&&method==='chaotic_scan_duardin_frame'&&data.status==='won'){
+    winningScans.push({args,data});
+    if(winningScans.length===1){
+     // Close a response that has begun, so Chromium cannot transparently replay the HTTP request.
+     res.writeHead(200,{'Content-Type':'application/json'});
+     res.write('{"data":');
+     const wait=Number(pg(`select greatest(0,ceil(extract(epoch from started_at+interval '10 seconds'-clock_timestamp())*1000))
+      from chaotic_internal.duardin_scanner_encounters where encounter_id='${encounter}';`));
+     await delay(wait+300);
+     return res.destroy();
+    }
+    assert.equal(pg(`select started_at+interval '10 seconds'<=clock_timestamp()
+     from chaotic_internal.duardin_scanner_encounters where encounter_id='${encounter}';`),'t');
+   }
    if(claimRecovery&&method==='chaotic_preview_duardin_capture'){
     previewCards.push(data.card);
     if(claimAlbum&&claimReceipts.length>0)discardChecks.push({phase,discarded:data.discarded===true});
@@ -901,6 +919,15 @@ try {
  })`,returnByValue:true},sessionId)).result.value;
  assert.equal(state,'PASS',`UI: ${diagnosis}; RPCs: ${rpcCalls.join(', ')}`);
  if(!legacyActivation)assert.equal(pg(`select count(*) from chaotic_internal.duardin_capture_receipts where owner_id='${owner}' and claimed_at is not null`),claimExpiry||previewExpiry?'0':'1');
+ if(scanFinalReplay){
+  assert.equal(winningScans.length,2);
+  assert.deepEqual(winningScans[0],winningScans[1]);
+  assert.equal(pg(`select count(*) from chaotic_internal.duardin_scanner_presses
+   where encounter_id='${encounter}' and request_id=${sql(winningScans[0].args.p_request_id)};`),'1');
+  assert.equal(rpcCalls.filter(method=>method==='chaotic_preview_duardin_capture').length,2);
+  assert.equal(rpcCalls.filter(method=>method==='chaotic_claim_duardin_capture').length,1);
+  console.log('PASS: the scanner replayed the same fourth hit after a lost reply and the deadline, then saved one DNA card.');
+ }
  if(claimRecovery){
   assert.deepEqual(claimAttempts,[
    {actor:owner,phase:claimIntent?'claim-clicked':'won',id:encounter},

@@ -307,6 +307,7 @@ fi
 bash "$fixture_dir/duardin-scanner-concurrency.test.sh" "$container" "$work" pause
 browser_mode=journey-paused
 if [[ "$mode" == full ]]; then
+  node "$fixture_dir/duardin-scanner-browser.test.mjs" "$container" "$work" scan-final-replay
   node "$fixture_dir/duardin-scanner-browser.test.mjs" "$container" "$work" claim-reload
   node "$fixture_dir/duardin-scanner-browser.test.mjs" "$container" "$work" claim-intent
   node "$fixture_dir/duardin-scanner-browser.test.mjs" "$container" "$work" claim-account

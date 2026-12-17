@@ -626,8 +626,13 @@ async function lerAcertoDuardin(captura) {
     const {quadro, id} = captura.leitura;
     captura.lendo = true;
     try {
-        const resultado = await rpcCapturaDuardin('chaotic_scan_duardin_frame', {
+        const args = {
             p_encounter_id: captura.id, p_request_id: id, p_frame: quadro
+        };
+        const resultado = await rpcCapturaDuardin('chaotic_scan_duardin_frame', args).catch(error => {
+            if (capturaDuardin !== captura || error.code) throw error;
+            // A leitura pode ter sido gravada antes de a resposta se perder.
+            return rpcCapturaDuardin('chaotic_scan_duardin_frame', args);
         });
         if (capturaDuardin !== captura) return;
         captura.confirmado = quadro;
