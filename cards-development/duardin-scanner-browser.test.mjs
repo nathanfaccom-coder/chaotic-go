@@ -10,10 +10,11 @@ import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 
 const [container,database,mode,legacyRef]=process.argv.slice(2);
-assert.ok(!mode||['map','album','claim-reload','claim-intent','claim-account','claim-expiry','claim-session','claim-session-click','claim-album','claim-stale','claim-discarded','claim-discarded-stale','journey','journey-paused','journey-activated','legacy-activation','mixed-version'].includes(mode),'Unknown scanner fixture mode.');
+assert.ok(!mode||['map','album','claim-reload','claim-intent','claim-account','claim-expiry','claim-expiry-click','claim-session','claim-session-click','claim-album','claim-stale','claim-discarded','claim-discarded-stale','journey','journey-paused','journey-activated','legacy-activation','mixed-version'].includes(mode),'Unknown scanner fixture mode.');
 const mixed=mode==='mixed-version';
 const claimAccount=mode==='claim-account';
-const claimExpiry=mode==='claim-expiry';
+const claimExpiryClick=mode==='claim-expiry-click';
+const claimExpiry=mode==='claim-expiry'||claimExpiryClick;
 const claimSessionClick=mode==='claim-session-click';
 const claimSession=mode==='claim-session'||claimSessionClick;
 const claimIntent=mode==='claim-intent'||claimAccount||claimExpiry||claimSession;
@@ -338,6 +339,13 @@ const testScript=actor=>`<pre id="test-result">pending</pre><script src="/cartas
   }
   if(${claimIntent})sessionStorage.setItem('phase','claim-clicked');
   get('btn-acao-dir').click(); get('btn-acao-dir').click();
+  if(${claimExpiryClick}){
+   await until(()=>!get('btn-acao-dir').disabled&&get('mensagem-global')?.innerText==='Autorização de captura expirada');
+   await until(()=>get('tela-mapa').style.display==='flex'&&get('tela-detalhe-carta').style.display!=='flex'&&markers().length===0);
+   sessionStorage.setItem('phase','claim-expired');
+   location.reload();
+   return;
+  }
   if(${claimRecovery}){
    await until(()=>!get('btn-acao-dir').disabled);
    if(${claimAlbum}&&get('mensagem-global')?.innerText!==${JSON.stringify(albumWarning)})
@@ -593,7 +601,7 @@ const server=createServer(async(req,res)=>{
      interruptedClaim=captureProgress();
      if(claimExpiry)pg(`update chaotic_internal.duardin_capture_receipts
       set expires_at=statement_timestamp()-interval '1 second' where capture_id='${encounter}';`);
-     if(!claimSessionClick)return await interruptClaimResponse(res);
+     if(!claimSessionClick&&!claimExpiryClick)return await interruptClaimResponse(res);
     }
     if(claimSession&&phase===(claimSessionClick?'claim-clicked':'claim-pending')){
      const error={code:'PGRST301',message:'JWT expired'};
@@ -880,7 +888,7 @@ try {
  if(claimRecovery){
   assert.deepEqual(claimAttempts,[
    {actor:owner,phase:claimIntent?'claim-clicked':'won',id:encounter},
-   ...(!claimSessionClick?[{actor:owner,phase:'claim-pending',id:encounter}]:[]),
+   ...(!claimSessionClick&&!claimExpiryClick?[{actor:owner,phase:'claim-pending',id:encounter}]:[]),
    ...(claimReload?[{actor:owner,phase:'claim-retry',id:encounter}]:[]),
    ...(claimSession?[{actor:owner,phase:'claim-authenticated',id:encounter}]:[])
   ],'Expected one replay after each interruption and no replay after the result was final.');
@@ -890,7 +898,9 @@ try {
   assert.deepEqual(interruptedClaim,{capture_id:encounter,claimed_at:null,album:baseline});
   assert.deepEqual(captureProgress(),interruptedClaim);
   assert.equal(pg(`select count(*) from public.chaotic_game_nodes where user_id='${owner}' and node_path like 'decks/%'`),'0');
-  console.log('PASS: the expired authorization was shown once, dropped from the map, and was not replayed on reload. Album and decks were unchanged.');
+  console.log(claimExpiryClick
+   ? 'PASS: an expired Guardar returned to the radar, removed the marker and did not claim again on reload. Album and decks were unchanged.'
+   : 'PASS: the expired authorization was shown once, dropped from the map, and was not replayed on reload. Album and decks were unchanged.');
  }else if(claimRecovery){
   if(claimSession)assert.equal(sessionReauthenticated,true);
   if(claimAccount){

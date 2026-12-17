@@ -685,7 +685,12 @@ async function guardarDuardin() {
         capturaDuardin = null;
         voltarAoRadar();
     } catch (error) {
-        if (capturaDuardin === captura) mostrarErroResgateDuardin(error);
+        if (capturaDuardin !== captura) return;
+        if (error.code === erroCapturaDuardinExpirada) {
+            capturaDuardin = null;
+            voltarAoRadar();
+        }
+        mostrarErroResgateDuardin(error);
     } finally {
         captura.guardando = false;
         botao.disabled = false;
