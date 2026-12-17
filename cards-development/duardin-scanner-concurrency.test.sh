@@ -48,6 +48,11 @@ wait_for_session(){
 
 first="duardin-scan-first-$$"
 second="duardin-scan-second-$$"
+wait_for_second_to_block(){
+  wait_for_session "$second" "wait_event_type='Lock' and exists (
+    select 1 from pg_stat_activity blocker where blocker.application_name='$first'
+      and blocker.pid=any(pg_blocking_pids(pg_stat_activity.pid)))"
+}
 authenticate="set request.jwt.claim.sub='$owner'; set role authenticated;"
 attempt="select public.chaotic_scan_duardin_frame('$encounter','$press',19);"
 "${pg[@]}" -c "set application_name='$first'; begin;
@@ -57,7 +62,7 @@ first_pid=$!
 wait_for_session "$first" "wait_event='PgSleep'"
 "${pg[@]}" -c "set application_name='$second'; $authenticate $attempt" >"$receipts/second" &
 second_pid=$!
-wait_for_session "$second" "wait_event_type='Lock'"
+wait_for_second_to_block
 wait "$first_pid"
 wait "$second_pid"
 first_pid=
@@ -87,7 +92,7 @@ if [[ "$mode" == map ]]; then
   wait_for_session "$first" "wait_event='PgSleep'"
   "${pg[@]}" -c "set application_name='$second'; $authenticate $attempt" >"$receipts/second" &
   second_pid=$!
-  wait_for_session "$second" "wait_event_type='Lock'"
+  wait_for_second_to_block
   wait "$first_pid"
   wait "$second_pid"
   first_pid=
@@ -99,20 +104,39 @@ if [[ "$mode" == map ]]; then
 fi
 
 if [[ "$mode" == pause ]]; then
+  pause="update chaotic_internal.duardin_capture_control set enabled=false where singleton;"
   "${pg[@]}" -c "set application_name='$first'; begin;
-    update chaotic_internal.duardin_capture_control set enabled=false where singleton;
-    select pg_sleep(5); commit;" >"$receipts/first" &
+    $pause select pg_sleep(5); commit;" >"$receipts/first" &
   first_pid=$!
   wait_for_session "$first" "wait_event='PgSleep'"
   "${pg[@]}" -c "set application_name='$second'; $authenticate $attempt" >"$receipts/second" 2>&1 &
   second_pid=$!
-  wait_for_session "$second" "wait_event_type='Lock'"
+  wait_for_second_to_block
   wait "$first_pid"
   if wait "$second_pid"; then
     echo 'Starting a new scan succeeded after a concurrent pause committed.' >&2
     exit 1
   fi
+  first_pid=
+  second_pid=
   rg -q 'Captura de Duardin temporariamente suspensa' "$receipts/second"
   test "$("${pg[@]}" -c "select started_at is null from chaotic_internal.duardin_scanner_encounters where encounter_id='$marker'")" = t
   echo 'PASS: a radar start waited for the concurrent pause and left its marker unstarted.'
+
+  "${pg[@]}" -c 'update chaotic_internal.duardin_capture_control set enabled=true where singleton'
+  "${pg[@]}" -c "set application_name='$first'; begin; $authenticate $attempt select pg_sleep(4); commit;" >"$receipts/first" &
+  first_pid=$!
+  wait_for_session "$first" "wait_event='PgSleep'"
+  "${pg[@]}" -c "set application_name='$second'; $pause" >"$receipts/second" &
+  second_pid=$!
+  wait_for_second_to_block
+  wait "$first_pid"
+  wait "$second_pid"
+  first_pid=
+  second_pid=
+  test "$("${pg[@]}" -c 'select enabled from chaotic_internal.duardin_capture_control where singleton')" = f
+  snapshot=$(head -n 1 "$receipts/first")
+  [[ "$snapshot" == *'"status": "active"'* ]]
+  test "$snapshot" = "$("${pg[@]}" -c "$authenticate $attempt")"
+  echo 'PASS: the pause waited for the admitted radar opening, then the scanner resumed with the same schedule and deadline.'
 fi
