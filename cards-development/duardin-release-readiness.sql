@@ -70,6 +70,10 @@ with native_functions(signature, expected) as (
  union all
  select name, 'present', case when to_regclass(name) is not null then 'present' end from native_relations
  union all
+ select 'supabase_realtime publication', 'explicit tables',
+  (select case when puballtables then 'FOR ALL TABLES' else 'explicit tables' end
+   from pg_publication where pubname='supabase_realtime')
+ union all
  select 'authenticated EXECUTE on '||signature, 'true',
   has_function_privilege(to_regrole('authenticated'),to_regprocedure(signature),'EXECUTE')::text from native_entry_points
  union all

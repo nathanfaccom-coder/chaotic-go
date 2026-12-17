@@ -166,6 +166,23 @@ docker exec "$container" pg_dump -U postgres --format=custom "$work" >"$temp/bas
 docker exec "$container" createdb -U postgres -T "$work" "$failed"
 databases+=("$failed")
 if [[ "$mode" == full ]]; then
+  pg "$failed" -c 'alter publication supabase_realtime rename to duardin_test_native_realtime'
+  readiness=$(release_readiness "$failed")
+  test "$(cut -d '|' -f 3 <<<"$readiness")" = 1
+  rg -q 'supabase_realtime publication' <<<"$readiness"
+  rg -q '"observed": null' <<<"$readiness"
+  expect_rollback 'publication "supabase_realtime" does not exist'
+  pg "$failed" -c 'create publication supabase_realtime for all tables'
+  readiness=$(release_readiness "$failed")
+  test "$(cut -d '|' -f 3 <<<"$readiness")" = 1
+  rg -q 'supabase_realtime publication' <<<"$readiness"
+  rg -q '"observed": "FOR ALL TABLES"' <<<"$readiness"
+  expect_rollback 'publication "supabase_realtime" is defined as FOR ALL TABLES'
+  pg "$failed" <<'SQL'
+drop publication supabase_realtime;
+alter publication duardin_test_native_realtime rename to supabase_realtime;
+SQL
+  echo 'PASS: readiness identified incompatible Realtime publications and both installation failures rolled back.'
   pg "$failed" <<'SQL'
 do $test$
 declare native text:=pg_get_functiondef('public.chaotic_apply_preview_3x3_training_sopro_115(uuid,integer)'::regprocedure);
