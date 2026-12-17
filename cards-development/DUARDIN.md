@@ -749,7 +749,8 @@ A proteção contra veneno zera apenas o dano daquele evento; não cura nem reti
 
 ## Reenvio do resgate durante descarte
 
-- As corridas anteriores verificavam reenvios do mesmo resgate, dois encontros no mesmo álbum e o descarte durante uma gravação antiga do álbum. O novo caso de `duardin-capture-concurrency.test.sh` executa o reenvio do recibo e o descarte explícito da mesma carta em duas sessões e nas duas ordens. O teste confirma em `pg_blocking_pids` qual sessão está prendendo a outra.
+- As corridas anteriores verificavam reenvios do mesmo resgate, dois encontros no mesmo álbum e o descarte durante uma gravação antiga do álbum. O novo caso de `duardin-capture-concurrency.test.sh` executa o reenvio do recibo e o descarte explícito da mesma carta em duas sessões e nas duas ordens. O teste confirma em `pg_blocking_pids` qual sessão bloqueia a outra.
 - No PostgreSQL 17.11 isolado, as duas ordens devolveram o recibo original, mantiveram os dois descartes gravados e preservaram os outros exemplares e o favorito legado. `duardin-capture-release.test.sh` agora inclui essas corridas, junto com as anteriores, na suíte integral.
 - A base nativa passou nas 68 verificações de prontidão. O fingerprint original do ataque 105 foi `6edf1778104ce00d6d9804d38f8f8e5a` e os 26 cenários integrados passaram. O pacote SQL foi idêntico na branch e na projeção com `main`, que passou nos 753 testes JavaScript.
-- Próxima ação. Registrar a conclusão da suíte integral. O perfil oficial de Maxxor aguarda autorização expressa por escrito.
+- A suíte integral saiu com código zero, incluindo as corridas de instalação, captura, descarte, pausa e reflexão, a jornada do radar ao álbum, Proteção e Contra-ataque em partidas controladas 1x1 e 3x3 e a restauração do backup pré-migração.
+- Próxima ação. Após o registro de autorização expressa por escrito, conferir o PNG oficial de Maxxor no caminho do perfil e revalidar a prontidão da candidata 0.1.134 antes da sequência de liberação.
