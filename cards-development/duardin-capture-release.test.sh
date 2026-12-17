@@ -41,6 +41,14 @@ release_readiness(){
   pg "$1" -c 'set search_path = pg_catalog' -f - <"$fixture_dir/duardin-release-readiness.sql"
 }
 
+release_function_signatures(){
+  pg "$1" -c 'set search_path = pg_catalog' -f - <<'SQL' | LC_ALL=C sort -u
+select format('%I.%I(%s)', n.nspname, p.proname, replace(oidvectortypes(p.proargtypes), ', ', ','))
+from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+where n.nspname in ('public','chaotic_internal') and p.prokind='f';
+SQL
+}
+
 schema_digest(){
   {
     # Restore can reparse an equivalent CHECK and remove redundant parentheses.
@@ -196,7 +204,10 @@ if [[ "$mode" == full ]]; then
     pg "$failed" -c "drop table $object"
   done
   echo 'PASS: readiness detected isolated Duardin tables left by a partial installation and the package rolled back.'
-  for signature in 'public.chaotic_preview_duardin_capture(uuid)' 'public.chaotic_scan_duardin_frame(uuid,uuid,integer)'; do
+  for signature in 'public.chaotic_preview_duardin_capture(uuid)' \
+    'public.chaotic_scan_duardin_frame(uuid,uuid,integer)' \
+    'public.chaotic_preview_duardin_borrowed_105_reflection(uuid,integer,text)' \
+    'public.chaotic_respond_preview_duardin_1x1_reflection(uuid,integer,text)'; do
     pg "$failed" -c "create function $signature returns jsonb language sql as 'select null::jsonb'"
     readiness=$(release_readiness "$failed")
     test "$(cut -d '|' -f 3 <<<"$readiness")" = 1
@@ -206,7 +217,7 @@ if [[ "$mode" == full ]]; then
     expect_rollback "function \"${function_name##*.}\" already exists with same argument types"
     pg "$failed" -c "drop function $signature"
   done
-  echo 'PASS: readiness detected isolated capture and radar functions and the package rolled back.'
+  echo 'PASS: readiness detected isolated capture, radar and combat functions and the package rolled back.'
   pg "$failed" -c 'alter publication supabase_realtime rename to duardin_test_native_realtime'
   readiness=$(release_readiness "$failed")
   test "$(cut -d '|' -f 3 <<<"$readiness")" = 1
@@ -282,6 +293,19 @@ if [[ "$mode" == full ]]; then
   install_concurrently "$work" commit
   test "$(schema_digest "$failed")" = "$(schema_digest "$work")"
   test "$(legacy_digest "$failed")" = "$original_data"
+  native_functions=$(release_function_signatures "$baseline")
+  installed_functions=$(release_function_signatures "$work")
+  new_functions=$(LC_ALL=C comm -13 <(printf '%s\n' "$native_functions") <(printf '%s\n' "$installed_functions"))
+  readiness=$(release_readiness "$work")
+  reported_functions=$(node -e '
+    const {readFileSync} = require("node:fs");
+    const differences = JSON.parse(readFileSync(0, "utf8").trim().split("|").slice(3).join("|"));
+    for (const {object, expected, observed} of differences) {
+      if (expected === "absent" && observed === "present" && object.endsWith(")")) console.log(object);
+    }
+  ' <<<"$readiness" | LC_ALL=C sort -u)
+  diff -u <(printf '%s\n' "$new_functions") <(printf '%s\n' "$reported_functions")
+  echo 'PASS: readiness matched every function added by the package, including overloads.'
 else
   session_path=$(pg "$work" -c 'set search_path = pg_catalog' -f - -c 'show search_path' <"$temp/capture.sql" | tail -n 1)
   test "$session_path" = pg_catalog
