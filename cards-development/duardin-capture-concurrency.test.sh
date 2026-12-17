@@ -49,7 +49,7 @@ race(){
   "${pg[@]}" -c "set application_name='$first_name'; $session begin; $first select pg_sleep(5); $finish;" >"$receipts/first" &
   first_pid=$!
   wait_for_session "$first_name" "wait_event='PgSleep'"
-  "${pg[@]}" -c "set application_name='$second_name'; $session $second" >"$receipts/second" 2>&1 &
+  "${pg[@]}" -v VERBOSITY=verbose -c "set application_name='$second_name'; $session $second" >"$receipts/second" 2>&1 &
   second_pid=$!
   wait_for_session "$second_name" "wait_event_type='Lock' and exists (
     select 1 from pg_stat_activity blocker where blocker.application_name='$first_name'
@@ -67,6 +67,27 @@ race(){
   first_pid=
   second_pid=
 }
+
+expect_expired_claim(){
+  local capture=$1 lock_request=$2
+  local album_where="where user_id='$owner' and node_path='album'"
+  local original_album
+  original_album=$("${pg[@]}" -c "select data from public.chaotic_game_nodes $album_where")
+  "${pg[@]}" -c "set role service_role;
+    select public.chaotic_authorize_duardin_capture('$capture','$owner',clock_timestamp()+interval '3 seconds');" >/dev/null
+  race authenticated "$lock_request" "select public.chaotic_claim_duardin_capture('$capture');" \
+    'PDU01: Autorização de captura expirada'
+  test "$("${pg[@]}" -c "select claimed_at is null from chaotic_internal.duardin_capture_receipts where capture_id='$capture'")" = t
+  test "$("${pg[@]}" -c "select data from public.chaotic_game_nodes $album_where")" = "$original_album"
+}
+
+ids=$("${pg[@]}" -c 'select gen_random_uuid(),gen_random_uuid()')
+IFS='|' read -r receipt_deadline album_deadline <<< "$ids"
+expect_expired_claim "$receipt_deadline" "reset role; select capture_id from chaotic_internal.duardin_capture_receipts
+  where capture_id='$receipt_deadline' for update;"
+expect_expired_claim "$album_deadline" "select user_id from public.chaotic_game_nodes
+  where user_id='$owner' and node_path='album' for update;"
+echo 'PASS: claims that expired behind the receipt or album lock left both the receipt and the album unchanged.'
 
 issue="select public.chaotic_authorize_duardin_capture('$first_capture','$owner','$expiry');"
 expiring_issue="select public.chaotic_authorize_duardin_capture('$first_capture','$owner',statement_timestamp()+interval '2 seconds');"

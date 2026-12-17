@@ -85,14 +85,16 @@ $fn$;
 revoke all on function public.chaotic_authorize_duardin_capture(uuid,uuid,timestamptz) from public,anon,authenticated,service_role;
 grant execute on function public.chaotic_authorize_duardin_capture(uuid,uuid,timestamptz) to service_role;
 
-create function chaotic_internal.describe_duardin_capture(capture chaotic_internal.duardin_capture_receipts)
+create function chaotic_internal.describe_duardin_capture(
+ capture chaotic_internal.duardin_capture_receipts,p_checked_at timestamptz
+)
 returns jsonb language plpgsql stable security invoker set search_path='' set timezone='UTC'
 as $fn$
 begin
  if auth.uid() is null then raise exception 'Faça login para resgatar a captura';end if;
  if capture.capture_id is null or capture.owner_id is distinct from auth.uid()
  then raise exception 'Captura de Duardin não autorizada';end if;
- if capture.claimed_at is null and capture.expires_at<=statement_timestamp()
+ if capture.claimed_at is null and capture.expires_at<=p_checked_at
  then raise exception 'Autorização de captura expirada' using errcode='PDU01';end if;
  return jsonb_build_object('capture_id',capture.capture_id,'catalog_id',17,
   'expires_at',capture.expires_at,'claimed_at',capture.claimed_at,
@@ -101,7 +103,7 @@ begin
    'favorito',false,'quantidade',1,'elementos',jsonb_build_array('Fogo','Terra'),'stats',capture.dna));
 end;
 $fn$;
-revoke all on function chaotic_internal.describe_duardin_capture(chaotic_internal.duardin_capture_receipts)
+revoke all on function chaotic_internal.describe_duardin_capture(chaotic_internal.duardin_capture_receipts,timestamptz)
  from public,anon,authenticated,service_role;
 
 create function public.chaotic_preview_duardin_capture(p_capture_id uuid)
@@ -113,7 +115,7 @@ declare
 begin
  select * into capture from chaotic_internal.duardin_capture_receipts
   where capture_id=p_capture_id and owner_id=auth.uid();
- receipt:=chaotic_internal.describe_duardin_capture(capture);
+ receipt:=chaotic_internal.describe_duardin_capture(capture,statement_timestamp());
  if capture.discarded_at is not null then
   return receipt||'{"discarded":true}'::jsonb;
  end if;
@@ -133,10 +135,11 @@ declare
  card jsonb;
  card_id text;
  album jsonb;
+ claim_time timestamptz;
 begin
  select * into capture from chaotic_internal.duardin_capture_receipts
   where capture_id=p_capture_id and owner_id=caller for update;
- receipt:=chaotic_internal.describe_duardin_capture(capture);
+ receipt:=chaotic_internal.describe_duardin_capture(capture,clock_timestamp());
  if capture.claimed_at is not null then return receipt;end if;
  card:=receipt->'card';
  card_id:=card->>'id';
@@ -156,11 +159,14 @@ begin
  else
   raise exception 'Formato do álbum não suportado para captura';
  end if;
- update public.chaotic_game_nodes set data=album,updated_at=statement_timestamp()
+ -- Recheck the deadline after locking the album, which can wait independently of the receipt.
+ claim_time:=clock_timestamp();
+ perform chaotic_internal.describe_duardin_capture(capture,claim_time);
+ update public.chaotic_game_nodes set data=album,updated_at=claim_time
   where user_id=caller and node_path='album';
- update chaotic_internal.duardin_capture_receipts set claimed_at=statement_timestamp()
+ update chaotic_internal.duardin_capture_receipts set claimed_at=claim_time
   where capture_id=p_capture_id returning * into capture;
- return chaotic_internal.describe_duardin_capture(capture);
+ return chaotic_internal.describe_duardin_capture(capture,claim_time);
 end;
 $fn$;
 revoke all on function public.chaotic_claim_duardin_capture(uuid) from public,anon,authenticated,service_role;
