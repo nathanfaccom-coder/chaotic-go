@@ -289,13 +289,30 @@ SQL
   rg -Fq '"object": "supabase_realtime public.chaotic_game_nodes"' <<<"$readiness"
   rg -Fq '"object": "supabase_realtime public.chaotic_match_turns"' <<<"$readiness"
   rg -Fq '"observed": "missing"' <<<"$readiness"
+  echo 'PASS: readiness detected omitted Realtime updates and missing album and turn subscriptions.'
+  pg "$failed" <<'SQL'
+alter publication supabase_realtime add table public.chaotic_match_turns,
+ public.chaotic_game_nodes (user_id,node_path);
+SQL
+  readiness=$(release_readiness "$failed")
+  test "$(cut -d '|' -f 3 <<<"$readiness")" = 1
+  rg -Fq '"object": "supabase_realtime public.chaotic_game_nodes"' <<<"$readiness"
+  rg -Fq '"observed": "missing columns: data"' <<<"$readiness"
+  pg "$failed" <<'SQL'
+alter publication supabase_realtime drop table public.chaotic_game_nodes;
+alter publication supabase_realtime add table public.chaotic_game_nodes where (node_path <> 'album');
+SQL
+  readiness=$(release_readiness "$failed")
+  test "$(cut -d '|' -f 3 <<<"$readiness")" = 1
+  rg -Fq '"object": "supabase_realtime public.chaotic_game_nodes"' <<<"$readiness"
+  rg -Fq '"observed": "row filter"' <<<"$readiness"
   pg "$failed" <<'SQL'
 drop publication supabase_realtime;
 alter publication duardin_test_native_realtime rename to supabase_realtime;
 SQL
   readiness=$(release_readiness "$failed")
   [[ "$readiness" == *'|0|[]' ]]
-  echo 'PASS: readiness detected omitted Realtime updates and missing album and turn subscriptions.'
+  echo 'PASS: readiness detected missing Realtime album payload columns and row filters.'
   pg "$failed" <<'SQL'
 do $test$
 declare native text:=pg_get_functiondef('public.chaotic_apply_preview_3x3_training_sopro_115(uuid,integer)'::regprocedure);

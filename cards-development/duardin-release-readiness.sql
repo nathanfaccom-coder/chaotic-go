@@ -255,11 +255,17 @@ with native_functions(signature, expected) as (
 ), realtime_publication as (
  select pubname, puballtables, pubinsert, pubupdate, pubdelete
  from pg_publication where pubname='supabase_realtime'
-), native_realtime_tables(table_name) as (
- -- Native signals consumed by the album bridge and the DROME room subscription.
- values ('chaotic_game_nodes'), ('chaotic_lobbies'), ('chaotic_match_events'), ('chaotic_match_turns'),
-  ('chaotic_preview_3x3_defense_windows'), ('chaotic_preview_3x3_training_damage_events'),
-  ('chaotic_preview_3x3_training_knockouts'), ('chaotic_preview_3x3_training_outcomes')
+), native_realtime_tables(table_name, required_columns) as (
+ -- The album bridge consumes the row payload. The DROME filters by room and then reloads it.
+ values
+  ('chaotic_game_nodes', array['user_id','node_path','data']::name[]),
+  ('chaotic_lobbies', array['id']::name[]),
+  ('chaotic_match_events', array['lobby_id']::name[]),
+  ('chaotic_match_turns', array['lobby_id']::name[]),
+  ('chaotic_preview_3x3_defense_windows', array['lobby_id']::name[]),
+  ('chaotic_preview_3x3_training_damage_events', array['lobby_id']::name[]),
+  ('chaotic_preview_3x3_training_knockouts', array['lobby_id']::name[]),
+  ('chaotic_preview_3x3_training_outcomes', array['lobby_id']::name[])
 ), checks(object, expected, observed) as (
  select signature, expected, md5(pg_get_functiondef(to_regprocedure(signature))) from native_functions
  union all
@@ -274,7 +280,11 @@ with native_functions(signature, expected) as (
  from realtime_publication where not puballtables
  union all
  select 'supabase_realtime public.'||n.table_name, 'published',
-  case when t.tablename is null then 'missing' else 'published' end
+  case when t.tablename is null then 'missing'
+   when t.rowfilter is not null then 'row filter'
+   when not (t.attnames @> n.required_columns) then 'missing columns: '||array_to_string(
+    array(select c from unnest(n.required_columns) as required(c) where not (c=any(t.attnames))), ',')
+   else 'published' end
  from realtime_publication p cross join native_realtime_tables n
  left join pg_publication_tables t on t.pubname=p.pubname and t.schemaname='public' and t.tablename=n.table_name
  where not p.puballtables
