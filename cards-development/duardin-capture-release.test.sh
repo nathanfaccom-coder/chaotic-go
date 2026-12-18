@@ -313,6 +313,36 @@ SQL
   readiness=$(release_readiness "$failed")
   [[ "$readiness" == *'|0|[]' ]]
   echo 'PASS: readiness detected missing Realtime album payload columns and row filters.'
+  damage_table=public.chaotic_preview_3x3_training_damage_events
+  hp_check=chaotic_preview_3x3_training_elemental_hp_after
+  hp_definition=$(pg "$failed" -c "select pg_get_constraintdef(oid) from pg_constraint
+    where conrelid='$damage_table'::regclass and conname='$hp_check'")
+  pg "$failed" -c "alter table $damage_table drop constraint $hp_check"
+  readiness=$(release_readiness "$failed")
+  test "$(cut -d '|' -f 3 <<<"$readiness")" = 1
+  rg -Fq "\"object\": \"$hp_check\"" <<<"$readiness"
+  rg -Fq '"observed": null' <<<"$readiness"
+  expect_rollback "constraint \"$hp_check\" of relation \"${damage_table##*.}\" does not exist"
+  pg "$failed" -c "alter table $damage_table add constraint $hp_check $hp_definition not valid"
+  readiness=$(release_readiness "$failed")
+  test "$(cut -d '|' -f 3 <<<"$readiness")" = 1
+  rg -Fq "\"object\": \"$hp_check\"" <<<"$readiness"
+  rg -Fq '"observed": "not validated"' <<<"$readiness"
+  pg "$failed" -c "alter table $damage_table validate constraint $hp_check"
+  spend_table=public.chaotic_preview_3x3_attack_spends
+  spend_check=chaotic_preview_3x3_training_settlement_consistency
+  spend_definition=$(pg "$failed" -c "select pg_get_constraintdef(oid) from pg_constraint
+    where conrelid='$spend_table'::regclass and conname='$spend_check'")
+  pg "$failed" -c "alter table $spend_table drop constraint $spend_check, add constraint $spend_check check (true)"
+  readiness=$(release_readiness "$failed")
+  test "$(cut -d '|' -f 3 <<<"$readiness")" = 1
+  rg -Fq "\"object\": \"$spend_check\"" <<<"$readiness"
+  rg -q '"observed": "[0-9a-f]{32}"' <<<"$readiness"
+  expect_rollback 'As regras de pagamento mudaram; revise a integração Duardin 107'
+  pg "$failed" -c "alter table $spend_table drop constraint $spend_check, add constraint $spend_check $spend_definition"
+  readiness=$(release_readiness "$failed")
+  [[ "$readiness" == *'|0|[]' ]]
+  echo 'PASS: readiness detected missing, unvalidated and changed native combat constraints.'
   pg "$failed" <<'SQL'
 do $test$
 declare native text:=pg_get_functiondef('public.chaotic_apply_preview_3x3_training_sopro_115(uuid,integer)'::regprocedure);

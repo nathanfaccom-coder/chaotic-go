@@ -241,11 +241,20 @@ with native_functions(signature, expected) as (
 ), preparation as (
  select pg_get_functiondef(to_regprocedure('public.chaotic_prepare_preview_3x3_allies(uuid,integer,integer)')) as definition,
   $anchor$  card_name:=one_card->>'nome';$anchor$ as anchor
-), constraints as (
- select c.conrelid, c.conname, c.convalidated, md5(pg_get_constraintdef(c.oid)) as fingerprint
+), native_constraints(table_name, constraint_name, expected) as (
+ -- Native constraints that the release extends or replaces.
+ values
+  ('public.chaotic_preview_3x3_attack_spends', 'chaotic_preview_3x3_training_settlement_consistency', '9b4042b69da00776446379301200ff7d'),
+  ('public.chaotic_preview_3x3_borrowed_105_base_events', 'chaotic_preview_3x3_borrowed_105_base_events_nonnegative_hp_che', 'af683c5816022f64f9643183ab18ed15'),
+  ('public.chaotic_preview_3x3_hp_wallets', 'chaotic_preview_3x3_training_hp_bounds', '420d19200bae1001eb353cf1a52343bf'),
+  ('public.chaotic_preview_3x3_training_damage_events', 'chaotic_preview_3x3_training_elemental_attack_catalog_check', 'cf3ee763186aec55a5f6399ec98a6828'),
+  ('public.chaotic_preview_3x3_training_damage_events', 'chaotic_preview_3x3_training_elemental_hp_after', '3d2433b7b36c7e00c137347263d1bcb1'),
+  ('public.chaotic_preview_3x3_training_knockouts', 'chaotic_preview_3x3_knockout_elemental_attack', '1a60bf0bb8d1f83357d2b6f9977541e4'),
+  ('public.chaotic_preview_3x3_training_outcomes', 'chaotic_3x3_result_contact_v0184_fk', '780c00277e0e928f22762082bf062f1f')
+), burst_constraints as (
+ select c.convalidated, md5(pg_get_constraintdef(c.oid)) as fingerprint
  from pg_constraint c
- where c.conrelid in (to_regclass('public.chaotic_preview_3x3_training_outcomes'),
-  to_regclass('public.chaotic_preview_burst_order_plans'))
+ where c.conrelid=to_regclass('public.chaotic_preview_burst_order_plans')
 ), match_select_policies as (
  -- PUBLIC policies apply to authenticated, along with roles whose privileges it inherits.
  select p.* from pg_policy p
@@ -327,18 +336,16 @@ with native_functions(signature, expected) as (
  select 'public.chaotic_prepare_preview_3x3_allies(uuid,integer,integer) anchor', '1',
   ((length(definition)-length(replace(definition,anchor,'')))/length(anchor))::text from preparation
  union all
- select 'chaotic_3x3_result_contact_v0184_fk', '780c00277e0e928f22762082bf062f1f',
-  (select fingerprint from constraints
-    where conrelid=to_regclass('public.chaotic_preview_3x3_training_outcomes')
-      and conname='chaotic_3x3_result_contact_v0184_fk' and convalidated)
+ select constraint_name, expected,
+  case when not c.convalidated then 'not validated' else md5(pg_get_constraintdef(c.oid)) end
+ from native_constraints n
+ left join pg_constraint c on c.conrelid=to_regclass(n.table_name) and c.conname=n.constraint_name
  union all
  select 'Burst expanded order validation when legacy check exists', 'valid',
   case when not exists(
-   select 1 from constraints where conrelid=to_regclass('public.chaotic_preview_burst_order_plans')
-    and fingerprint='6c18501eb48f595d94617a93c106c181')
+   select 1 from burst_constraints where fingerprint='6c18501eb48f595d94617a93c106c181')
   or exists(
-   select 1 from constraints where conrelid=to_regclass('public.chaotic_preview_burst_order_plans')
-    and fingerprint='749edc813f5daa8cadfe42a091752d68' and convalidated)
+   select 1 from burst_constraints where fingerprint='749edc813f5daa8cadfe42a091752d68' and convalidated)
   then 'valid' else 'missing' end
 )
 select current_setting('server_version') as server_version, count(*) as checked,
