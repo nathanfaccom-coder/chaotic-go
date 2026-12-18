@@ -1,4 +1,4 @@
-// Run with Node and Chromium. Pass the deployed 0.1.133 Git revision and optionally slow-worker.
+// Run with Node and Chromium. Pass the deployed 0.1.133 Git revision and optionally slow-worker or late-cache.
 import assert from 'node:assert/strict';
 import {execFileSync, spawn} from 'node:child_process';
 import {once} from 'node:events';
@@ -11,8 +11,9 @@ import {fileURLToPath} from 'node:url';
 
 const [deployedRef,mode]=process.argv.slice(2);
 assert.ok(deployedRef,'Pass the deployed 0.1.133 Git revision.');
-assert.ok(!mode||mode==='slow-worker','Unknown PWA fixture mode.');
+assert.ok(!mode||mode==='slow-worker'||mode==='late-cache','Unknown PWA fixture mode.');
 const slowWorker=mode==='slow-worker';
+const lateCache=mode==='late-cache';
 const repo=fileURLToPath(new URL('..',import.meta.url));
 const scope='/chaotic-go/';
 const cache133='chaotic-go-release-20261116-133';
@@ -36,10 +37,13 @@ const old=new Map(files.filter(path=>!path.startsWith('cards-development/')).map
 const mime={html:'text/html',css:'text/css',png:'image/png',json:'application/json',js:'text/javascript',mjs:'text/javascript'};
 let deployed=false;
 let delayedWorkerAsset=false;
+let releaseHeldAsset;
+let stylesheetOffline=false;
 const server=createServer((req,res)=>{
  const {pathname}=new URL(req.url,'http://127.0.0.1');
  const path=pathname.slice(scope.length);
  if(!pathname.startsWith(scope)||!files.includes(path))return res.writeHead(404).end();
+ if(stylesheetOffline&&req.url===scope+'style.css')return res.destroy();
  const local=join(repo,path);
  const body=deployed?existsSync(local)&&readFileSync(local):old.get(path);
  if(!body)return res.writeHead(404).end();
@@ -49,6 +53,11 @@ const server=createServer((req,res)=>{
  res.setHeader('X-Fixture-Release',deployed?candidate:'133');
  res.setHeader('Cache-Control',['js','mjs'].includes(extension)&&path!=='sw.js'?'public, max-age=3600':'no-store');
  if(req.headers.authorization)return res.end('/* authorized response */');
+ if(lateCache&&path==='logo.png'&&req.headers['x-fixture-hold']==='previous-worker'){
+  releaseHeldAsset=()=>{releaseHeldAsset=null;res.end(body);};
+  server.emit('held-fixture-asset');
+  return;
+ }
  // Delay the install-time cache fill without delaying the page's versioned stylesheet.
  if(slowWorker&&deployed&&!delayedWorkerAsset&&req.url===scope+'style.css'&&req.headers['sec-fetch-dest']==='empty'){
   delayedWorkerAsset=true;
@@ -203,8 +212,36 @@ try{
  assert.match(await evaluate(bootstrap),/v=release-133$/);
  assert.equal(await fromServer(bootstrap),'133');
 
+ if(lateCache){
+  const held=once(server,'held-fixture-asset',{signal:AbortSignal.timeout(6000)});
+  await evaluate(`void(globalThis.heldLogo=fetch('logo.png',{headers:{'X-Fixture-Hold':'previous-worker'}})
+   .then(response=>response.arrayBuffer()))`);
+  await held;
+ }
  deployed=true;
  await verifyPublication(candidate,candidateCache);
+ if(lateCache){
+  await evaluate(`navigator.serviceWorker.register('sw.js?v=release-${candidate}',{updateViaCache:'none'}).then(()=>true)`);
+  const waitingUrl=JSON.stringify(origin+'sw.js?v=release-'+candidate);
+  await until(`navigator.serviceWorker.getRegistration().then(r=>r?.waiting?.scriptURL===${waitingUrl})`);
+  assert.equal(await evaluate('navigator.serviceWorker.controller?.scriptURL'),origin+'sw.js?v=release-133');
+  releaseHeldAsset();
+  assert.ok(await evaluate('globalThis.heldLogo.then(bytes=>bytes.byteLength)'));
+  await waitForReleaseWorker(candidate,candidateCache,cache133);
+  console.log('PASS: recovery waited for a public read from the outgoing worker and removed its cache.');
+  await evaluate(`caches.open(${JSON.stringify(cache133)}).then(cache=>
+   cache.put('style.css',new Response('/* obsolete fixture */')))`);
+  const readStylesheet=`fetch('style.css',{cache:'no-store'}).then(r=>r.headers.get('X-Fixture-Release'),()=>null)`;
+  stylesheetOffline=true;
+  assert.equal(await evaluate(readStylesheet),candidate,'The active worker must serve its own cached stylesheet offline');
+  assert.ok(await evaluate(`caches.open(${JSON.stringify(candidateCache)}).then(cache=>cache.delete('style.css'))`));
+  assert.equal(await evaluate(`fetch('style.css',{cache:'no-store'}).then(r=>r.text(),()=>null)`),null,
+   'The active worker must not fall back to a stylesheet from the previous cache');
+  stylesheetOffline=false;
+  await evaluate(`caches.delete(${JSON.stringify(cache133)})`);
+  assert.equal(await evaluate(readStylesheet),candidate);
+  console.log('PASS: offline reads used only the active release cache even when an obsolete cache was present.');
+ }
  await visit('scanner-completo.html');
  assert.equal(await fromServer(bootstrap),candidate);
  await waitForReleaseWorker(candidate,candidateCache,cache133);
@@ -216,6 +253,7 @@ try{
  console.log('PASS: the local publication passed the same entry checks after the frontend rollback and the compatible recovery, replacing only its public cache.');
 }finally{
  try{
+  releaseHeldAsset?.();
   if(chrome.exitCode===null&&chrome.signalCode===null){
    const closed=once(chrome,'exit');
    try{await send('Browser.close',{},null);}catch{chrome.kill();}

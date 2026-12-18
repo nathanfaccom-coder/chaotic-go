@@ -18,13 +18,10 @@ self.addEventListener('install', event => {
 });
 
 self.addEventListener('activate', event => {
-  event.waitUntil(Promise.all([
-    self.clients.claim(),
-    caches.keys().then(names => Promise.all(
-      names.filter(name => name.startsWith('chaotic-go-') && name !== CACHE)
-        .map(name => caches.delete(name))
-    ))
-  ]));
+  event.waitUntil(caches.keys().then(names => Promise.all(
+    names.filter(name => name.startsWith('chaotic-go-') && name !== CACHE)
+      .map(name => caches.delete(name))
+  )).then(() => self.clients.claim()));
 });
 
 self.addEventListener('fetch', event => {
@@ -41,5 +38,5 @@ self.addEventListener('fetch', event => {
       event.waitUntil(caches.open(CACHE).then(cache => cache.put(request, copy)));
     }
     return response;
-  }).catch(() => caches.match(request)));
+  }).catch(() => caches.match(request, {cacheName:CACHE})));
 });
