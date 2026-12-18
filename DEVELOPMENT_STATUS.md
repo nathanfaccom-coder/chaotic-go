@@ -1,6 +1,26 @@
 # Chaotic GO — Development status
 
-Updated: 2026-12-09 22:39 America/Sao_Paulo.
+Updated: 2026-12-17 America/Sao_Paulo.
+
+
+## 2026-12-17 — Guest deck regression
+- Commit `75db4c583c2d66e996316043a5c2b6bf6d915296`: isolated SQL tests cover guest own slot, duplicate legacy/current aliases, and guest without slots while host retains a deck. No production SQL changed.
+- Push CI: [{"id":50203156747,"status":"queued","conclusion":null}]; local execution not performed.
+- Authoritative migration search for chaotic_combat_declarations returned no matches; next locate via repository tree or client RPC call, then test real declaration in disposable PostgreSQL. Do not merge/deploy yet.
+
+## 2026-12-17 — Availability regression tests
+- Commit `c62d8de8ac2199f04ce08c4f3c313393cdf87ec0`: isolated SQL tests reject expired lobbies and turn 121 even with an own deck. Existing positive and empty-slot tests retained. No production SQL changed.
+- Push CI: 50033869074: in_progress/pending; no local execution in this round.
+- Next: verify exact commit CI, then test authoritative declaration against absent own slot using the real declaration migration in disposable PostgreSQL. Do not merge or deploy yet.
+
+
+## 2026-12-16 — Draft PR #16: validation and main synchronization
+- Draft PR #16 remains separate from production: https://github.com/nathanfaccom-coder/chaotic-go/pull/16. Parent `e3e573e5e7002f525aee74833fbf53151fdb7f09` fixed four failing assertions, keeping malformed receipt checks fail-closed. That revision passed push run [49910830552](https://github.com/nathanfaccom-coder/chaotic-go/actions/runs/49910830552), including the isolated combat job.
+- Synchronized this draft with main `57a84b488d8b67144aa922d6e91644ec8a5b7734`. Preserved main's card alignment in both scanners, the draft's branch/isolated PostgreSQL CI trigger and all receipt checks.
+- After conflict resolution: 641/641 Node tests and the CI module syntax checks passed locally. No production or Supabase change. A separate exact-head CI run and mobile/browser/PWA checks are required; neither a green CI nor a merge into this draft proves the live game changed.
+- Next: verify the new exact-head workflow and compare both scanners' image/overlay alignment on the same preview at mobile width before considering integration. Keep Duardin separate.
+
+The December 9 snapshot below is retained as history.
 
 ## Verified baseline
 - main: `595d6ebdd83ed1d32287cc7f0c924fe52b351518`.
