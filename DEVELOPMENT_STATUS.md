@@ -2,6 +2,12 @@
 
 Updated: 2026-12-17 America/Sao_Paulo.
 
+
+## 2026-12-17 — Guest deck regression
+- Commit `75db4c583c2d66e996316043a5c2b6bf6d915296`: isolated SQL tests cover guest own slot, duplicate legacy/current aliases, and guest without slots while host retains a deck. No production SQL changed.
+- Push CI: [{"id":50203156747,"status":"queued","conclusion":null}]; local execution not performed.
+- Authoritative migration search for chaotic_combat_declarations returned no matches; next locate via repository tree or client RPC call, then test real declaration in disposable PostgreSQL. Do not merge/deploy yet.
+
 ## 2026-12-17 — Availability regression tests
 - Commit `c62d8de8ac2199f04ce08c4f3c313393cdf87ec0`: isolated SQL tests reject expired lobbies and turn 121 even with an own deck. Existing positive and empty-slot tests retained. No production SQL changed.
 - Push CI: 50033869074: in_progress/pending; no local execution in this round.
