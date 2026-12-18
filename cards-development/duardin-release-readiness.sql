@@ -252,14 +252,32 @@ with native_functions(signature, expected) as (
  where p.polrelid=to_regclass('public.chaotic_match_turns') and p.polcmd in ('r','*')
   and exists(select 1 from unnest(p.polroles) as granted(role_id)
    where case when role_id=0 then true else pg_has_role(to_regrole('authenticated'),role_id,'USAGE') end)
+), realtime_publication as (
+ select pubname, puballtables, pubinsert, pubupdate, pubdelete
+ from pg_publication where pubname='supabase_realtime'
+), native_realtime_tables(table_name) as (
+ -- Native signals consumed by the album bridge and the DROME room subscription.
+ values ('chaotic_game_nodes'), ('chaotic_lobbies'), ('chaotic_match_events'), ('chaotic_match_turns'),
+  ('chaotic_preview_3x3_defense_windows'), ('chaotic_preview_3x3_training_damage_events'),
+  ('chaotic_preview_3x3_training_knockouts'), ('chaotic_preview_3x3_training_outcomes')
 ), checks(object, expected, observed) as (
  select signature, expected, md5(pg_get_functiondef(to_regprocedure(signature))) from native_functions
  union all
  select name, 'present', case when to_regclass(name) is not null then 'present' end from native_relations
  union all
  select 'supabase_realtime publication', 'explicit tables',
-  (select case when puballtables then 'FOR ALL TABLES' else 'explicit tables' end
-   from pg_publication where pubname='supabase_realtime')
+  (select case when puballtables then 'FOR ALL TABLES' else 'explicit tables' end from realtime_publication)
+ union all
+ select 'supabase_realtime operations', 'insert,update,delete',
+  concat_ws(',', case when pubinsert then 'insert' end,
+   case when pubupdate then 'update' end, case when pubdelete then 'delete' end)
+ from realtime_publication where not puballtables
+ union all
+ select 'supabase_realtime public.'||n.table_name, 'published',
+  case when t.tablename is null then 'missing' else 'published' end
+ from realtime_publication p cross join native_realtime_tables n
+ left join pg_publication_tables t on t.pubname=p.pubname and t.schemaname='public' and t.tablename=n.table_name
+ where not p.puballtables
  union all
  select 'authenticated EXECUTE on '||signature, 'true',
   has_function_privilege(to_regrole('authenticated'),to_regprocedure(signature),'EXECUTE')::text from native_entry_points

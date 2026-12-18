@@ -268,11 +268,34 @@ if [[ "$mode" == full ]]; then
   rg -q 'supabase_realtime publication' <<<"$readiness"
   rg -q '"observed": "FOR ALL TABLES"' <<<"$readiness"
   expect_rollback 'publication "supabase_realtime" is defined as FOR ALL TABLES'
+  echo 'PASS: readiness identified incompatible Realtime publications and both installation failures rolled back.'
+  pg "$failed" <<'SQL'
+drop publication supabase_realtime;
+create publication supabase_realtime for table public.chaotic_game_nodes,public.chaotic_lobbies,
+ public.chaotic_match_events,public.chaotic_match_turns,public.chaotic_preview_3x3_defense_windows,
+ public.chaotic_preview_3x3_training_damage_events,public.chaotic_preview_3x3_training_knockouts,
+ public.chaotic_preview_3x3_training_outcomes with (publish='insert,delete');
+SQL
+  readiness=$(release_readiness "$failed")
+  test "$(cut -d '|' -f 3 <<<"$readiness")" = 1
+  rg -Fq '"object": "supabase_realtime operations"' <<<"$readiness"
+  rg -Fq '"observed": "insert,delete"' <<<"$readiness"
+  pg "$failed" <<'SQL'
+alter publication supabase_realtime set (publish='insert,update,delete');
+alter publication supabase_realtime drop table public.chaotic_game_nodes, public.chaotic_match_turns;
+SQL
+  readiness=$(release_readiness "$failed")
+  test "$(cut -d '|' -f 3 <<<"$readiness")" = 2
+  rg -Fq '"object": "supabase_realtime public.chaotic_game_nodes"' <<<"$readiness"
+  rg -Fq '"object": "supabase_realtime public.chaotic_match_turns"' <<<"$readiness"
+  rg -Fq '"observed": "missing"' <<<"$readiness"
   pg "$failed" <<'SQL'
 drop publication supabase_realtime;
 alter publication duardin_test_native_realtime rename to supabase_realtime;
 SQL
-  echo 'PASS: readiness identified incompatible Realtime publications and both installation failures rolled back.'
+  readiness=$(release_readiness "$failed")
+  [[ "$readiness" == *'|0|[]' ]]
+  echo 'PASS: readiness detected omitted Realtime updates and missing album and turn subscriptions.'
   pg "$failed" <<'SQL'
 do $test$
 declare native text:=pg_get_functiondef('public.chaotic_apply_preview_3x3_training_sopro_115(uuid,integer)'::regprocedure);
