@@ -204,6 +204,33 @@ if [[ "$mode" == full ]]; then
     pg "$failed" -c "drop table $object"
   done
   echo 'PASS: readiness detected isolated Duardin tables left by a partial installation and the package rolled back.'
+  pg "$failed" -c "create function public.duardin_test_noop_trigger() returns trigger language plpgsql as 'begin return new; end'"
+  for object in public.chaotic_game_nodes.protect_claimed_duardin_album \
+    public.chaotic_preview_3x3_defense_windows.chaotic_guard_duardin_105_defense_choice; do
+    relation=${object%.*}
+    trigger=${object##*.}
+    pg "$failed" -c "create trigger $trigger before update on $relation
+      for each row execute function public.duardin_test_noop_trigger()"
+    readiness=$(release_readiness "$failed")
+    test "$(cut -d '|' -f 3 <<<"$readiness")" = 1
+    rg -Fq "\"object\": \"$object\"" <<<"$readiness"
+    rg -Fq '"observed": "present"' <<<"$readiness"
+    expect_rollback "trigger \"$trigger\" for relation \"${relation##*.}\" already exists"
+    pg "$failed" -c "drop trigger $trigger on $relation"
+  done
+  pg "$failed" -c 'drop function public.duardin_test_noop_trigger()'
+  pg "$failed" -c 'create table chaotic_internal.duardin_install_index_fixture(id integer)'
+  for index in duardin_3x3_bomb_205_single_open_blast duardin_claimed_capture_owner; do
+    pg "$failed" -c "create index $index on chaotic_internal.duardin_install_index_fixture(id)"
+    readiness=$(release_readiness "$failed")
+    test "$(cut -d '|' -f 3 <<<"$readiness")" = 1
+    rg -Fq "\"object\": \"chaotic_internal.$index\"" <<<"$readiness"
+    rg -Fq '"observed": "present"' <<<"$readiness"
+    expect_rollback "relation \"$index\" already exists"
+    pg "$failed" -c "drop index chaotic_internal.$index"
+  done
+  pg "$failed" -c 'drop table chaotic_internal.duardin_install_index_fixture'
+  echo 'PASS: readiness detected isolated Duardin trigger and index collisions and the package rolled back.'
   for signature in 'public.chaotic_preview_duardin_capture(uuid)' \
     'public.chaotic_scan_duardin_frame(uuid,uuid,integer)' \
     'public.chaotic_preview_duardin_borrowed_105_reflection(uuid,integer,text)' \

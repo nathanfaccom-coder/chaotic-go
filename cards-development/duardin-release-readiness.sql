@@ -54,8 +54,21 @@ with native_functions(signature, expected) as (
   ('public.chaotic_preview_3x3_training_outcomes', 'chaotic_archive_verified_training_result_after_insert', 'bf2e8cb4565cc1472e6ab5c252c901cb'),
   ('public.chaotic_preview_3x3_training_outcomes', 'chaotic_audit_3x3_training_outcome_source', '14b3c0f80f6c440e777aba0eec3b4d89'),
   ('public.chaotic_preview_3x3_training_outcomes', 'chaotic_restore_3x3_loans_before_training_outcome', '8e9131bf3e28165f1b6deeb46d1c613d')
+), installation_triggers(table_name, trigger_name) as (
+ -- New triggers on existing tables. New tables are checked in installation_markers.
+ values
+  ('public.chaotic_game_nodes', 'protect_claimed_duardin_album'),
+  ('public.chaotic_match_turns', 'chaotic_guard_duardin_1x1_pending_turn'),
+  ('public.chaotic_preview_3x3_borrowed_105_plans', 'chaotic_guard_duardin_borrowed_defense_choice'),
+  ('public.chaotic_preview_3x3_defense_windows', 'chaotic_guard_duardin_104_choice'),
+  ('public.chaotic_preview_3x3_defense_windows', 'chaotic_guard_duardin_105_defense_choice'),
+  ('public.chaotic_preview_3x3_defense_windows', 'chaotic_guard_duardin_owned_defense_choice'),
+  ('public.chaotic_preview_3x3_hp_wallets', 'chaotic_capture_duardin_3x3_identity'),
+  ('public.chaotic_preview_hp_events', 'chaotic_record_preview_1x1_viper'),
+  ('public.chaotic_preview_loadouts', 'chaotic_capture_duardin_1x1_identity'),
+  ('public.chaotic_preview_mugic_token_wallets', 'chaotic_guard_duardin_1x1_reflection_tokens')
 ), installation_markers(name) as (
- -- Relations created by the release bundle, including the public Realtime table.
+ -- Tables and explicitly named indexes created by the release bundle.
  values
   ('chaotic_internal.duardin_101_intents'),
   ('chaotic_internal.duardin_101_reflections'),
@@ -79,6 +92,7 @@ with native_functions(signature, expected) as (
   ('chaotic_internal.duardin_3x3_bomb_205_reflected_origins'),
   ('chaotic_internal.duardin_3x3_bomb_205_reservations'),
   ('chaotic_internal.duardin_3x3_bomb_205_reveals'),
+  ('chaotic_internal.duardin_3x3_bomb_205_single_open_blast'),
   ('chaotic_internal.duardin_3x3_identity'),
   ('chaotic_internal.duardin_attack_lock_intents'),
   ('chaotic_internal.duardin_attack_lock_reflections'),
@@ -86,6 +100,7 @@ with native_functions(signature, expected) as (
   ('chaotic_internal.duardin_borrowed_105_receipts'),
   ('chaotic_internal.duardin_capture_control'),
   ('chaotic_internal.duardin_capture_receipts'),
+  ('chaotic_internal.duardin_claimed_capture_owner'),
   ('chaotic_internal.duardin_combat_legacy_copies'),
   ('chaotic_internal.duardin_fallen_allies_intents'),
   ('chaotic_internal.duardin_fallen_allies_reflections'),
@@ -305,6 +320,10 @@ with native_functions(signature, expected) as (
   case t.tgenabled when 'D' then 'disabled' when 'R' then 'replica only' else md5(pg_get_triggerdef(t.oid)) end
  from native_triggers n
  left join pg_trigger t on t.tgrelid=to_regclass(n.table_name) and t.tgname=n.trigger_name and not t.tgisinternal
+ union all
+ select table_name||'.'||trigger_name, 'absent', case when t.oid is null then 'absent' else 'present' end
+ from installation_triggers n
+ left join pg_trigger t on t.tgrelid=to_regclass(n.table_name) and t.tgname=n.trigger_name
  union all
  select name, 'absent', case when to_regclass(name) is null then 'absent' else 'present' end from installation_markers
  union all
