@@ -258,6 +258,18 @@ if [[ "$mode" == full ]]; then
     pg "$failed" -c "alter table $relation drop column $column_name"
   done
   echo 'PASS: readiness detected Duardin columns left on native tables and the package rolled back.'
+  for column in public.chaotic_preview_3x3_defense_windows.status public.chaotic_preview_loadouts.creature_name; do
+    relation=${column%.*}
+    column_name=${column##*.}
+    pg "$failed" -c "alter table $relation rename column $column_name to duardin_fixture_$column_name"
+    readiness=$(release_readiness "$failed")
+    test "$(cut -d '|' -f 3 <<<"$readiness")" = 1
+    rg -Fq "\"object\": \"$column\"" <<<"$readiness"
+    rg -Fq '"observed": "absent"' <<<"$readiness"
+    expect_rollback "column (old|new)[.]$column_name does not exist"
+    pg "$failed" -c "alter table $relation rename column duardin_fixture_$column_name to $column_name"
+  done
+  echo 'PASS: readiness detected missing native trigger columns and the package rolled back.'
   knockout_table=public.chaotic_preview_3x3_hp_wallets
   knockout_trigger=chaotic_preview_3x3_training_knockout_after_hp
   pg "$failed" -c "alter table $knockout_table disable trigger $knockout_trigger"

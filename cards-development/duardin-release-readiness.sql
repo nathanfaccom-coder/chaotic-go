@@ -242,17 +242,27 @@ with native_functions(signature, expected) as (
   ('public.chaotic_spend_preview_3x3_viper(uuid,integer)'),
   ('public.chaotic_target_preview_3x3_bomb_205(uuid,integer,uuid,integer)'),
   ('public.chaotic_target_preview_3x3_bomb_205(uuid,integer,uuid,integer,integer)')
-), installation_columns(table_name, column_name) as (
- -- Columns added to native tables. New tables are checked in installation_markers.
+), column_checks(table_name, column_name, expected) as (
  values
-  ('public.chaotic_preview_3x3_borrowed_105_base_events', 'duardin_prevented_damage'),
-  ('public.chaotic_preview_3x3_hp_wallets', 'bomb_205_revealed_turn'),
-  ('public.chaotic_preview_3x3_training_damage_events', 'duardin_prevented_damage'),
-  ('public.chaotic_preview_3x3_training_outcomes', 'bomb_205_blast_no'),
-  ('public.chaotic_preview_3x3_training_outcomes', 'bomb_205_source_turn'),
-  ('public.chaotic_preview_3x3_training_outcomes', 'duardin_reflection'),
-  ('public.chaotic_preview_3x3_training_outcomes', 'evidence_contact_turn'),
-  ('public.chaotic_preview_3x3_training_outcomes', 'viper_source_turn')
+  -- Native columns named in UPDATE OF or WHEN by the new triggers.
+  ('public.chaotic_match_turns', 'turn_no', 'present'),
+  ('public.chaotic_preview_3x3_borrowed_105_plans', 'state', 'present'),
+  ('public.chaotic_preview_3x3_defense_windows', 'status', 'present'),
+  ('public.chaotic_preview_3x3_hp_wallets', 'creature_name', 'present'),
+  ('public.chaotic_preview_hp_events', 'hp_after', 'present'),
+  ('public.chaotic_preview_hp_events', 'hypothetical_applied_damage', 'present'),
+  ('public.chaotic_preview_loadouts', 'creature_name', 'present'),
+  ('public.chaotic_preview_mugic_token_wallets', 'creature_name', 'present'),
+  ('public.chaotic_preview_mugic_token_wallets', 'remaining_tokens', 'present'),
+  -- Columns the package adds to native tables.
+  ('public.chaotic_preview_3x3_borrowed_105_base_events', 'duardin_prevented_damage', 'absent'),
+  ('public.chaotic_preview_3x3_hp_wallets', 'bomb_205_revealed_turn', 'absent'),
+  ('public.chaotic_preview_3x3_training_damage_events', 'duardin_prevented_damage', 'absent'),
+  ('public.chaotic_preview_3x3_training_outcomes', 'bomb_205_blast_no', 'absent'),
+  ('public.chaotic_preview_3x3_training_outcomes', 'bomb_205_source_turn', 'absent'),
+  ('public.chaotic_preview_3x3_training_outcomes', 'duardin_reflection', 'absent'),
+  ('public.chaotic_preview_3x3_training_outcomes', 'evidence_contact_turn', 'absent'),
+  ('public.chaotic_preview_3x3_training_outcomes', 'viper_source_turn', 'absent')
 ), preparation as (
  select pg_get_functiondef(to_regprocedure('public.chaotic_prepare_preview_3x3_allies(uuid,integer,integer)')) as definition,
   $anchor$  card_name:=one_card->>'nome';$anchor$ as anchor
@@ -330,8 +340,8 @@ with native_functions(signature, expected) as (
  select signature, 'absent', case when to_regprocedure(signature) is null then 'absent' else 'present' end
  from installation_functions
  union all
- select table_name||'.'||column_name, 'absent', case when a.attnum is null then 'absent' else 'present' end
- from installation_columns c
+ select table_name||'.'||column_name, expected, case when a.attnum is null then 'absent' else 'present' end
+ from column_checks c
  left join pg_attribute a on a.attrelid=to_regclass(c.table_name)
   and a.attname=c.column_name and a.attnum>0 and not a.attisdropped
  union all
