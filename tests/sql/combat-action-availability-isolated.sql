@@ -95,17 +95,17 @@ reset role;
 update public.chaotic_match_turns set current_player='00000000-0000-4000-8000-000000000002';
 insert into public.chaotic_game_nodes values ('00000000-0000-4000-8000-000000000002','decks/1x1_3');
 set local role authenticated;
-do $ declare r jsonb; begin
+do $$ declare r jsonb; begin
   r:=public.chaotic_my_combat_action_availability('00000000-0000-4000-8000-000000000010');
   if r->'can_declare_creature' is distinct from 'true'::jsonb or r->'available_deck_slots' is distinct from '[3]'::jsonb then raise exception 'Guest own slot unavailable or duplicate alias leaked: %',r; end if;
-end $;
+end $$;
 reset role;
 delete from public.chaotic_game_nodes where user_id='00000000-0000-4000-8000-000000000002';
 set local role authenticated;
-do $ declare r jsonb; begin
+do $$ declare r jsonb; begin
   r:=public.chaotic_my_combat_action_availability('00000000-0000-4000-8000-000000000010');
   if r->'can_declare_creature' is distinct from 'false'::jsonb or r->'available_deck_slots' is distinct from '[]'::jsonb then raise exception 'Guest without slots unlocked by host deck: %',r; end if;
-end $;
+end $$;
 select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000003',true);
 do $$ begin
   begin
