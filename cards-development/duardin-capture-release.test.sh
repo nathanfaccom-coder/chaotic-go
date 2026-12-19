@@ -74,7 +74,8 @@ select md5(jsonb_build_object(
  'lobbies',(select jsonb_agg(to_jsonb(l) order by l.id) from public.chaotic_lobbies l),
  'nodes',(select jsonb_agg(to_jsonb(n) order by n.user_id,n.node_path) from public.chaotic_game_nodes n),
  'turns',(select jsonb_agg(to_jsonb(m) order by m.lobby_id) from public.chaotic_match_turns m),
- 'events',(select jsonb_agg(to_jsonb(e) order by e.lobby_id,e.seq) from public.chaotic_match_events e)
+ 'events',(select jsonb_agg(to_jsonb(e) order by e.lobby_id,e.seq) from public.chaotic_match_events e),
+ 'training_history',(select jsonb_agg(to_jsonb(h) order by h.lobby_id) from public.chaotic_training_match_history h)
 )::text
 );
 SQL
@@ -184,6 +185,9 @@ insert into public.chaotic_match_turns(lobby_id,host_id,guest_id,current_player,
 insert into public.chaotic_match_events(lobby_id,seq,actor_id,event_type,turn_no)
  values('d0500000-0000-4000-8000-000000000003',1,'d0500000-0000-4000-8000-000000000001','start',1),
        ('d0500000-0000-4000-8000-000000000003',2,'d0500000-0000-4000-8000-000000000001','pass',2);
+insert into public.chaotic_training_match_history(lobby_id,winner_id,defeated_id,decided_turn,recorded_at)
+ values('d0500000-0000-4000-8000-000000000004','d0500000-0000-4000-8000-000000000001',
+  'd0500000-0000-4000-8000-000000000002',7,'2026-12-12T00:00:00Z');
 SQL
 original_schema=$(schema_digest "$work")
 original_data=$(legacy_digest "$work")
@@ -467,7 +471,7 @@ fi
 rg -q 'instalação total ou parcial' "$temp/failure.log"
 test "$(schema_digest "$work")" = "$installed_schema"
 test "$(legacy_digest "$work")" = "$original_data"
-echo 'PASS: install and repeat attempt preserved the legacy album, deck, room and active turn history.'
+echo 'PASS: install and repeat attempt preserved the legacy album, deck, room, active turn and archived training history.'
 
 pg "$work" <<'SQL'
 delete from public.chaotic_lobbies where id='d0500000-0000-4000-8000-000000000003';
@@ -518,6 +522,7 @@ fi
 node "$fixture_dir/duardin-scanner-browser.test.mjs" "$container" "$work" "$browser_mode"
 test "$(pg "$work" -c 'select not exists(select 1 from auth.users) and not exists(select 1 from public.chaotic_lobbies)
  and not exists(select 1 from public.chaotic_game_nodes)
+ and not exists(select 1 from public.chaotic_training_match_history)
  and not exists(select 1 from chaotic_internal.duardin_capture_receipts);')" = t
 
 docker exec "$container" createdb -U postgres -T template0 "$restored"
@@ -525,10 +530,12 @@ databases+=("$restored")
 docker exec -i "$container" pg_restore -U postgres --exit-on-error -d "$restored" <"$temp/baseline.dump"
 test "$(schema_digest "$restored")" = "$original_schema"
 test "$(legacy_digest "$restored")" = "$original_data"
-# The following probe transactions close without a commit. Both defects must be visible independently.
+# Each probe rolls back on disconnect and must change the digest independently.
 changed_turn=$(legacy_digest "$restored" -c 'begin; update public.chaotic_match_turns set current_player=last_player')
 changed_events=$(legacy_digest "$restored" -c 'begin; delete from public.chaotic_match_events where seq=2')
+changed_training_history=$(legacy_digest "$restored" -c 'begin; delete from public.chaotic_training_match_history')
 [[ -n "$changed_turn" && "$changed_turn" != "$original_data" ]]
 [[ -n "$changed_events" && "$changed_events" != "$original_data" ]]
+[[ -n "$changed_training_history" && "$changed_training_history" != "$original_data" ]]
 test "$(legacy_digest "$restored")" = "$original_data"
-echo 'PASS: the backup restored schema, permissions and legacy rows, and the check detects turn or event damage.'
+echo 'PASS: the backup restored schema, permissions and legacy rows, and the check detects turn, event and archived training history damage.'
