@@ -27,7 +27,7 @@ export const DUARDIN_DRAFT = {
   ],
   "textoCarta": "Sempre que este ou qualquer outro campeão de seu controle sofrer qualquer tipo de dano, descarte 1 ficha de habilidade de Duardin e o dano é zerado. Se este campeão sofrer dano de combate, descarte 2 fichas de habilidades deste campeão e devolva o valor do dano dobrado ao campeão oponente.",
   "cartaBlank": "cartas/criaturas/azul/duardin.png",
-  "iconeMapa": "cartas/icones/duardin_perfil.png",
+  "iconeMapa": "cartas/criaturas/azul/duardin.png",
   "statsMax": {
     "coragem": 90,
     "poder": 55,

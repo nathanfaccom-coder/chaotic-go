@@ -133,6 +133,11 @@ const mapAdapter=`
    return {addTo(){
      if(options.title){
       this.button=document.createElement('button');this.button.title=options.title;
+      if(options.title==='Duardin'&&options.icon?.iconUrl){
+       const image=document.createElement('img');
+       image.src=options.icon.iconUrl;
+       this.button.append(image);
+      }
       document.getElementById('meu-mapa').append(this.button);
      }
      return this;
@@ -195,6 +200,12 @@ const testScript=actor=>`<pre id="test-result">pending</pre><script src="/cartas
  </script>${sessionRecovery?'<script src="/auth-client.js"></script>':''}<script type="module">
  const get=id=>document.getElementById(id);
  const until=async fn=>{for(let i=0;i<500;i++){if(fn())return; await new Promise(r=>setTimeout(r,25));}throw Error('timeout '+get('segundos').innerText+' '+get('stat-energia').innerText);};
+ async function verifyDuardinImage(image){
+  if(!image)throw Error('Missing Duardin image element');
+  await until(()=>image.complete);
+  if(image.naturalWidth===0||new URL(image.src).pathname!=='/cartas/criaturas/azul/duardin.png')
+   throw Error('Duardin image did not load from the existing card: '+image.src);
+ }
  async function verifyAlbumAndDecks(){
   if(window.inventario.length!==${baseline.length+1}||window.inventario[0].id!=='legacy')throw Error('album');
   if(${withDecks}){
@@ -315,6 +326,7 @@ const testScript=actor=>`<pre id="test-result">pending</pre><script src="/cartas
    window.iniciarGPS();
    window.testGps(0,0.02);
    await until(()=>markers().length===1);
+   if(${mode==='journey-activated'}&&!phase)await verifyDuardinImage(markers()[0].querySelector('img'));
    markers()[0].click();
    if(!phase){
     await until(()=>get('mensagem-global')?.innerText.includes('Fora de alcance'));
@@ -342,6 +354,7 @@ const testScript=actor=>`<pre id="test-result">pending</pre><script src="/cartas
    return;
   }
   if(phase!=='won'&&phase!=='preview-authenticated')await until(()=>document.querySelectorAll('.alvo-circulo').length===4);
+  if(${mode==='journey-activated'}&&!phase)await verifyDuardinImage(get('monstro-cena'));
   if(phase==='active'&&!document.querySelector('.alvo-circulo.atingido'))throw Error('Reload lost a scanner hit');
   await until(()=>{
    if(get('tela-detalhe-carta').style.display==='flex')return true;

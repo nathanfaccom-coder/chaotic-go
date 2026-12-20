@@ -1,9 +1,12 @@
 # Duardin — preparação isolada (não publicada)
 
-## Perfil e direitos de uso em 12/12/2026
+## Entrega técnica sem retrato separado
 
-- Nathan escolheu visualmente o PNG original de Maxxor para o perfil de Duardin, sem redesenho. A escolha substitui as opções anteriores. [PNG indicado](https://chaoticent.com/assets/img/maxxor-4.png)
-- Os termos da Chaotic Entertainment exigem autorização expressa por escrito para usar o conteúdo do site. Essa autorização ainda precisa ser comprovada para incorporar ou publicar a imagem em `cartas/icones/duardin_perfil.png`. A arte original da carta já está em `cartas/criaturas/azul/duardin.png`. A homologação segue com os recursos existentes. [Termos oficiais](https://chaoticent.com/Privacy-Policy_and_Terms-Of-Service.php)
+- Em 20/12/2026, Nathan assumiu o tratamento manual do retrato para sua mesa de RPG. O radar, o scanner e o álbum da candidata usam a arte da carta já versionada em `cartas/criaturas/azul/duardin.png`.
+- O retrato oficial de Maxxor está fora da entrega técnica. A autorização expressa por escrito permanece pendente para eventual uso desse conteúdo. [Termos oficiais](https://chaoticent.com/Privacy-Policy_and_Terms-Of-Service.php)
+- Para publicar a candidata `0.1.134`, conferir a revisão e o pacote SQL final, verificar um backup recuperável do projeto de produção e seguir a seção [Instalações concorrentes e ordem de publicação](#instalações-concorrentes-e-ordem-de-publicação). O GitHub Pages é público mesmo quando o endereço é compartilhado apenas com a mesa.
+
+## Registro inicial do desenvolvimento
 
 Base main: dff4a769c675114ef83e3b977cd05526e89c069f. A arte aprovada tem os cinco valores variáveis em branco e as duas fichas fixas. ID 17 proposto; raridade pendente (não presumir que 0,1 significa probabilidade de 10%). O arquivo duardin.mjs contém os dados preliminares e opções de reação, sem registrar no catálogo ativo. Os testes exercitam somente a lógica pura; não constituem teste de navegador ou Supabase.
 
@@ -14,8 +17,8 @@ Base main: dff4a769c675114ef83e3b977cd05526e89c069f. A arte aprovada tem os cinc
 - Não confundir redução de dano com imunidade a veneno, nem perda de energia por ajuste de máximo com dano.
 - A camada atual batalha.js usa efeitoId/custoHabilidade únicos; o módulo oferece opções por evento e uma interface DOM reutilizável, ainda não ligada ao motor.
 
-## Bloqueios de publicação
-1. Enviar a arte aprovada real em cartas/criaturas/azul/duardin.png e um ícone em cartas/icones/duardin_perfil.png; preservar a geometria do template Johnes e conferir overlay em PWA e navegador.
+## Critérios registrados no plano inicial
+1. Conferir a geometria da arte da carta e o alinhamento dos atributos no navegador e na PWA. O requisito original de um retrato separado foi retirado em 20/12/2026.
 2. Definir raridade, conferir ID 17 livre, adicionar ao MONSTROS e atualizar testes que fixam 16 criaturas; revisar captura, álbum, líder/deck, recompensas e catálogo de referência Supabase.
 3. Ligar a escolha à janela de reação a cada evento de dano: ataques, habilidades, magia, bomba, veneno e demais fontes. Não utilizar flag global para proteger o próximo dano. Integrar dedução e liquidação atômicas por ID de evento, autoria, alvo, prioridade, contador de fichas, estado HP e morte. Dano refletido não deve duplicar dano nem gerar reflexão recursiva.
 4. O DROME 3x3 tem liquidação server-side e funções específicas de efeitos; adicionar suporte e testes autoritativos antes de disponibilizar o campeão em partidas oficiais. Não usar sincronização cega de HP/fichas para substituir a validação.
@@ -1049,4 +1052,14 @@ A proteção contra veneno zera apenas o dano daquele evento; não cura nem reti
 - O PostgreSQL 17.11 isolado passou nas 273 verificações de prontidão e nos 26 cenários do ataque 105. O RPC original tinha fingerprint `6edf1778104ce00d6d9804d38f8f8e5a`. As 46 migrações têm SHA-256 `a1635066ca996d7f7cb82a2a7e634d0627a6af3628b3d0ef70ef418d9886fa49`. A corrida do ataque 105 emprestado também passou.
 - Passaram os 753 testes JavaScript na projeção com `main`, a retomada da defesa 3x3 entre versões e os quatro modos da PWA. A suíte integral saiu com código zero, incluindo os 17 cenários de captura e resgate, radar, álbum, Proteção e Contra-ataque em partidas sintéticas 1x1 e 3x3 e a restauração do backup.
 - Direitos do perfil. A incorporação do PNG oficial de Maxxor em `cartas/icones/duardin_perfil.png` aguarda autorização expressa por escrito. [Termos oficiais](https://chaoticent.com/Privacy-Policy_and_Terms-Of-Service.php)
-- Próxima ação. Com a autorização registrada, conferir o PNG e repetir a prontidão, os ensaios de recuperação e a validação visual da candidata 0.1.134 antes da publicação.
+- Próxima ação à época. A atualização de 20/12/2026 retirou o retrato do roteiro de publicação.
+
+## Homologação sem retrato separado
+
+- Base da rodada em `cards-development` `e9eb3ddeb0f90be0949873952627765aef134465` e `main` `57a84b488d8b67144aa922d6e91644ec8a5b7734`. O Chromium reproduziu a falha de carregamento do marcador com o caminho de perfil ausente. `cartas.js` e `duardin.mjs` apontam o radar e a cena do scanner para a arte já versionada da carta. `duardin-scanner-browser.test.mjs` exige que ambas carreguem no fluxo `journey-activated`.
+- O Supabase de produção (`avmpfnveotjzoqkrygfn`, PostgreSQL 17.11) passou nas 273 verificações de prontidão em leitura. O histórico retornou 173 migrações registradas, nenhuma com o nome de Duardin. O PostgreSQL 17.11 isolado confirmou o fingerprint do RPC nativo 105 `6edf1778104ce00d6d9804d38f8f8e5a`. As 46 migrações seguem em uma transação com trava de instalação, captura pausada ao concluir e SHA-256 `a1635066ca996d7f7cb82a2a7e634d0627a6af3628b3d0ef70ef418d9886fa49`. O pacote da projeção com `main` saiu idêntico.
+- Passaram os 753 testes JavaScript em 115 arquivos na projeção com `main` e os quatro modos locais de atualização e recuperação da PWA entre `0.1.133` e `0.1.134`.
+- A suíte `full` saiu com código zero no contêiner sem rede. O Chromium confirmou o carregamento da imagem no radar e no scanner, a captura, o resgate, a carta no álbum e os decks 1x1 e 3x3. Os treinos sintéticos confirmaram Proteção, Contra-ataque letal, proteção contra a reflexão, nocaute simultâneo e a retomada de estados sem duplicar a liquidação. Passaram os 26 cenários do ataque 105 e a corrida do 105 emprestado.
+- No ensaio entre versões, `0.1.133` preservou a defesa 3x3 pendente e orientou o defensor a atualizar. `0.1.134` retomou a defesa restaurada e a liquidou uma única vez, sem pagar novamente pelo ataque.
+- A restauração em outra base preservou esquema, permissões, álbum, deck, turno, eventos, HP e histórico de treino. O ensaio também verificou a reversão integral de uma falha tardia e a captura pausada após instalação. A primeira execução ficou sem espaço e a repetição terminou após descartar uma cópia temporária incompleta.
+- Próxima ação de publicação. Confirmar um ponto de recuperação verificável do banco de produção. O conector permite conferir prontidão e histórico de migração, mas não lista nem exporta os backups. Se for usado um backup lógico, prepará-lo por uma conexão autorizada e validar a restauração numa base separada antes de aplicar o pacote. Verificar a prontidão novamente, instalar com captura pausada e seguir a ordem de publicação registrada acima, com partidas exclusivamente controladas.
