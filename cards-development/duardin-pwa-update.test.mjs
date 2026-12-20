@@ -1,7 +1,7 @@
 // Run with Node and Chromium. Pass the deployed 0.1.133 Git revision and optionally slow-worker, late-cache or activation-gate.
 import assert from 'node:assert/strict';
 import {execFileSync, spawn} from 'node:child_process';
-import {once} from 'node:events';
+import {EventEmitter, once} from 'node:events';
 import {existsSync, mkdtempSync, readFileSync, rmSync} from 'node:fs';
 import {createServer} from 'node:http';
 import {tmpdir} from 'node:os';
@@ -44,10 +44,12 @@ let holdRecoveryActivation=false;
 let releaseHeldActivation;
 let stylesheetOffline=false;
 const transitions=[];
+const transitionEvents=new EventEmitter();
 function recordTransition(event,details){
  const entry={ms:Math.round(performance.now()),event,...details};
  transitions.push(entry);
  if(transitions.length>40)transitions.shift();
+ transitionEvents.emit(event,entry);
  return entry;
 }
 const server=createServer((req,res)=>{
@@ -148,26 +150,46 @@ async function until(expression,timeoutMs=10000){
  }
  throw Error('Timed out waiting for '+expression);
 }
-async function waitForReleaseWorker(release,cacheName,previousCache=null,timeoutMs=30000){
- const expected=JSON.stringify(origin+'sw.js?v=release-'+release);
+function readWorkerState(){
+ return evaluate(`(async()=>{
+  const registration=await navigator.serviceWorker.getRegistration();
+  return {
+   controller:navigator.serviceWorker.controller?.scriptURL,
+   active:registration?.active?.scriptURL,
+   activeState:registration?.active?.state,
+   waiting:registration?.waiting?.scriptURL,
+   installing:registration?.installing?.scriptURL,
+   caches:await caches.keys()
+  };
+ })()`).catch(()=>null);
+}
+async function waitForReleaseWorker(release,cacheName,previousCache=null,{timeoutMs=30000,handoffMs=5000}={}){
+ const workerUrl=origin+'sw.js?v=release-'+release;
+ const expected=JSON.stringify(workerUrl);
  const currentCache=JSON.stringify(cacheName);
  const obsoleteCache=JSON.stringify(previousCache);
- try{
-  await until(`navigator.serviceWorker.controller?.scriptURL===${expected}&&
+ const ready=`navigator.serviceWorker.controller?.scriptURL===${expected}&&
    navigator.serviceWorker.controller.state==='activated'&&
-   caches.keys().then(keys=>keys.includes(${currentCache})&&!keys.includes(${obsoleteCache}))`,timeoutMs);
+   caches.keys().then(keys=>keys.includes(${currentCache})&&!keys.includes(${obsoleteCache}))`;
+ try{
+  await until(ready,timeoutMs);
  }catch(cause){
-  const state=await evaluate(`(async()=>{
-   const registration=await navigator.serviceWorker.getRegistration();
-   return {
-    controller:navigator.serviceWorker.controller?.scriptURL,
-    active:registration?.active?.scriptURL,
-    activeState:registration?.active?.state,
-    waiting:registration?.waiting?.scriptURL,
-    installing:registration?.installing?.scriptURL,
-    caches:await caches.keys()
-   };
-  })()`).catch(()=>null);
+  let state=await readWorkerState();
+  // Chromium can first stop the previous worker around the original deadline.
+  if(handoffMs>0&&cause.message.startsWith('Timed out waiting for ')&&
+     (state?.waiting===workerUrl||state?.active===workerUrl)){
+   recordTransition('handoff wait',{
+    release,timeoutMs,handoffMs,activeState:state.activeState,waiting:state.waiting===workerUrl
+   });
+   try{
+    await until(ready,handoffMs);
+    console.log(`PASS: service worker 0.1.${release} completed the cache handoff after the initial ${timeoutMs} ms.`);
+    return;
+   }catch(handoffError){
+    cause=handoffError;
+    state=await readWorkerState();
+   }
+  }
   throw Error(`Service worker 0.1.${release} did not control the page with cache ${cacheName}.\n`+
    `Browser state: ${JSON.stringify(state)}\nWorker and cache transitions: ${JSON.stringify(transitions)}`,{cause});
  }
@@ -278,12 +300,16 @@ try{
   await until(`navigator.serviceWorker.controller?.scriptURL===${expected}&&
    navigator.serviceWorker.controller.state==='activating'&&
    caches.keys().then(keys=>keys.includes(${JSON.stringify(candidateCache)})&&!keys.includes(${JSON.stringify(cache133)}))`);
-  await assert.rejects(waitForReleaseWorker(candidate,candidateCache,cache133,1000),
+  await assert.rejects(waitForReleaseWorker(candidate,candidateCache,cache133,{timeoutMs:1000,handoffMs:0}),
    error=>error.cause?.message.startsWith('Timed out waiting for '),
    'The readiness check accepted an activating controller after cache cleanup');
-  releaseHeldActivation();
+  const handoff=once(transitionEvents,'handoff wait',{signal:AbortSignal.timeout(5000)}).then(([entry])=>{
+   assert.equal(entry.activeState,'activating');
+   assert.equal(entry.waiting,false);
+   releaseHeldActivation();
+  });
+  await Promise.all([waitForReleaseWorker(candidate,candidateCache,cache133,{timeoutMs:500}),handoff]);
   holdRecoveryActivation=false;
-  await waitForReleaseWorker(candidate,candidateCache,cache133);
   console.log('PASS: recovery waited for activation to finish even after the candidate controlled the page and the previous cache was removed.');
  }
  if(lateCache){
@@ -291,9 +317,12 @@ try{
   const waitingUrl=JSON.stringify(origin+'sw.js?v=release-'+candidate);
   await until(`navigator.serviceWorker.getRegistration().then(r=>r?.waiting?.scriptURL===${waitingUrl})`);
   assert.equal(await evaluate('navigator.serviceWorker.controller?.scriptURL'),origin+'sw.js?v=release-133');
-  releaseHeldAsset();
+  const handoff=once(transitionEvents,'handoff wait',{signal:AbortSignal.timeout(5000)}).then(([entry])=>{
+   assert.equal(entry.waiting,true);
+   releaseHeldAsset();
+  });
+  await Promise.all([waitForReleaseWorker(candidate,candidateCache,cache133,{timeoutMs:500}),handoff]);
   assert.ok(await evaluate('globalThis.heldLogo.then(bytes=>bytes.byteLength)'));
-  await waitForReleaseWorker(candidate,candidateCache,cache133);
   console.log('PASS: recovery waited for a public read from the outgoing worker and removed its cache.');
   await evaluate(`caches.open(${JSON.stringify(cache133)}).then(cache=>
    cache.put('style.css',new Response('/* obsolete fixture */')))`);
