@@ -26,6 +26,7 @@ cleanup(){
     docker exec "$container" dropdb -U postgres "$db" || status=1
   done
   rm -f -- "$temp/capture.sql" "$temp/failure.log" "$temp/baseline.dump" "$temp/first-install.log" "$temp/second-install.log"
+  rm -f -- "$temp/restore-schema.sql" "$temp/restore-data.sql"
   rmdir -- "$temp"
   exit "$status"
 }
@@ -35,6 +36,16 @@ pg(){
   local db=$1
   shift
   docker exec -i "$container" psql -XqAt -U postgres -d "$db" -v ON_ERROR_STOP=1 "$@"
+}
+
+restore_split_backup(){
+  local db=$1
+  {
+    cat "$temp/restore-schema.sql" &&
+      printf '\nset local session_replication_role = replica;\n' &&
+      cat "$temp/restore-data.sql" &&
+      printf '\n%s\n' "${2:-}"
+  } | pg "$db" --single-transaction -f -
 }
 
 release_readiness(){
@@ -601,7 +612,23 @@ test "$(pg "$work" -c 'select not exists(select 1 from auth.users) and not exist
 
 docker exec "$container" createdb -U postgres -T template0 "$restored"
 databases+=("$restored")
-docker exec -i "$container" pg_restore -U postgres --exit-on-error -d "$restored" <"$temp/baseline.dump"
+if [[ "$mode" == full ]]; then
+  # The fixture container already has the native roles. Split one snapshot into schema and data,
+  # then rehearse the transaction used for a Supabase logical restore.
+  docker exec -i "$container" pg_restore --schema-only --file=- <"$temp/baseline.dump" >"$temp/restore-schema.sql"
+  docker exec -i "$container" pg_restore --data-only --file=- <"$temp/baseline.dump" >"$temp/restore-data.sql"
+  empty_schema=$(schema_digest "$restored")
+  if restore_split_backup "$restored" 'select 1 / 0;' >"$temp/failure.log" 2>&1; then
+    echo 'The split restore accepted the intentional error after importing data.' >&2
+    exit 1
+  fi
+  rg -Fq 'division by zero' "$temp/failure.log"
+  test "$(schema_digest "$restored")" = "$empty_schema"
+  restore_split_backup "$restored"
+  echo 'PASS: the split logical restore rolled back schema and data on a late error, then restored the same backup in one transaction.'
+else
+  docker exec -i "$container" pg_restore -U postgres --exit-on-error -d "$restored" <"$temp/baseline.dump"
+fi
 test "$(schema_digest "$restored")" = "$original_schema"
 test "$(legacy_digest "$restored")" = "$original_data"
 # Each probe rolls back on disconnect and must change the digest independently.
