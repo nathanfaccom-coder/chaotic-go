@@ -206,6 +206,43 @@ docker exec "$container" pg_dump -U postgres --format=custom "$work" >"$temp/bas
 docker exec "$container" createdb -U postgres -T "$work" "$failed"
 databases+=("$failed")
 if [[ "$mode" == full ]]; then
+  pg "$failed" -c "insert into public.chaotic_preview_card_reference(kind,card_id,card_name,energy_base)
+    values('creature','17','Duardin catalog collision fixture',70)"
+  readiness=$(release_readiness "$failed")
+  test "$(cut -d '|' -f 3 <<<"$readiness")" = 1
+  rg -Fq 'public.chaotic_preview_card_reference Duardin catalog entry' <<<"$readiness"
+  rg -Fq '"observed": "conflicting entry"' <<<"$readiness"
+  expect_rollback 'Duardin: conflicting canonical creature identity or stats'
+  pg "$failed" -c "delete from public.chaotic_preview_card_reference
+    where kind='creature' and card_id='17' and card_name='Duardin catalog collision fixture'"
+
+  pg "$failed" -c "insert into public.chaotic_preview_mugic_token_catalog(creature_name,starting_tokens) values('Duardin',1)"
+  readiness=$(release_readiness "$failed")
+  test "$(cut -d '|' -f 3 <<<"$readiness")" = 1
+  rg -Fq 'public.chaotic_preview_mugic_token_catalog Duardin catalog entry' <<<"$readiness"
+  rg -Fq '"observed": "conflicting entry"' <<<"$readiness"
+  expect_rollback 'Duardin: conflicting initial token count'
+  pg "$failed" -c "delete from public.chaotic_preview_mugic_token_catalog where creature_name='Duardin'"
+  echo 'PASS: readiness detected independent Duardin catalog collisions and the package rolled back.'
+
+  pg "$failed" -c "insert into public.chaotic_preview_card_reference
+    (kind,card_id,card_name,energy_base,creature_elements,creature_stats)
+    values('creature','17','Duardin',70,'[\"fogo\",\"terra\"]',
+     '{\"coragem\":90,\"poder\":55,\"sabedoria\":70,\"velocidade\":40,\"energia\":70}');
+    insert into public.chaotic_preview_mugic_token_catalog(creature_name,starting_tokens) values('Duardin',2);"
+  readiness=$(release_readiness "$failed")
+  [[ "$readiness" == *'|0|[]' ]]
+  pg "$failed" -c "delete from public.chaotic_preview_card_reference
+    where kind='creature' and card_id='17' and card_name='Duardin';
+    delete from public.chaotic_preview_mugic_token_catalog where creature_name='Duardin';"
+  pg "$failed" -c 'alter table public.chaotic_preview_card_reference rename column energy_base to duardin_test_energy_base'
+  readiness=$(release_readiness "$failed")
+  test "$(cut -d '|' -f 3 <<<"$readiness")" = 1
+  rg -Fq 'public.chaotic_preview_card_reference Duardin catalog entry' <<<"$readiness"
+  rg -Fq '"observed": "missing columns"' <<<"$readiness"
+  pg "$failed" -c 'alter table public.chaotic_preview_card_reference rename column duardin_test_energy_base to energy_base'
+  echo 'PASS: readiness accepted canonical Duardin rows and reported a missing catalog column.'
+
   pg "$failed" -c 'create schema if not exists chaotic_internal'
   for object in public.chaotic_preview_duardin_1x1_reactions chaotic_internal.duardin_105_reflections; do
     pg "$failed" -c "create table $object (fixture integer)"
@@ -552,3 +589,15 @@ changed_training_history=$(legacy_digest "$restored" -c 'begin; delete from publ
 [[ -n "$changed_training_history" && "$changed_training_history" != "$original_data" ]]
 test "$(legacy_digest "$restored")" = "$original_data"
 echo 'PASS: the backup restored schema, permissions and legacy rows, and the check detects turn, event, training HP and archived training history damage.'
+
+if [[ "$mode" == full ]]; then
+  readiness=$(release_readiness "$restored")
+  [[ "$readiness" == *'|0|[]' ]]
+  pg "$restored" -f - <"$temp/capture.sql"
+  test "$(schema_digest "$restored")" = "$installed_schema"
+  test "$(legacy_digest "$restored")" = "$original_data"
+  test "$(pg "$restored" -c 'select enabled from chaotic_internal.duardin_capture_control where singleton')" = f
+  pg "$restored" <"$fixture_dir/duardin-105-integration.test.sql"
+  test "$(legacy_digest "$restored")" = "$original_data"
+  echo 'PASS: the complete package installed on the restored backup with capture paused, and the 105 fixture preserved the recovered rows.'
+fi

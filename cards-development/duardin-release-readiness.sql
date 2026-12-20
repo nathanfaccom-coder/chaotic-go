@@ -300,10 +300,34 @@ with native_functions(signature, expected) as (
   ('chaotic_preview_3x3_training_damage_events', array['lobby_id']::name[]),
   ('chaotic_preview_3x3_training_knockouts', array['lobby_id']::name[]),
   ('chaotic_preview_3x3_training_outcomes', array['lobby_id']::name[])
+), native_catalogs(table_name, required_columns, conflicts) as (
+ -- Match the guards in duardin-catalog.sql. Evaluate the probes only when the native columns exist.
+ values
+  ('public.chaotic_preview_card_reference',
+   array['kind','card_id','card_name','energy_base','creature_elements','creature_stats']::name[],
+   $probe$select 1 from public.chaotic_preview_card_reference
+    where kind='creature' and (card_id='17' or card_name='Duardin')
+     and (card_id is distinct from '17' or card_name is distinct from 'Duardin'
+      or energy_base is distinct from 70
+      or creature_elements is distinct from '["fogo","terra"]'::jsonb
+      or creature_stats is distinct from '{"coragem":90,"poder":55,"sabedoria":70,"velocidade":40,"energia":70}'::jsonb)
+    limit 1$probe$),
+  ('public.chaotic_preview_mugic_token_catalog', array['creature_name','starting_tokens']::name[],
+   $probe$select 1 from public.chaotic_preview_mugic_token_catalog
+    where creature_name='Duardin' and starting_tokens<>2 limit 1$probe$)
 ), checks(object, expected, observed) as (
  select signature, expected, md5(pg_get_functiondef(to_regprocedure(signature))) from native_functions
  union all
  select name, 'present', case when to_regclass(name) is not null then 'present' end from native_relations
+ union all
+ select n.table_name||' Duardin catalog entry', 'compatible',
+  case when c.relkind not in ('r','p') then 'not a table'
+   when not n.required_columns <@ array(select a.attname from pg_attribute a
+    where a.attrelid=c.oid and a.attnum>0 and not a.attisdropped) then 'missing columns'
+   when not has_table_privilege(c.oid,'SELECT') or row_security_active(c.oid) then 'cannot inspect all rows'
+   when xpath_exists('/table/row', query_to_xml(n.conflicts,false,false,'')) then 'conflicting entry'
+   else 'compatible' end
+ from native_catalogs n join pg_class c on c.oid=to_regclass(n.table_name)
  union all
  select 'supabase_realtime publication', 'explicit tables',
   (select case when puballtables then 'FOR ALL TABLES' else 'explicit tables' end from realtime_publication)
