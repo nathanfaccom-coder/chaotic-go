@@ -218,9 +218,7 @@ begin
     raise exception 'Posição não existe no deck'; end if;
   card_text:=cards->>(p_card_slot-1);
   if card_text is null or card_text='' or card_text='null'
-    or length(card_text)>48 or card_text !~ '^[a-zA-Z0-9_-]+
-\echo 'PASS: empty deck, own deck, wrong mode, legacy slot, expired lobby, out-of-range turn, duplicate action, subsequent attack, guest turn, guest own slot and alias deduplication, empty guest deck, outsider, missing identity, anonymous grant'
- then
+    or length(card_text)>48 or card_text !~ '^[a-zA-Z0-9_-]+$' then
     raise exception 'A posição do deck não contém uma carta válida'; end if;
   insert into public.chaotic_combat_declarations(
     lobby_id,turn_no,actor_id,kind,deck_slot,card_slot,card_id
