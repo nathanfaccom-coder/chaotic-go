@@ -326,7 +326,6 @@ const testScript=actor=>`<pre id="test-result">pending</pre><script src="/cartas
   }
   if(phase!=='won'&&phase!=='preview-authenticated')await until(()=>document.querySelectorAll('.alvo-circulo').length===4);
   if(phase==='active'&&!document.querySelector('.alvo-circulo.atingido'))throw Error('Reload lost a scanner hit');
-  let previous='';
   await until(()=>{
    if(get('tela-detalhe-carta').style.display==='flex')return true;
    if(${previewSession}&&get('mensagem-global')?.innerText.includes('JWT expired'))
@@ -341,10 +340,9 @@ const testScript=actor=>`<pre id="test-result">pending</pre><script src="/cartas
     return true;
    }
    const mira=get('mira-vermelha').style;
-   const position=mira.left+':'+mira.top;
-   if(position!==previous&&[...document.querySelectorAll('.alvo-circulo:not(.atingido)')]
+   // A rejected read leaves the target unmarked. The live handler guards in-flight and confirmed frames.
+   if([...document.querySelectorAll('.alvo-circulo:not(.atingido)')]
        .some(target=>target.style.left===mira.left&&target.style.top===mira.top)){
-    previous=position;
     get('btn-escanear').click();
    }
    return false;
@@ -426,6 +424,8 @@ const previewCards=[];
 const previewAttempts=[];
 const winningScans=[];
 let interruptedClaim;
+let interruptedScan;
+let resumedScanHits;
 function captureProgress(){
  return JSON.parse(pg(`select jsonb_build_object('capture_id',r.capture_id,'claimed_at',r.claimed_at,'album',n.data)
   from chaotic_internal.duardin_capture_receipts r join public.chaotic_game_nodes n on n.user_id=r.owner_id
@@ -636,6 +636,18 @@ const server=createServer(async(req,res)=>{
   if(path==='/rpc'&&req.method==='POST'){
    const {method,args,phase}=await readBody(req); if(!Object.hasOwn(allowed,method))throw Error('Unknown RPC');
    rpcCalls.push(method);
+   const resumedAccountScan=claimAccount&&phase==='active'&&method==='chaotic_scan_duardin_frame';
+   if(resumedAccountScan&&interruptedScan===undefined){
+    assert.equal(args.p_encounter_id,encounter);
+    assert.ok(Number.isInteger(args.p_frame));
+    const target=pg(`select ordinality-1 from chaotic_internal.duardin_scanner_encounters e
+     cross join lateral jsonb_array_elements(e.targets) with ordinality t(position,ordinality)
+     where e.encounter_id=${sql(encounter)} and t.position=e.frames->${sql(args.p_frame)}`);
+    assert.match(target,/^[0-3]$/);
+    interruptedScan=Number(target);
+    res.writeHead(503,{'Content-Type':'application/json'});
+    return res.end(JSON.stringify({data:null,error:{code:'PGRST003',message:'Scanner temporariamente indisponível'}}));
+   }
    const claim=(claimRecovery||previewSession)&&method==='chaotic_claim_duardin_capture';
    if(previewSession&&method==='chaotic_preview_duardin_capture'){
     previewAttempts.push({actor,phase,id:args.p_capture_id});
@@ -688,6 +700,7 @@ const server=createServer(async(req,res)=>{
    const query=`${signed(actor)} select public.${method}(${allowed[method].map(key=>sql(args[key])).join(',')});`;
    const result=expiredPreview||(claim&&claimExpiry)?pg(query,'-v','VERBOSITY=verbose'):pg(query);
    const data=JSON.parse(result);
+   if(resumedAccountScan&&resumedScanHits===undefined)resumedScanHits=data.hits;
    if(discardedPreview)assert.equal(data.discarded,true);
    if(scanFinalReplay&&method==='chaotic_scan_duardin_frame'&&data.status==='won'){
     winningScans.push({args,data});
@@ -994,6 +1007,10 @@ try {
   phase:sessionStorage.getItem('phase'),message:document.getElementById('mensagem-global')?.innerText,
   targets:document.querySelectorAll('.alvo-circulo').length,ready:document.readyState,watch:typeof window.testGps
  })`,returnByValue:true},sessionId)).result.value;
+ if(claimAccount&&(state==='PASS'||interruptedScan!==undefined)){
+  assert.ok(resumedScanHits?.includes(interruptedScan),
+   `The first successful scan after the interruption missed the aligned target ${interruptedScan}. Hits: ${JSON.stringify(resumedScanHits)}`);
+ }
  assert.equal(state,'PASS',`UI: ${diagnosis}; RPCs: ${rpcCalls.join(', ')}`);
  if(!legacyActivation)assert.equal(pg(`select count(*) from chaotic_internal.duardin_capture_receipts where owner_id='${owner}' and claimed_at is not null`),claimExpiry||previewExpiry?'0':'1');
  if(scanFinalReplay){
@@ -1096,7 +1113,7 @@ try {
   }
   if(claimSessionClick)console.log('PASS: HTTP 401 on Guardar gave a Portuguese recovery message. Signing in again in the same tab recovered one claim with the original DNA and both deck references.');
   else if(claimSession)console.log('PASS: the expired session received HTTP 401 and the scanner redirected to login. Reauthentication in the same tab recovered one claim with the original DNA and both deck references.');
-  else if(claimAccount)console.log('PASS: the second account saw its own album and sent no claim. Switching back in the same tab recovered the owner DNA and both deck references.');
+  else if(claimAccount)console.log('PASS: the resumed scanner recovered the interrupted target. The second account sent no claim and switching back recovered the owner DNA and both deck references.');
   else if(claimDiscardedStale)console.log('PASS: the discard remained visible through stale album reads and notifications, with no claim after the next reload.');
   else if(claimDiscarded)console.log('PASS: a discard in a separate session ended recovery. The same receipt was replayed and the next reload sent no claim.');
   else if(claimStale)console.log('PASS: Guardar kept the claim pending after HTTP 200 returned a stale album. Reload recovered one card and the next reload sent no claim.');
