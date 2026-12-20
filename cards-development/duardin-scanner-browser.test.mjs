@@ -10,7 +10,7 @@ import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 
 const [container,database,mode,legacyRef]=process.argv.slice(2);
-assert.ok(!mode||['map','album','scan-final-replay','scan-final-restore','scan-resume-expiry','preview-expiry','preview-discarded','preview-saved','preview-session','claim-reload','claim-restore','claim-intent','claim-account','claim-expiry','claim-expiry-click','claim-session','claim-session-click','claim-album','claim-stale','claim-discarded','claim-discarded-stale','journey','journey-paused','journey-activated','legacy-activation','mixed-version'].includes(mode),'Unknown scanner fixture mode.');
+assert.ok(!mode||['map','album','scan-final-replay','scan-final-restore','scan-resume-expiry','preview-expiry','preview-discarded','preview-saved','preview-session','claim-reload','claim-restore','claim-intent','claim-account','claim-expiry','claim-expiry-click','claim-session','claim-session-click','claim-album','claim-stale','claim-discarded','claim-discarded-stale','claim-discard-restore','journey','journey-paused','journey-activated','legacy-activation','mixed-version'].includes(mode),'Unknown scanner fixture mode.');
 const mixed=mode==='mixed-version';
 const claimAccount=mode==='claim-account';
 const claimExpiryClick=mode==='claim-expiry-click';
@@ -32,7 +32,8 @@ const claimIntent=mode==='claim-intent'||claimAccount||claimExpiry||claimSession
 const claimRestore=mode==='claim-restore';
 const claimReload=mode==='claim-reload'||claimRestore;
 const claimStale=mode==='claim-stale';
-const claimDiscardedStale=mode==='claim-discarded-stale';
+const discardRestore=mode==='claim-discard-restore';
+const claimDiscardedStale=mode==='claim-discarded-stale'||discardRestore;
 const claimDiscarded=mode==='claim-discarded'||claimDiscardedStale;
 const claimAlbum=mode==='claim-album'||claimStale||claimDiscarded;
 const claimRecovery=claimReload||claimIntent||claimAlbum;
@@ -476,6 +477,10 @@ function captureProgress(){
   from chaotic_internal.duardin_capture_receipts r join public.chaotic_game_nodes n on n.user_id=r.owner_id
   where r.capture_id='${encounter}' and r.owner_id='${owner}' and n.node_path='album'`));
 }
+function captureReceiptRow(){
+ return JSON.parse(pg(`select to_jsonb(r) from chaotic_internal.duardin_capture_receipts r
+  where r.capture_id=${sql(encounter)} and r.owner_id=${sql(owner)}`));
+}
 async function interruptClaimResponse(res){
  // Start the response before cutting it so Chromium does not resend the POST itself.
  res.writeHead(200,{'Content-Type':'application/json'});
@@ -741,6 +746,17 @@ const server=createServer(async(req,res)=>{
      const instance=claimReceipts[0].card.id;
      const remaining=pg(`${signed(owner)} select public.chaotic_discard_duardin(${sql(instance)});`);
      assert.deepEqual(JSON.parse(remaining),baseline);
+     if(discardRestore){
+      const discarded=captureReceiptRow();
+      assert.ok(discarded.discarded_at);
+      restoreFixtureDatabase();
+      assert.deepEqual(captureReceiptRow(),discarded,'The backup changed the discard receipt');
+      pg(read('cards-development/duardin-capture-pause.sql'));
+      const saved=pg(`${signed(owner)} update public.chaotic_game_nodes
+       set data=${sql(JSON.stringify(albumFailure.album))}::jsonb
+       where user_id=${sql(owner)} and node_path='album' returning data;`);
+      assert.deepEqual(JSON.parse(saved),baseline,'The restored album accepted a stale copy of the discarded card');
+     }
     }
     if(claimIntent&&claimAttempts.length===1){
      interruptedClaim=captureProgress();
@@ -786,13 +802,11 @@ const server=createServer(async(req,res)=>{
     winningScans.push({args,data});
     if(winningScans.length===1){
      if(scanFinalRestore){
-      const readReceipt=()=>JSON.parse(pg(`select to_jsonb(r) from chaotic_internal.duardin_capture_receipts r
-       where r.capture_id=${sql(encounter)} and r.owner_id=${sql(owner)}`));
-      unclaimedScanReceipt=readReceipt();
+      unclaimedScanReceipt=captureReceiptRow();
       assert.equal(unclaimedScanReceipt.claimed_at,null);
       assert.deepEqual(captureProgress().album,baseline);
       restoreFixtureDatabase();
-      assert.deepEqual(readReceipt(),unclaimedScanReceipt,'The backup changed the unclaimed scanner receipt');
+      assert.deepEqual(captureReceiptRow(),unclaimedScanReceipt,'The backup changed the unclaimed scanner receipt');
       pg(read('cards-development/duardin-capture-pause.sql'));
      }
      // Close a response that has begun, so Chromium cannot transparently replay the HTTP request.
@@ -1248,6 +1262,11 @@ try {
   const album=JSON.parse(pg(`select data from public.chaotic_game_nodes where user_id='${owner}' and node_path='album'`));
   assert.deepEqual(album,claimDiscarded?baseline:[...baseline,committed.card]);
   if(claimDiscarded){
+   if(discardRestore){
+    assert.ok(restoredDatabase,'Discard replay must use a restored PostgreSQL database');
+    assert.equal(activeDatabase,restoredDatabase);
+    assert.equal(pg('select enabled from chaotic_internal.duardin_capture_control where singleton'),'f');
+   }
    if(claimDiscardedStale)assert.ok(discardedAlbumReads>=2);
    assert.deepEqual(discardChecks,[{phase:'won',discarded:false},{phase:'claim-pending',discarded:true}]);
    assert.equal(pg(`select count(*) from chaotic_internal.duardin_capture_receipts where capture_id='${encounter}' and discarded_at is not null`),'1');
@@ -1264,6 +1283,7 @@ try {
   if(claimSessionClick)console.log('PASS: HTTP 401 on Guardar gave a Portuguese recovery message. Signing in again in the same tab recovered one claim with the original DNA and both deck references.');
   else if(claimSession)console.log('PASS: the expired session received HTTP 401 and the scanner redirected to login. Reauthentication in the same tab recovered one claim with the original DNA and both deck references.');
   else if(claimAccount)console.log('PASS: the scanner refreshed a delayed reopening on the same deadline and recovered the interrupted target. The second account sent no claim and switching back recovered the owner DNA and both deck references.');
+  else if(discardRestore)console.log('PASS: the restored database with capture paused preserved the discard through a stale album save, claim replay and stale notifications.');
   else if(claimDiscardedStale)console.log('PASS: the discard remained visible through stale album reads and notifications, with no claim after the next reload.');
   else if(claimDiscarded)console.log('PASS: a discard in a separate session ended recovery. The same receipt was replayed and the next reload sent no claim.');
   else if(claimStale)console.log('PASS: Guardar kept the claim pending after HTTP 200 returned a stale album. Reload recovered one card and the next reload sent no claim.');
