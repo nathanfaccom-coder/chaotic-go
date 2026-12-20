@@ -571,6 +571,7 @@ bash "$fixture_dir/duardin-scanner-concurrency.test.sh" "$container" "$work" pau
 browser_mode=journey-paused
 if [[ "$mode" == full ]]; then
   node "$fixture_dir/duardin-scanner-browser.test.mjs" "$container" "$work" scan-final-replay
+  node "$fixture_dir/duardin-scanner-browser.test.mjs" "$container" "$work" scan-final-restore
   node "$fixture_dir/duardin-scanner-browser.test.mjs" "$container" "$work" scan-resume-expiry
   node "$fixture_dir/duardin-scanner-browser.test.mjs" "$container" "$work" claim-reload
   node "$fixture_dir/duardin-scanner-browser.test.mjs" "$container" "$work" claim-restore

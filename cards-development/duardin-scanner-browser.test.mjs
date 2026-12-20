@@ -10,7 +10,7 @@ import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 
 const [container,database,mode,legacyRef]=process.argv.slice(2);
-assert.ok(!mode||['map','album','scan-final-replay','scan-resume-expiry','preview-expiry','preview-discarded','preview-saved','preview-session','claim-reload','claim-restore','claim-intent','claim-account','claim-expiry','claim-expiry-click','claim-session','claim-session-click','claim-album','claim-stale','claim-discarded','claim-discarded-stale','journey','journey-paused','journey-activated','legacy-activation','mixed-version'].includes(mode),'Unknown scanner fixture mode.');
+assert.ok(!mode||['map','album','scan-final-replay','scan-final-restore','scan-resume-expiry','preview-expiry','preview-discarded','preview-saved','preview-session','claim-reload','claim-restore','claim-intent','claim-account','claim-expiry','claim-expiry-click','claim-session','claim-session-click','claim-album','claim-stale','claim-discarded','claim-discarded-stale','journey','journey-paused','journey-activated','legacy-activation','mixed-version'].includes(mode),'Unknown scanner fixture mode.');
 const mixed=mode==='mixed-version';
 const claimAccount=mode==='claim-account';
 const claimExpiryClick=mode==='claim-expiry-click';
@@ -19,7 +19,8 @@ const previewExpiry=mode==='preview-expiry';
 const previewDiscarded=mode==='preview-discarded';
 const previewSaved=mode==='preview-saved';
 const previewClosed=previewExpiry||previewDiscarded||previewSaved;
-const scanFinalReplay=mode==='scan-final-replay';
+const scanFinalRestore=mode==='scan-final-restore';
+const scanFinalReplay=mode==='scan-final-replay'||scanFinalRestore;
 const scanResumeExpiry=mode==='scan-resume-expiry';
 const claimSessionClick=mode==='claim-session-click';
 const claimSession=mode==='claim-session'||claimSessionClick;
@@ -455,6 +456,7 @@ const previewCards=[];
 const previewAttempts=[];
 const winningScans=[];
 const scannerTimeline=[];
+let unclaimedScanReceipt;
 let interruptedClaim;
 let interruptedScan;
 let resumedScanHits;
@@ -783,6 +785,16 @@ const server=createServer(async(req,res)=>{
    if(scanFinalReplay&&method==='chaotic_scan_duardin_frame'&&data.status==='won'){
     winningScans.push({args,data});
     if(winningScans.length===1){
+     if(scanFinalRestore){
+      const readReceipt=()=>JSON.parse(pg(`select to_jsonb(r) from chaotic_internal.duardin_capture_receipts r
+       where r.capture_id=${sql(encounter)} and r.owner_id=${sql(owner)}`));
+      unclaimedScanReceipt=readReceipt();
+      assert.equal(unclaimedScanReceipt.claimed_at,null);
+      assert.deepEqual(captureProgress().album,baseline);
+      restoreFixtureDatabase();
+      assert.deepEqual(readReceipt(),unclaimedScanReceipt,'The backup changed the unclaimed scanner receipt');
+      pg(read('cards-development/duardin-capture-pause.sql'));
+     }
      // Close a response that has begun, so Chromium cannot transparently replay the HTTP request.
      scannerEvent.respondedAt=new Date().toISOString();
      res.writeHead(200,{'Content-Type':'application/json'});
@@ -1121,13 +1133,29 @@ try {
   console.log('PASS: the expired scanner removed the marker, discarded the late radar entry and issued no capture receipt.');
  }
  if(scanFinalReplay){
+  if(scanFinalRestore){
+   assert.ok(restoredDatabase,'Scanner replay must use a restored PostgreSQL database');
+   assert.equal(activeDatabase,restoredDatabase);
+   assert.equal(pg('select enabled from chaotic_internal.duardin_capture_control where singleton'),'f');
+   const {album,claimed_at:claimedAt}=captureProgress();
+   assert.ok(claimedAt);
+   assert.deepEqual(album.slice(0,-1),baseline);
+   const card=album.at(-1);
+   assert.equal(card.id,`duardin-${unclaimedScanReceipt.instance_id}`);
+   assert.deepEqual(card.stats,unclaimedScanReceipt.dna);
+   assert.equal(pg(`select count(*) from public.chaotic_game_nodes where user_id=${sql(owner)}
+    and node_path in ('decks/1x1_1','decks/1x1_slot_1','decks/3x3_1','decks/3x3_slot_1')
+    and data->'criaturas' @> jsonb_build_array(${sql(card.id)})`),'2');
+  }
   assert.equal(winningScans.length,2);
   assert.deepEqual(winningScans[0],winningScans[1]);
   assert.equal(pg(`select count(*) from chaotic_internal.duardin_scanner_presses
    where encounter_id='${encounter}' and request_id=${sql(winningScans[0].args.p_request_id)};`),'1');
   assert.equal(rpcCalls.filter(method=>method==='chaotic_preview_duardin_capture').length,2);
   assert.equal(rpcCalls.filter(method=>method==='chaotic_claim_duardin_capture').length,1);
-  console.log('PASS: the scanner replayed the same fourth hit after a lost reply and the deadline, then saved one DNA card.');
+  console.log(scanFinalRestore
+   ?'PASS: after restoring the scanner win with admission paused, replay kept the same receipt and original DNA in the album and both decks.'
+   :'PASS: the scanner replayed the same fourth hit after a lost reply and the deadline, then saved one DNA card.');
  }
  if(previewDiscarded){
   assert.equal(stalePreviewRead,true);
