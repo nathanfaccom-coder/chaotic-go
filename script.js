@@ -495,6 +495,7 @@ async function rpcCapturaDuardin(method, args) {
 const chaveResgateDuardin = 'chaotic-go:duardin:guardar:' + uid;
 const erroCapturaDuardinExpirada = 'PDU01';
 const mensagemDuardinDescartado = 'Duardin descartado do álbum.';
+const mensagemSinalPerdidoScanner = 'SINAL PERDIDO - A CRIATURA FUGIU!';
 
 function resgatePendenteDuardin() {
     try {
@@ -579,6 +580,12 @@ async function iniciarMinigameDuardin(monstro) {
             desafio = await rpcCapturaDuardin(method, args);
         }
         if (capturaDuardin !== captura) return;
+        if (desafio.status === 'expired') {
+            capturaDuardin = null;
+            mostrarMensagemScanner(mensagemSinalPerdidoScanner);
+            void atualizarMarcadoresDuardin();
+            return;
+        }
         mostrarCenaScanner(monstro);
         if (desafio.status !== 'active') {
             captura.venceu = desafio.status === 'won';
@@ -814,7 +821,7 @@ function finalizarMinigame(vitoria) {
             abrirDetalheCarta(monstroAtual.nome, monstroAtual.tribo, monstroAtual.cartaBlank, "monstro");
         }, 1500);
     } else {
-        mostrarMensagemScanner("SINAL PERDIDO - A CRIATURA FUGIU!");
+        mostrarMensagemScanner(mensagemSinalPerdidoScanner);
         setTimeout(() => {
             document.getElementById("tela-minigame").style.display = "none";
             document.getElementById("tela-mapa").style.display = "flex";
