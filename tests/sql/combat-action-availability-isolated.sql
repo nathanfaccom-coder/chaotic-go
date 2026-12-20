@@ -250,16 +250,16 @@ begin
 end $authoritative$;
 reset role;
 
-do $ begin
+do $authoritative$ begin
   if exists(select 1 from public.chaotic_combat_declarations) then raise exception 'Rejected declaration persisted'; end if;
-end $;
+end $authoritative$;
 insert into public.chaotic_game_nodes(user_id,node_path,data) values
  ('00000000-0000-4000-8000-000000000001','decks/1x1_slot_3','{"criaturas":["own_card"]}');
 set local role authenticated;
-do $ declare r public.chaotic_combat_declarations; begin
+do $authoritative$ declare r public.chaotic_combat_declarations; begin
   r:=public.chaotic_declare_combat_action('00000000-0000-4000-8000-000000000010',4,'creature',3,1);
   if r.card_id is distinct from 'own_card' or r.actor_id is distinct from auth.uid() then raise exception 'Own declaration incorrect'; end if;
-end $;
+end $authoritative$;
 reset role;
 
 rollback;
