@@ -45,7 +45,9 @@ const discardFromAlbum=mode==='album';
 assert.ok(container&&database,'Pass a disposable PostgreSQL container and database.');
 assert.equal(execFileSync('docker',['inspect','--format','{{.HostConfig.NetworkMode}}',container],{encoding:'utf8'}).trim(),'none');
 const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8'}).trim();
-const pg=(sql,...args)=>execFileSync('docker',['exec','-i',container,'psql','-XqAt','-U','postgres','-d',database,'-v','ON_ERROR_STOP=1',...args],{
+let activeDatabase=database;
+let restoredDatabase;
+const pg=(sql,...args)=>execFileSync('docker',['exec','-i',container,'psql','-XqAt','-U','postgres','-d',activeDatabase,'-v','ON_ERROR_STOP=1',...args],{
  input:sql,encoding:'utf8',stdio:['pipe','pipe','pipe']
 }).trim();
 assert.equal(pg('select count(*) from auth.users'),'0');
@@ -820,27 +822,48 @@ async function verifyLegacyProjection(host,scenario,reflected){
  assert.equal(snapshot(),before);
  assert.equal(pg(`select count(*) from public.chaotic_preview_duardin_1x1_reactions where lobby_id=${room}`),reflected?'1':'0');
 }
+function restorePendingDefense(){
+ const backup=execFileSync('docker',['exec',container,'pg_dump','-U','postgres','--format=custom',database],{
+  maxBuffer:16*1024*1024
+ });
+ const restored='duardin_restore_'+owner.replaceAll('-','');
+ docker('exec',container,'createdb','-U','postgres','-T','template0',restored);
+ restoredDatabase=restored;
+ execFileSync('docker',['exec','-i',container,'pg_restore','-U','postgres','--exit-on-error','-d',restored],{
+  input:backup,stdio:['pipe','ignore','pipe']
+ });
+ activeDatabase=restored;
+}
 async function verifyLegacyDefense(host,guest){
  const room=sql(rooms.team.id);
- const snapshot=()=>pg(`select status,defender_passed_at is null,
-  (select hp_remaining from public.chaotic_preview_3x3_hp_wallets where lobby_id=${room} and actor_id=${sql(owner)} and position=5),
-  (select remaining_tokens from public.chaotic_preview_3x3_allies where lobby_id=${room} and actor_id=${sql(owner)} and position=4),
-  (select count(*) from public.chaotic_preview_3x3_training_damage_events where lobby_id=${room})
-  from public.chaotic_preview_3x3_defense_windows where lobby_id=${room};`);
+ const snapshot=()=>JSON.parse(pg(`select jsonb_build_object(
+  'window',(select jsonb_build_array(status,defender_passed_at,attack_instance_id)
+   from public.chaotic_preview_3x3_defense_windows where lobby_id=${room}),
+  'payment',(select jsonb_build_array(attack_instance_id,points_before,points_after,resolution_status)
+   from public.chaotic_preview_3x3_attack_spends where lobby_id=${room}),
+  'hp',(select hp_remaining from public.chaotic_preview_3x3_hp_wallets where lobby_id=${room} and actor_id=${sql(owner)} and position=5),
+  'tokens',(select remaining_tokens from public.chaotic_preview_3x3_allies where lobby_id=${room} and actor_id=${sql(owner)} and position=4),
+  'damageEvents',(select count(*) from public.chaotic_preview_3x3_training_damage_events where lobby_id=${room})
+ );`));
+ const before=snapshot();
+ assert.deepEqual(before,{
+  window:['awaiting_defender',null,'journey-vento'],payment:['journey-vento',3,2,'paid_training_unresolved'],
+  hp:15,tokens:2,damageEvents:0
+ });
+ restorePendingDefense();
+ assert.deepEqual(snapshot(),before,'The backup changed the pending 3x3 defense or its paid attack');
  const update=hasText('lobby-notice','Atualize o Chaotic GO para escolher a reação de Duardin');
  const bypassed=hasText('lobby-notice','Defensor passou na janela de treinamento');
  await Promise.all([openArena(host,'team','host'),openArena(guest,'team','guest',true)]);
  await waitFor(guest,hasText('lobby-notice','Sala recuperada'));
- const before=snapshot();
- assert.equal(before,'awaiting_defender|t|15|2|0');
  // Exercise the shipped handler even when the fixture's synthetic layout hides its button.
  await evaluate(guest,"document.getElementById('lobby-3x3-defense-pass').onclick()");
  try{await waitFor(guest,`${update} || ${bypassed}`);}
  catch(error){throw Error(error.message+'; legacy RPCs: '+JSON.stringify(await evaluate(guest,'window.fixtureRpcTrace')));}
- assert.equal(snapshot(),before,'The 0.1.133 client passed the eligible defender window without a reaction');
+ assert.deepEqual(snapshot(),before,'The 0.1.133 client passed the eligible defender window without a reaction');
  assert.equal(await evaluate(guest,update),true);
  assert.equal(await evaluate(host,visible('lobby-3x3-training-damage')),false);
- console.log('PASS: 0.1.133 asked the defender to update and left the pending choice untouched.');
+ console.log('PASS: the restored 3x3 defense retained its paid attack, HP and tokens. The 0.1.133 client asked the defender to update.');
 }
 function verifyPausedCombatProtocol(){
  assert.equal(pg('select enabled from chaotic_internal.duardin_capture_control where singleton'),'f');
@@ -1137,6 +1160,13 @@ try {
    prepareMatch(scenario);
    if(mixed&&scenario==='team')await verifyLegacyDefense(host,sessionId);
    await playTeam(host,sessionId,scenario);
+   if(mixed&&scenario==='team'){
+    const room=sql(rooms.team.id);
+    assert.equal(pg(`select
+     (select count(*) from public.chaotic_preview_3x3_attack_spends where lobby_id=${room}),
+     (select spent_points from public.chaotic_preview_3x3_attack_wallets where lobby_id=${room})`),'1|1');
+    console.log('PASS: the compatible client settled the restored 3x3 defense once without charging the attack again.');
+   }
    closeMatch(scenario);
   }
   if(mixed){
@@ -1162,6 +1192,7 @@ try {
  }finally{
   server.close();
   try{
+   activeDatabase=database;
    if(journey)pg(`begin;
     delete from public.chaotic_preview_3x3_attack_spends where lobby_id in (:'team_room',:'team_reflect_room',:'team_draw_room');
     delete from public.chaotic_lobbies where id in (:'protect_room',:'reflect_room',:'team_room',:'team_reflect_room',:'team_draw_room');
@@ -1169,8 +1200,12 @@ try {
     commit;`,...fixtureVars);
    else pg(`delete from auth.users where id in ('${owner}',${sql(secondAccount)});`);
   }finally{
-   if(fixtureDir)docker('exec',container,'rm','-rf','--',fixtureDir);
-   rmSync(profile,{recursive:true,force:true,maxRetries:8,retryDelay:100});
+   try{
+    if(restoredDatabase)docker('exec',container,'dropdb','-U','postgres',restoredDatabase);
+   }finally{
+    if(fixtureDir)docker('exec',container,'rm','-rf','--',fixtureDir);
+    rmSync(profile,{recursive:true,force:true,maxRetries:8,retryDelay:100});
+   }
   }
  }
 }
