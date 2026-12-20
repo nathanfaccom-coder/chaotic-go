@@ -571,7 +571,13 @@ async function iniciarMinigameDuardin(monstro) {
             args.p_player_latitude = posicao?.lat ?? null;
             args.p_player_longitude = posicao?.lng ?? null;
         }
-        const desafio = await rpcCapturaDuardin(method, args);
+        const consulta = performance.now();
+        let desafio = await rpcCapturaDuardin(method, args);
+        // Reamostrar uma resposta lenta antes de desenhar quadros já fora da janela.
+        if (capturaDuardin === captura && desafio.status === 'active'
+            && performance.now() - consulta >= desafio.frame_ms * 2) {
+            desafio = await rpcCapturaDuardin(method, args);
+        }
         if (capturaDuardin !== captura) return;
         mostrarCenaScanner(monstro);
         if (desafio.status !== 'active') {

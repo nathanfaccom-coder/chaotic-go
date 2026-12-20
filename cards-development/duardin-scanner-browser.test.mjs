@@ -423,9 +423,19 @@ const captureErrors=[];
 const previewCards=[];
 const previewAttempts=[];
 const winningScans=[];
+const scannerTimeline=[];
 let interruptedClaim;
 let interruptedScan;
 let resumedScanHits;
+let delayedScannerReopen=false;
+function recordScannerEvent(event){
+ scannerTimeline.push(event);
+ if(scannerTimeline.length>40){
+  const oldestRead=scannerTimeline.findIndex(entry=>entry.method==='chaotic_scan_duardin_frame');
+  scannerTimeline.splice(Math.max(0,oldestRead),1);
+ }
+ return event;
+}
 function captureProgress(){
  return JSON.parse(pg(`select jsonb_build_object('capture_id',r.capture_id,'claimed_at',r.claimed_at,'album',n.data)
   from chaotic_internal.duardin_capture_receipts r join public.chaotic_game_nodes n on n.user_id=r.owner_id
@@ -522,6 +532,7 @@ const discardChecks=[];
 const server=createServer(async(req,res)=>{
  const {pathname:path,searchParams}=new URL(req.url,'http://127.0.0.1');
  const actor=claimAccount&&searchParams.get('account')==='second'?secondAccount:owner;
+ let scannerEvent;
  try {
   if(path==='/'||(sessionRecovery&&['/scanner-completo.html','/login-completo.html'].includes(path))){
    res.setHeader('Content-Type','text/html; charset=utf-8');
@@ -636,7 +647,12 @@ const server=createServer(async(req,res)=>{
   if(path==='/rpc'&&req.method==='POST'){
    const {method,args,phase}=await readBody(req); if(!Object.hasOwn(allowed,method))throw Error('Unknown RPC');
    rpcCalls.push(method);
-   const resumedAccountScan=claimAccount&&phase==='active'&&method==='chaotic_scan_duardin_frame';
+   const scannerRead=method==='chaotic_scan_duardin_frame';
+   const scannerBegin=method==='chaotic_begin_duardin_map_encounter'||method==='chaotic_begin_duardin_scanner';
+   if(scannerRead||scannerBegin){
+    scannerEvent=recordScannerEvent({method,phase,frame:args.p_frame,receivedAt:new Date().toISOString()});
+   }
+   const resumedAccountScan=claimAccount&&phase==='active'&&scannerRead;
    if(resumedAccountScan&&interruptedScan===undefined){
     assert.equal(args.p_encounter_id,encounter);
     assert.ok(Number.isInteger(args.p_frame));
@@ -645,6 +661,7 @@ const server=createServer(async(req,res)=>{
      where e.encounter_id=${sql(encounter)} and t.position=e.frames->${sql(args.p_frame)}`);
     assert.match(target,/^[0-3]$/);
     interruptedScan=Number(target);
+    Object.assign(scannerEvent,{error:'Scanner temporariamente indisponível',respondedAt:new Date().toISOString()});
     res.writeHead(503,{'Content-Type':'application/json'});
     return res.end(JSON.stringify({data:null,error:{code:'PGRST003',message:'Scanner temporariamente indisponível'}}));
    }
@@ -698,14 +715,31 @@ const server=createServer(async(req,res)=>{
     }
    }
    const query=`${signed(actor)} select public.${method}(${allowed[method].map(key=>sql(args[key])).join(',')});`;
-   const result=expiredPreview||(claim&&claimExpiry)?pg(query,'-v','VERBOSITY=verbose'):pg(query);
+   let result;
+   if(scannerRead){
+    const output=pg('select clock_timestamp();\n'+query);
+    const line=output.indexOf('\n');
+    scannerEvent.databaseAt=output.slice(0,line);
+    result=output.slice(line+1);
+   }else{
+    result=expiredPreview||(claim&&claimExpiry)?pg(query,'-v','VERBOSITY=verbose'):pg(query);
+   }
    const data=JSON.parse(result);
+   if(scannerBegin){
+    Object.assign(scannerEvent,{startedAt:data.started_at,serverSampleAt:data.server_time,status:data.status});
+    if(claimAccount&&phase==='active'&&!delayedScannerReopen){
+     delayedScannerReopen=true;
+     await delay(1200);
+    }
+   }
+   if(scannerRead)Object.assign(scannerEvent,{status:data.status,hits:data.hits});
    if(resumedAccountScan&&resumedScanHits===undefined)resumedScanHits=data.hits;
    if(discardedPreview)assert.equal(data.discarded,true);
    if(scanFinalReplay&&method==='chaotic_scan_duardin_frame'&&data.status==='won'){
     winningScans.push({args,data});
     if(winningScans.length===1){
      // Close a response that has begun, so Chromium cannot transparently replay the HTTP request.
+     scannerEvent.respondedAt=new Date().toISOString();
      res.writeHead(200,{'Content-Type':'application/json'});
      res.write('{"data":');
      const wait=Number(pg(`select greatest(0,ceil(extract(epoch from started_at+interval '10 seconds'-clock_timestamp())*1000))
@@ -725,6 +759,7 @@ const server=createServer(async(req,res)=>{
     // Both the original claim and its first replay reach PostgreSQL before the response is cut.
     if(claimReload&&claimReceipts.length<=2)return await interruptClaimResponse(res);
    }
+   if(scannerEvent)scannerEvent.respondedAt=new Date().toISOString();
    res.setHeader('Content-Type','application/json');return res.end(JSON.stringify({data,error:null}));
   }
   res.writeHead(204).end();
@@ -732,6 +767,12 @@ const server=createServer(async(req,res)=>{
   const firstLine=e.stderr?.split('\n')[0];
   const sqlError=firstLine?.match(/^ERROR:\s+([A-Z0-9]{5}): (.+)$/);
   const error=sqlError?{code:sqlError[1],message:sqlError[2]}:{message:firstLine||e.message};
+  if(scannerEvent){
+   if(scannerEvent.method==='chaotic_scan_duardin_frame'&&e.stdout){
+    scannerEvent.databaseAt=e.stdout.trim().split('\n')[0];
+   }
+   Object.assign(scannerEvent,{error:error.message,respondedAt:new Date().toISOString()});
+  }
   if((claimExpiry||previewExpiry)&&sqlError)captureErrors.push(error);
   res.writeHead(500,{'Content-Type':'application/json'});
   res.end(JSON.stringify({data:null,error}));
@@ -1009,9 +1050,9 @@ try {
  })`,returnByValue:true},sessionId)).result.value;
  if(claimAccount&&(state==='PASS'||interruptedScan!==undefined)){
   assert.ok(resumedScanHits?.includes(interruptedScan),
-   `The first successful scan after the interruption missed the aligned target ${interruptedScan}. Hits: ${JSON.stringify(resumedScanHits)}`);
+   `The first successful scan after the interruption missed the aligned target ${interruptedScan}. Hits: ${JSON.stringify(resumedScanHits)}. Scanner timeline: ${JSON.stringify(scannerTimeline)}`);
  }
- assert.equal(state,'PASS',`UI: ${diagnosis}; RPCs: ${rpcCalls.join(', ')}`);
+ assert.equal(state,'PASS',`UI: ${diagnosis}; RPCs: ${rpcCalls.join(', ')}. Scanner timeline: ${JSON.stringify(scannerTimeline)}`);
  if(!legacyActivation)assert.equal(pg(`select count(*) from chaotic_internal.duardin_capture_receipts where owner_id='${owner}' and claimed_at is not null`),claimExpiry||previewExpiry?'0':'1');
  if(scanFinalReplay){
   assert.equal(winningScans.length,2);
@@ -1077,6 +1118,16 @@ try {
   if(claimSession)assert.equal(sessionReauthenticated,true);
   if(claimAccount){
    assert.equal(accountChecked,true);
+   const reopenings=scannerTimeline.filter(event=>event.method==='chaotic_begin_duardin_map_encounter'&&event.phase==='active');
+   assert.equal(reopenings.length,2);
+   const [delayed,resumed]=reopenings;
+   const interrupted=scannerTimeline.find(event=>event.error==='Scanner temporariamente indisponível');
+   const received=scannerTimeline.find(event=>event.phase==='active'&&event.databaseAt&&event.hits?.includes(interruptedScan));
+   assert.equal(resumed.startedAt,delayed.startedAt);
+   assert.ok(Date.parse(delayed.respondedAt)-Date.parse(delayed.serverSampleAt)>=1100);
+   assert.ok(Date.parse(resumed.serverSampleAt)>=Date.parse(delayed.respondedAt));
+   assert.equal(interrupted.databaseAt,undefined);
+   assert.ok(Date.parse(received.databaseAt)>=Date.parse(resumed.serverSampleAt));
    assert.deepEqual(JSON.parse(pg(`select data from public.chaotic_game_nodes
     where user_id='${secondAccount}' and node_path='album'`)),secondAlbum);
   }
@@ -1113,7 +1164,7 @@ try {
   }
   if(claimSessionClick)console.log('PASS: HTTP 401 on Guardar gave a Portuguese recovery message. Signing in again in the same tab recovered one claim with the original DNA and both deck references.');
   else if(claimSession)console.log('PASS: the expired session received HTTP 401 and the scanner redirected to login. Reauthentication in the same tab recovered one claim with the original DNA and both deck references.');
-  else if(claimAccount)console.log('PASS: the resumed scanner recovered the interrupted target. The second account sent no claim and switching back recovered the owner DNA and both deck references.');
+  else if(claimAccount)console.log('PASS: the scanner refreshed a delayed reopening on the same deadline and recovered the interrupted target. The second account sent no claim and switching back recovered the owner DNA and both deck references.');
   else if(claimDiscardedStale)console.log('PASS: the discard remained visible through stale album reads and notifications, with no claim after the next reload.');
   else if(claimDiscarded)console.log('PASS: a discard in a separate session ended recovery. The same receipt was replayed and the next reload sent no claim.');
   else if(claimStale)console.log('PASS: Guardar kept the claim pending after HTTP 200 returned a stale album. Reload recovered one card and the next reload sent no claim.');
