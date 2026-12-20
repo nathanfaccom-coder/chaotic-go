@@ -1,6 +1,11 @@
 # Chaotic GO — Development status
 
-Updated: 2026-12-17 America/Sao_Paulo.
+Updated: 2026-12-20 America/Sao_Paulo.
+
+## 2026-12-20 — Authoritative declaration regression
+- Commit `46b0aa95dab55ce608e062394d2278376bd56795`: isolated SQL executes the deployed preview RPC definition retrieved read-only via pg_get_functiondef; opponent-only slot must reject without persisting, own slot must succeed. Fixture is not a migration; repository migration path lookup returned 404. No production write.
+- Push CI lookup initially returned no runs; local execution not performed. Next: check exact commit CI, fix failures, reconcile fixture with migration history and validate staging before any merge. Preserve Duardin.
+
 
 
 ## 2026-12-17 — Guest deck regression
