@@ -1,4 +1,4 @@
-// Run with Node and Chromium. Pass the deployed 0.1.133 Git revision and optionally slow-worker or late-cache.
+// Run with Node and Chromium. Pass the deployed 0.1.133 Git revision and optionally slow-worker, late-cache or activation-gate.
 import assert from 'node:assert/strict';
 import {execFileSync, spawn} from 'node:child_process';
 import {once} from 'node:events';
@@ -11,9 +11,10 @@ import {fileURLToPath} from 'node:url';
 
 const [deployedRef,mode]=process.argv.slice(2);
 assert.ok(deployedRef,'Pass the deployed 0.1.133 Git revision.');
-assert.ok(!mode||mode==='slow-worker'||mode==='late-cache','Unknown PWA fixture mode.');
+assert.ok(!mode||['slow-worker','late-cache','activation-gate'].includes(mode),'Unknown PWA fixture mode.');
 const slowWorker=mode==='slow-worker';
 const lateCache=mode==='late-cache';
+const activationGate=mode==='activation-gate';
 const repo=fileURLToPath(new URL('..',import.meta.url));
 const scope='/chaotic-go/';
 const cache133='chaotic-go-release-20261116-133';
@@ -35,9 +36,12 @@ const old=new Map(files.filter(path=>!path.startsWith('cards-development/')).map
  path,execFileSync('git',['show',`${deployedRef}:${path}`],{cwd:repo})
 ]));
 const mime={html:'text/html',css:'text/css',png:'image/png',json:'application/json',js:'text/javascript',mjs:'text/javascript'};
+const offlinePaths=new Set(['logo.png','manifest.json','style.css']);
 let deployed=false;
 let delayedWorkerAsset=false;
 let releaseHeldAsset;
+let holdRecoveryActivation=false;
+let releaseHeldActivation;
 let stylesheetOffline=false;
 const transitions=[];
 function recordTransition(event,details){
@@ -49,7 +53,16 @@ function recordTransition(event,details){
 const server=createServer((req,res)=>{
  const {pathname}=new URL(req.url,'http://127.0.0.1');
  const path=pathname.slice(scope.length);
+ if(holdRecoveryActivation&&pathname===scope+'__activation_gate'){
+  releaseHeldActivation=()=>{releaseHeldActivation=null;res.writeHead(204).end();};
+  server.emit('held-fixture-activation');
+  return;
+ }
  if(!pathname.startsWith(scope)||!files.includes(path))return res.writeHead(404).end();
+ if(offlinePaths.has(path)&&req.url===pathname&&!req.headers.authorization){
+  const startedMs=Math.round(performance.now());
+  res.once('close',()=>recordTransition('public asset response',{path,startedMs,finished:res.writableFinished}));
+ }
  if(stylesheetOffline&&req.url===scope+'style.css')return res.destroy();
  const local=join(repo,path);
  const body=deployed?existsSync(local)&&readFileSync(local):old.get(path);
@@ -72,6 +85,12 @@ const server=createServer((req,res)=>{
   delayedWorkerAsset=true;
   setTimeout(()=>res.end(body),12000);
   return;
+ }
+ if(holdRecoveryActivation&&req.url===scope+'sw.js?v=release-'+candidate){
+  return res.end(body.toString()+`
+self.addEventListener('activate', event => {
+ event.waitUntil(fetch(new URL('__activation_gate', self.registration.scope)));
+});`);
  }
  return res.end(body);
 });
@@ -129,13 +148,14 @@ async function until(expression,timeoutMs=10000){
  }
  throw Error('Timed out waiting for '+expression);
 }
-async function waitForReleaseWorker(release,cacheName,previousCache=null){
+async function waitForReleaseWorker(release,cacheName,previousCache=null,timeoutMs=30000){
  const expected=JSON.stringify(origin+'sw.js?v=release-'+release);
  const currentCache=JSON.stringify(cacheName);
  const obsoleteCache=JSON.stringify(previousCache);
  try{
   await until(`navigator.serviceWorker.controller?.scriptURL===${expected}&&
-   caches.keys().then(keys=>keys.includes(${currentCache})&&!keys.includes(${obsoleteCache}))`,30000);
+   navigator.serviceWorker.controller.state==='activated'&&
+   caches.keys().then(keys=>keys.includes(${currentCache})&&!keys.includes(${obsoleteCache}))`,timeoutMs);
  }catch(cause){
   const state=await evaluate(`(async()=>{
    const registration=await navigator.serviceWorker.getRegistration();
@@ -249,6 +269,23 @@ try{
  }
  deployed=true;
  await verifyPublication(candidate,candidateCache);
+ if(activationGate){
+  holdRecoveryActivation=true;
+  const held=once(server,'held-fixture-activation',{signal:AbortSignal.timeout(30000)});
+  await evaluate(`navigator.serviceWorker.register('sw.js?v=release-${candidate}',{updateViaCache:'none'}).then(()=>true)`);
+  await held;
+  const expected=JSON.stringify(origin+'sw.js?v=release-'+candidate);
+  await until(`navigator.serviceWorker.controller?.scriptURL===${expected}&&
+   navigator.serviceWorker.controller.state==='activating'&&
+   caches.keys().then(keys=>keys.includes(${JSON.stringify(candidateCache)})&&!keys.includes(${JSON.stringify(cache133)}))`);
+  await assert.rejects(waitForReleaseWorker(candidate,candidateCache,cache133,1000),
+   error=>error.cause?.message.startsWith('Timed out waiting for '),
+   'The readiness check accepted an activating controller after cache cleanup');
+  releaseHeldActivation();
+  holdRecoveryActivation=false;
+  await waitForReleaseWorker(candidate,candidateCache,cache133);
+  console.log('PASS: recovery waited for activation to finish even after the candidate controlled the page and the previous cache was removed.');
+ }
  if(lateCache){
   await evaluate(`navigator.serviceWorker.register('sw.js?v=release-${candidate}',{updateViaCache:'none'}).then(()=>true)`);
   const waitingUrl=JSON.stringify(origin+'sw.js?v=release-'+candidate);
@@ -283,6 +320,7 @@ try{
 }finally{
  try{
   releaseHeldAsset?.();
+  releaseHeldActivation?.();
   if(chrome.exitCode===null&&chrome.signalCode===null){
    const closed=once(chrome,'exit');
    try{await send('Browser.close',{},null);}catch{chrome.kill();}
