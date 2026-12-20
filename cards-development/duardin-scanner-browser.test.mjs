@@ -238,7 +238,7 @@ const testScript=actor=>`<pre id="test-result">pending</pre><script src="/cartas
     return;
    }
   }
-   const {iniciarMinigame,abrirAlbum}=await import('/script.js?v=release-134');
+   const {iniciarMinigame,abrirAlbum,atualizarMarcadoresDuardin}=await import('/script.js?v=release-134');
   const phase=sessionStorage.getItem('phase');
   if(${actor===secondAccount}){
    if(phase!=='claim-pending'||window.ChaoticAuthUser.id!==user.id)throw Error('Account change did not keep the same tab and authenticate the second user');
@@ -326,10 +326,16 @@ const testScript=actor=>`<pre id="test-result">pending</pre><script src="/cartas
    iniciarMinigame({...MONSTROS.find(m=>m.id===17),duardinEncounterId:'${encounter}'});
   }
   if(${scanResumeExpiry}&&phase==='active'){
+   const pendingRadarRefresh=atualizarMarcadoresDuardin();
    await until(()=>get('mensagem-global')?.innerText.includes('SINAL PERDIDO'));
    if(get('tela-minigame').style.display==='block'||get('tela-mapa').style.display!=='flex')
     throw Error('Expired scanner reopened the minigame instead of keeping the radar visible');
-   await until(()=>markers().length===0);
+   const markersAtExpiry=markers().length;
+   const released=await fetch('/scanner-test-release-radar',{method:'POST'});
+   if(!released.ok)throw Error('The stale radar response was not held through expiration');
+   await pendingRadarRefresh;
+   if(markers().length!==0)throw Error('The stale radar response kept or restored the expired marker');
+   if(markersAtExpiry!==0)throw Error('The expired marker was still visible after the scanner rejected the encounter');
    if(get('tela-detalhe-carta').style.display==='flex'||document.querySelector('.alvo-circulo'))
     throw Error('Expired scanner exposed a capture scene');
    get('test-result').textContent='PASS';
@@ -426,7 +432,7 @@ const read=path=>readFileSync(new URL('../'+path,import.meta.url),'utf8');
 const html=read('scanner.html').replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,'');
 const login=sessionRecovery?read('login-completo.html').replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,'')
  .replace('</body>',`<script>${sessionAdapter}</script><script src="/auth-client.js"></script><script src="/login-auth.js"></script></body>`):null;
-const dom=read('script.js')+'\nexport {iniciarMinigame,abrirAlbum};';
+const dom=read('script.js')+'\nexport {iniciarMinigame,abrirAlbum,atualizarMarcadoresDuardin};';
 const rpcCalls=[];
 const claimAttempts=[];
 const claimReceipts=[];
@@ -439,6 +445,8 @@ let interruptedClaim;
 let interruptedScan;
 let resumedScanHits;
 let delayedScannerReopen=false;
+let activeRadarReads=0;
+let releaseRadarRead;
 function recordScannerEvent(event){
  scannerTimeline.push(event);
  if(scannerTimeline.length>40){
@@ -545,6 +553,12 @@ const server=createServer(async(req,res)=>{
  const actor=claimAccount&&searchParams.get('account')==='second'?secondAccount:owner;
  let scannerEvent;
  try {
+  if(scanResumeExpiry&&path==='/scanner-test-release-radar'&&req.method==='POST'){
+   assert.ok(releaseRadarRead,'Expected a held radar response');
+   releaseRadarRead();
+   releaseRadarRead=undefined;
+   return res.writeHead(204).end();
+  }
   if(path==='/'||(sessionRecovery&&['/scanner-completo.html','/login-completo.html'].includes(path))){
    res.setHeader('Content-Type','text/html; charset=utf-8');
    res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:");
@@ -736,6 +750,11 @@ const server=createServer(async(req,res)=>{
     result=expiredPreview||(claim&&claimExpiry)?pg(query,'-v','VERBOSITY=verbose'):pg(query);
    }
    const data=JSON.parse(result);
+   if(scanResumeExpiry&&phase==='active'&&method==='chaotic_list_duardin_map_encounters'&&++activeRadarReads===2){
+    assert.deepEqual(data.map(({encounter_id,status})=>[encounter_id,status]),[[encounter,'active']]);
+    releaseRadarRead=()=>res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({data,error:null}));
+    return;
+   }
    if(scannerBegin){
     Object.assign(scannerEvent,{startedAt:data.started_at,serverSampleAt:data.server_time,status:data.status});
     if((claimAccount||scanResumeExpiry)&&phase==='active'&&!delayedScannerReopen){
@@ -1078,7 +1097,7 @@ try {
    from chaotic_internal.duardin_scanner_encounters e where e.encounter_id=${sql(encounter)}`);
   assert.equal(stored,'1|t|0');
   assert.deepEqual(JSON.parse(pg(`select data from public.chaotic_game_nodes where user_id=${sql(owner)} and node_path='album'`)),baseline);
-  console.log('PASS: the expired scanner stayed on the radar, removed the marker and issued no capture receipt.');
+  console.log('PASS: the expired scanner removed the marker, discarded the late radar entry and issued no capture receipt.');
  }
  if(scanFinalReplay){
   assert.equal(winningScans.length,2);

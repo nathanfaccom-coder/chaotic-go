@@ -583,6 +583,8 @@ async function iniciarMinigameDuardin(monstro) {
         if (desafio.status === 'expired') {
             capturaDuardin = null;
             mostrarMensagemScanner(mensagemSinalPerdidoScanner);
+            removerMarcadorDuardin(captura.id);
+            expiradosNaConsultaDuardin?.add(captura.id);
             void atualizarMarcadoresDuardin();
             return;
         }
@@ -836,7 +838,7 @@ function finalizarMinigame(vitoria) {
 
 let marcadoresMonstros = [];
 const marcadoresDuardin = new Map();
-let consultandoMarcadoresDuardin = false;
+let expiradosNaConsultaDuardin = null;
 let ultimaLatSpawn = 0;
 let ultimaLonSpawn = 0;
 
@@ -852,16 +854,25 @@ function calcularDistancia(lat1, lon1, lat2, lon2) {
     return R * c; // Retorna em metros
 }
 
+function removerMarcadorDuardin(id) {
+    const marcador = marcadoresDuardin.get(id);
+    if (!marcador) return;
+    mapaScanner.removeLayer(marcador);
+    marcadoresDuardin.delete(id);
+}
+
 async function atualizarMarcadoresDuardin() {
-    if (window.CHAOTIC_DUARDIN_CAPTURE_STAGING !== true || !mapaScanner || consultandoMarcadoresDuardin) return;
-    consultandoMarcadoresDuardin = true;
+    if (window.CHAOTIC_DUARDIN_CAPTURE_STAGING !== true || !mapaScanner || expiradosNaConsultaDuardin) return;
+    const expirados = new Set();
+    expiradosNaConsultaDuardin = expirados;
     try {
-        const encontros = await rpcCapturaDuardin('chaotic_list_duardin_map_encounters', {});
+        const resultado = await rpcCapturaDuardin('chaotic_list_duardin_map_encounters', {});
+        // Uma listagem em trânsito pode ser mais antiga que a resposta de expiração do scanner.
+        const encontros = resultado.filter(encontro => !expirados.has(encontro.encounter_id));
         const disponiveis = new Set(encontros.map(encontro => encontro.encounter_id));
-        for (const [id, marcador] of marcadoresDuardin) {
+        for (const id of marcadoresDuardin.keys()) {
             if (disponiveis.has(id)) continue;
-            mapaScanner.removeLayer(marcador);
-            marcadoresDuardin.delete(id);
+            removerMarcadorDuardin(id);
         }
 
         const duardin = MONSTROS.find(monstro => monstro.id === 17);
@@ -876,7 +887,7 @@ async function atualizarMarcadoresDuardin() {
     } catch (error) {
         console.error('Encontros de Duardin:', error);
     } finally {
-        consultandoMarcadoresDuardin = false;
+        expiradosNaConsultaDuardin = null;
     }
 }
 
