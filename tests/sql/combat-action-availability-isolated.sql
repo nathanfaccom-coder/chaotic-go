@@ -106,6 +106,26 @@ do $$ declare r jsonb; begin
   r:=public.chaotic_my_combat_action_availability('00000000-0000-4000-8000-000000000010');
   if r->'can_declare_creature' is distinct from 'false'::jsonb or r->'available_deck_slots' is distinct from '[]'::jsonb then raise exception 'Guest without slots unlocked by host deck: %',r; end if;
 end $$;
+-- Exercise both larger modes with the guest on turn and only a host deck initially.
+reset role;
+do $modes$
+declare m text; r jsonb;
+begin
+  foreach m in array array['3x3','6x6'] loop
+    update public.chaotic_lobbies set mode=m;
+    insert into public.chaotic_game_nodes values ('00000000-0000-4000-8000-000000000001','decks/'||m||'_slot_1');
+    set local role authenticated;
+    r:=public.chaotic_my_combat_action_availability('00000000-0000-4000-8000-000000000010');
+    if r->'can_declare_creature' is distinct from 'false'::jsonb or r->'available_deck_slots' is distinct from '[]'::jsonb then raise exception 'Opponent deck unlocked %: %',m,r; end if;
+    reset role;
+    insert into public.chaotic_game_nodes values ('00000000-0000-4000-8000-000000000002','decks/'||m||'_slot_3');
+    set local role authenticated;
+    r:=public.chaotic_my_combat_action_availability('00000000-0000-4000-8000-000000000010');
+    if r->'can_declare_creature' is distinct from 'true'::jsonb or r->'available_deck_slots' is distinct from '[3]'::jsonb then raise exception 'Own deck unavailable in %: %',m,r; end if;
+    reset role;
+  end loop;
+end $modes$;
+set local role authenticated;
 select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000003',true);
 do $$ begin
   begin
