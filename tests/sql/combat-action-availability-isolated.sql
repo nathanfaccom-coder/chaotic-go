@@ -261,6 +261,24 @@ do $authoritative$ declare r public.chaotic_combat_declarations; begin
   if r.card_id is distinct from 'own_card' or r.actor_id is distinct from auth.uid() then raise exception 'Own declaration incorrect'; end if;
 end $authoritative$;
 reset role;
+-- A second declaration in the same turn must not persist, even with a valid own deck.
+set local role authenticated;
+do $duplicate$
+begin
+  begin
+    perform public.chaotic_declare_combat_action('00000000-0000-4000-8000-000000000010',4,'creature',3,1);
+    raise exception 'Duplicate declaration accepted';
+  exception when raise_exception then
+    if sqlerrm <> 'Já foi registrada uma ação neste turno' then raise; end if;
+  end;
+end $duplicate$;
+reset role;
+do $duplicate$
+begin
+  if (select count(*) from public.chaotic_combat_declarations) <> 1 then
+    raise exception 'Duplicate declaration changed persisted row count';
+  end if;
+end $duplicate$;
 
 rollback;
 \echo 'PASS: empty deck, own deck, wrong mode, legacy slot, expired lobby, out-of-range turn, duplicate action, subsequent attack, guest turn, guest own slot and alias deduplication, empty guest deck, outsider, missing identity, anonymous grant'
