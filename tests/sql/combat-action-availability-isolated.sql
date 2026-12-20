@@ -146,5 +146,123 @@ reset role;
 do $$ begin
   if has_function_privilege('anon','public.chaotic_my_combat_action_availability(uuid)','execute') then raise exception 'anon has execute'; end if;
 end $$;
+
+-- Authoritative preview RPC snapshot retrieved from pg_get_functiondef on 2026-12-20.
+-- This is a disposable test fixture, not a migration or production deployment.
+alter table public.chaotic_game_nodes add column data jsonb;
+alter table public.chaotic_combat_declarations add column deck_slot integer, add column card_slot integer, add column card_id text;
+CREATE OR REPLACE FUNCTION public.chaotic_declare_combat_action(p_lobby_id uuid, p_expected_turn integer, p_kind text, p_deck_slot integer, p_card_slot integer)
+ RETURNS chaotic_combat_declarations
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  actor uuid:=auth.uid();
+  m public.chaotic_match_turns;
+  l public.chaotic_lobbies;
+  deck jsonb;
+  cards jsonb;
+  card_text text;
+  result public.chaotic_combat_declarations;
+begin
+  if actor is null then raise exception 'Faça login'; end if;
+  if p_kind is null or p_kind not in ('creature','attack') then
+    raise exception 'Ação inválida'; end if;
+  if p_expected_turn is null or p_expected_turn not between 1 and 120 then
+    raise exception 'Turno inválido'; end if;
+  if p_deck_slot is null or p_deck_slot not between 1 and 3 then
+    raise exception 'Escolha um slot de deck válido'; end if;
+  if p_card_slot is null or p_card_slot not between 1 and 20 then
+    raise exception 'Posição de carta inválida'; end if;
+
+  select * into m from public.chaotic_match_turns
+    where lobby_id=p_lobby_id for update;
+  if not found then raise exception 'Partida de teste inexistente'; end if;
+  if actor<>m.host_id and actor<>m.guest_id then
+    raise exception 'Você não participa deste teste'; end if;
+  if m.status<>'active' or m.current_player<>actor or m.turn_no<>p_expected_turn then
+    raise exception 'Não é sua vez ou o turno mudou'; end if;
+
+  select * into l from public.chaotic_lobbies where id=p_lobby_id;
+  if not found or l.status<>'ready' or l.expires_at<=now()
+    or l.host_id<>m.host_id or l.guest_id is distinct from m.guest_id then
+    raise exception 'Sala indisponível ou jogadores alterados'; end if;
+
+  if exists (select 1 from public.chaotic_combat_declarations d
+    where d.lobby_id=p_lobby_id and d.turn_no=m.turn_no) then
+    raise exception 'Já foi registrada uma ação neste turno'; end if;
+
+  if p_kind='attack' and not exists (
+    select 1 from public.chaotic_combat_declarations d
+    where d.lobby_id=p_lobby_id and d.actor_id=actor and d.kind='creature'
+  ) then raise exception 'Primeiro selecione uma criatura em um turno anterior'; end if;
+
+  if p_kind='creature' and exists (
+    select 1 from public.chaotic_combat_declarations d
+    where d.lobby_id=p_lobby_id and d.actor_id=actor and d.kind='creature'
+  ) then raise exception 'A criatura de teste já foi selecionada'; end if;
+
+  -- Deck builder writes: decks/1x1_slot_1. Some migrated saves use
+  -- the older decks/1x1_1 convention. Prefer the modern key.
+  select g.data into deck from public.chaotic_game_nodes g
+    where g.user_id=actor and g.node_path in (
+      'decks/'||l.mode||'_slot_'||p_deck_slot::text,
+      'decks/'||l.mode||'_'||p_deck_slot::text)
+    order by (g.node_path='decks/'||l.mode||'_slot_'||p_deck_slot::text) desc
+    limit 1;
+  if deck is null then raise exception 'Salve um deck para este modo e slot primeiro'; end if;
+  cards := deck->case when p_kind='creature' then 'criaturas' else 'ataques' end;
+  if cards is null or jsonb_typeof(cards)<>'array'
+    or p_card_slot>jsonb_array_length(cards) then
+    raise exception 'Posição não existe no deck'; end if;
+  card_text:=cards->>(p_card_slot-1);
+  if card_text is null or card_text='' or card_text='null'
+    or length(card_text)>48 or card_text !~ '^[a-zA-Z0-9_-]+
+\echo 'PASS: empty deck, own deck, wrong mode, legacy slot, expired lobby, out-of-range turn, duplicate action, subsequent attack, guest turn, guest own slot and alias deduplication, empty guest deck, outsider, missing identity, anonymous grant'
+ then
+    raise exception 'A posição do deck não contém uma carta válida'; end if;
+  insert into public.chaotic_combat_declarations(
+    lobby_id,turn_no,actor_id,kind,deck_slot,card_slot,card_id
+  ) values(p_lobby_id,m.turn_no,actor,p_kind,p_deck_slot,p_card_slot,card_text)
+    returning * into result;
+  return result;
+end;
+$function$
+
+;
+revoke all on function public.chaotic_declare_combat_action(uuid,integer,text,integer,integer) from public;
+grant execute on function public.chaotic_declare_combat_action(uuid,integer,text,integer,integer) to authenticated;
+-- Fresh synthetic turn: opponent owns the requested slot, caller does not.
+delete from public.chaotic_combat_declarations;
+update public.chaotic_match_turns set turn_no=4, current_player=host_id;
+update public.chaotic_lobbies set mode='1x1';
+insert into public.chaotic_game_nodes(user_id,node_path,data) values
+ ('00000000-0000-4000-8000-000000000002','decks/1x1_slot_3','{"criaturas":["synthetic_card"]}');
+set local role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',true);
+do $authoritative$
+begin
+  begin
+    perform public.chaotic_declare_combat_action('00000000-0000-4000-8000-000000000010',4,'creature',3,1);
+    raise exception 'Missing own slot accepted';
+  exception when raise_exception then
+    if sqlerrm <> 'Salve um deck para este modo e slot primeiro' then raise; end if;
+  end;
+end $authoritative$;
+reset role;
+
+do $ begin
+  if exists(select 1 from public.chaotic_combat_declarations) then raise exception 'Rejected declaration persisted'; end if;
+end $;
+insert into public.chaotic_game_nodes(user_id,node_path,data) values
+ ('00000000-0000-4000-8000-000000000001','decks/1x1_slot_3','{"criaturas":["own_card"]}');
+set local role authenticated;
+do $ declare r public.chaotic_combat_declarations; begin
+  r:=public.chaotic_declare_combat_action('00000000-0000-4000-8000-000000000010',4,'creature',3,1);
+  if r.card_id is distinct from 'own_card' or r.actor_id is distinct from auth.uid() then raise exception 'Own declaration incorrect'; end if;
+end $;
+reset role;
+
 rollback;
 \echo 'PASS: empty deck, own deck, wrong mode, legacy slot, expired lobby, out-of-range turn, duplicate action, subsequent attack, guest turn, guest own slot and alias deduplication, empty guest deck, outsider, missing identity, anonymous grant'
