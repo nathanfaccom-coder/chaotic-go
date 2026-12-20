@@ -10,7 +10,7 @@ import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 
 const [container,database,mode,legacyRef]=process.argv.slice(2);
-assert.ok(!mode||['map','album','scan-final-replay','scan-resume-expiry','preview-expiry','preview-discarded','preview-saved','preview-session','claim-reload','claim-intent','claim-account','claim-expiry','claim-expiry-click','claim-session','claim-session-click','claim-album','claim-stale','claim-discarded','claim-discarded-stale','journey','journey-paused','journey-activated','legacy-activation','mixed-version'].includes(mode),'Unknown scanner fixture mode.');
+assert.ok(!mode||['map','album','scan-final-replay','scan-resume-expiry','preview-expiry','preview-discarded','preview-saved','preview-session','claim-reload','claim-restore','claim-intent','claim-account','claim-expiry','claim-expiry-click','claim-session','claim-session-click','claim-album','claim-stale','claim-discarded','claim-discarded-stale','journey','journey-paused','journey-activated','legacy-activation','mixed-version'].includes(mode),'Unknown scanner fixture mode.');
 const mixed=mode==='mixed-version';
 const claimAccount=mode==='claim-account';
 const claimExpiryClick=mode==='claim-expiry-click';
@@ -28,7 +28,8 @@ const sessionRecovery=claimSession||previewSession;
 const loginPhase=previewSession?'preview-login':'claim-login';
 const authenticatedPhase=previewSession?'preview-authenticated':'claim-authenticated';
 const claimIntent=mode==='claim-intent'||claimAccount||claimExpiry||claimSession;
-const claimReload=mode==='claim-reload';
+const claimRestore=mode==='claim-restore';
+const claimReload=mode==='claim-reload'||claimRestore;
 const claimStale=mode==='claim-stale';
 const claimDiscardedStale=mode==='claim-discarded-stale';
 const claimDiscarded=mode==='claim-discarded'||claimDiscardedStale;
@@ -800,6 +801,13 @@ const server=createServer(async(req,res)=>{
    }
    if(claim){
     claimReceipts.push(data);
+    if(claimRestore&&claimReceipts.length===1){
+     const committed=captureProgress();
+     assert.deepEqual(committed,{capture_id:encounter,claimed_at:data.claimed_at,album:[...baseline,data.card]});
+     restoreFixtureDatabase();
+     assert.deepEqual(captureProgress(),committed,'The backup changed the committed claim');
+     pg(read('cards-development/duardin-capture-pause.sql'));
+    }
     // Both the original claim and its first replay reach PostgreSQL before the response is cut.
     if(claimReload&&claimReceipts.length<=2)return await interruptClaimResponse(res);
    }
@@ -920,7 +928,7 @@ async function verifyLegacyProjection(host,scenario,reflected){
  assert.equal(snapshot(),before);
  assert.equal(pg(`select count(*) from public.chaotic_preview_duardin_1x1_reactions where lobby_id=${room}`),reflected?'1':'0');
 }
-function restorePendingDefense(){
+function restoreFixtureDatabase(){
  const backup=execFileSync('docker',['exec',container,'pg_dump','-U','postgres','--format=custom',database],{
   maxBuffer:16*1024*1024
  });
@@ -948,7 +956,7 @@ async function verifyLegacyDefense(host,guest){
   window:['awaiting_defender',null,'journey-vento'],payment:['journey-vento',3,2,'paid_training_unresolved'],
   hp:15,tokens:2,damageEvents:0
  });
- restorePendingDefense();
+ restoreFixtureDatabase();
  assert.deepEqual(snapshot(),before,'The backup changed the pending 3x3 defense or its paid attack');
  const update=hasText('lobby-notice','Atualize o Chaotic GO para escolher a reação de Duardin');
  const bypassed=hasText('lobby-notice','Defensor passou na janela de treinamento');
@@ -1151,6 +1159,11 @@ try {
   console.log('PASS: the preview HTTP 401 directed the player to sign in and recover the same DNA for one explicit claim.');
  }
  if(claimRecovery){
+  if(claimRestore){
+   assert.ok(restoredDatabase,'Claim replay must use a restored PostgreSQL database');
+   assert.equal(activeDatabase,restoredDatabase);
+   assert.equal(pg('select enabled from chaotic_internal.duardin_capture_control where singleton'),'f');
+  }
   assert.deepEqual(claimAttempts,[
    {actor:owner,phase:claimIntent?'claim-clicked':'won',id:encounter},
    ...(!claimSessionClick&&!claimExpiryClick?[{actor:owner,phase:'claim-pending',id:encounter}]:[]),
@@ -1228,6 +1241,7 @@ try {
   else if(claimStale)console.log('PASS: Guardar kept the claim pending after HTTP 200 returned a stale album. Reload recovered one card and the next reload sent no claim.');
   else if(claimAlbum)console.log('PASS: Guardar was committed before the album read failed. Reload recovered the same receipt and one album card, and the next reload sent no claim.');
   else if(claimIntent)console.log('PASS: preview and reload left the capture unclaimed. Guardar interrupted before SQL resumed after reload with one claim, the same DNA and both deck references.');
+  else if(claimRestore)console.log('PASS: with capture paused, the restored database returned the original receipt and one album card, and both decks referenced that card.');
   else console.log('PASS: two lost claim responses recovered the same receipt and DNA. Reload after confirmation sent no claim and preserved both deck references.');
  }
  if(gameBootstrap){
