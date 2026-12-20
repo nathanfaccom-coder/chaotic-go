@@ -39,6 +39,13 @@ let deployed=false;
 let delayedWorkerAsset=false;
 let releaseHeldAsset;
 let stylesheetOffline=false;
+const transitions=[];
+function recordTransition(event,details){
+ const entry={ms:Math.round(performance.now()),event,...details};
+ transitions.push(entry);
+ if(transitions.length>40)transitions.shift();
+ return entry;
+}
 const server=createServer((req,res)=>{
  const {pathname}=new URL(req.url,'http://127.0.0.1');
  const path=pathname.slice(scope.length);
@@ -47,6 +54,8 @@ const server=createServer((req,res)=>{
  const local=join(repo,path);
  const body=deployed?existsSync(local)&&readFileSync(local):old.get(path);
  if(!body)return res.writeHead(404).end();
+ if(path==='sw.js'&&req.url.includes('?v=release-'))
+  recordTransition('worker response',{request:req.url,release:deployed?candidate:'133'});
  const extension=path.split('.').pop();
  res.setHeader('Content-Type',mime[extension]);
  res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:");
@@ -68,7 +77,8 @@ const server=createServer((req,res)=>{
 });
 server.listen(0,'127.0.0.1');
 await once(server,'listening');
-const origin=`http://127.0.0.1:${server.address().port}${scope}`;
+const securityOrigin=`http://127.0.0.1:${server.address().port}`;
+const origin=securityOrigin+scope;
 const profile=mkdtempSync(join(tmpdir(),'duardin-pwa-'));
 const chrome=spawn(process.env.DUARDIN_TEST_CHROMIUM||'chromium',[
  '--headless','--disable-gpu','--disable-background-networking','--no-first-run','--no-sandbox','--no-proxy-server',
@@ -82,6 +92,21 @@ chrome.stdio[4].setEncoding('utf8').on('data',chunk=>{
   const end=buffer.indexOf('\0'),message=JSON.parse(buffer.slice(0,end));
   buffer=buffer.slice(end+1);
   pending.get(message.id)?.(message);
+  if(message.sessionId!==sessionId)continue;
+  if(message.method==='ServiceWorker.workerVersionUpdated'){
+   for(const worker of message.params.versions){
+    if(worker.scriptURL.startsWith(origin+'sw.js'))
+     recordTransition('worker lifecycle',{
+      script:worker.scriptURL,version:worker.versionId,state:worker.status,running:worker.runningStatus
+     });
+   }
+  }
+  if(message.method==='Storage.cacheStorageListUpdated'&&message.params.origin===securityOrigin){
+   const change=recordTransition('cache list changed',{});
+   void send('CacheStorage.requestCacheNames',{securityOrigin}).then(({caches})=>{
+    change.caches=caches.map(cache=>cache.cacheName);
+   },error=>{change.error=error.message;});
+  }
  }
 });
 function send(method,params={},target=sessionId){
@@ -117,12 +142,14 @@ async function waitForReleaseWorker(release,cacheName,previousCache=null){
    return {
     controller:navigator.serviceWorker.controller?.scriptURL,
     active:registration?.active?.scriptURL,
+    activeState:registration?.active?.state,
     waiting:registration?.waiting?.scriptURL,
     installing:registration?.installing?.scriptURL,
     caches:await caches.keys()
    };
   })()`).catch(()=>null);
-  throw Error(`Service worker 0.1.${release} did not control the page with cache ${cacheName}. Browser state: ${JSON.stringify(state)}`,{cause});
+  throw Error(`Service worker 0.1.${release} did not control the page with cache ${cacheName}.\n`+
+   `Browser state: ${JSON.stringify(state)}\nWorker and cache transitions: ${JSON.stringify(transitions)}`,{cause});
  }
 }
 async function visit(path){
@@ -149,6 +176,8 @@ async function verifyPublication(release,cacheName){
 try{
  const {targetId}=await send('Target.createTarget',{url:'about:blank'});
  ({sessionId}=await send('Target.attachToTarget',{targetId,flatten:true}));
+ await send('ServiceWorker.enable');
+ await send('Storage.trackCacheStorageForOrigin',{origin:securityOrigin});
  await visit('index.html');
  await waitForReleaseWorker('133',cache133);
  await evaluate("caches.open('other-application').then(()=>true)");
