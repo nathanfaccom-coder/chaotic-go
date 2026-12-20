@@ -243,6 +243,29 @@ if [[ "$mode" == full ]]; then
   pg "$failed" -c 'alter table public.chaotic_preview_card_reference rename column duardin_test_energy_base to energy_base'
   echo 'PASS: readiness accepted canonical Duardin rows and reported a missing catalog column.'
 
+  pg "$failed" -c "alter table public.chaotic_preview_card_reference drop constraint chaotic_preview_card_reference_pkey;
+    create unique index duardin_test_partial_catalog_key on public.chaotic_preview_card_reference(kind,card_id,card_name)
+      where kind='creature'"
+  readiness=$(release_readiness "$failed")
+  test "$(cut -d '|' -f 3 <<<"$readiness")" = 1
+  rg -Fq 'public.chaotic_preview_card_reference Duardin conflict key' <<<"$readiness"
+  rg -Fq '"observed": "missing matching unique index"' <<<"$readiness"
+  expect_rollback 'there is no unique or exclusion constraint matching the ON CONFLICT specification'
+  pg "$failed" -c 'drop index public.duardin_test_partial_catalog_key;
+    create unique index duardin_test_catalog_key on public.chaotic_preview_card_reference(card_name,card_id,kind) include(energy_base)'
+  readiness=$(release_readiness "$failed")
+  [[ "$readiness" == *'|0|[]' ]]
+  pg "$failed" -c 'drop index public.duardin_test_catalog_key;
+    alter table public.chaotic_preview_card_reference add constraint chaotic_preview_card_reference_pkey primary key(kind,card_id,card_name);
+    alter table public.chaotic_preview_mugic_token_catalog add constraint duardin_test_deferred_catalog_key unique(creature_name) deferrable'
+  readiness=$(release_readiness "$failed")
+  test "$(cut -d '|' -f 3 <<<"$readiness")" = 1
+  rg -Fq 'public.chaotic_preview_mugic_token_catalog Duardin conflict key' <<<"$readiness"
+  rg -Fq '"observed": "deferrable unique index"' <<<"$readiness"
+  expect_rollback 'ON CONFLICT does not support deferrable unique constraints/exclusion constraints as arbiters'
+  pg "$failed" -c 'alter table public.chaotic_preview_mugic_token_catalog drop constraint duardin_test_deferred_catalog_key'
+  echo 'PASS: readiness rejected partial and deferrable conflict keys and accepted a reordered key with an included column.'
+
   pg "$failed" -c 'create schema if not exists chaotic_internal'
   for object in public.chaotic_preview_duardin_1x1_reactions chaotic_internal.duardin_105_reflections; do
     pg "$failed" -c "create table $object (fixture integer)"

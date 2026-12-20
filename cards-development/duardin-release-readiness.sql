@@ -300,11 +300,12 @@ with native_functions(signature, expected) as (
   ('chaotic_preview_3x3_training_damage_events', array['lobby_id']::name[]),
   ('chaotic_preview_3x3_training_knockouts', array['lobby_id']::name[]),
   ('chaotic_preview_3x3_training_outcomes', array['lobby_id']::name[])
-), native_catalogs(table_name, required_columns, conflicts) as (
+), native_catalogs(table_name, required_columns, conflict_columns, conflicts) as (
  -- Match the guards in duardin-catalog.sql. Evaluate the probes only when the native columns exist.
  values
   ('public.chaotic_preview_card_reference',
    array['kind','card_id','card_name','energy_base','creature_elements','creature_stats']::name[],
+   array['card_id','card_name','kind']::name[],
    $probe$select 1 from public.chaotic_preview_card_reference
     where kind='creature' and (card_id='17' or card_name='Duardin')
      and (card_id is distinct from '17' or card_name is distinct from 'Duardin'
@@ -313,8 +314,20 @@ with native_functions(signature, expected) as (
       or creature_stats is distinct from '{"coragem":90,"poder":55,"sabedoria":70,"velocidade":40,"energia":70}'::jsonb)
     limit 1$probe$),
   ('public.chaotic_preview_mugic_token_catalog', array['creature_name','starting_tokens']::name[],
+   array['creature_name']::name[],
    $probe$select 1 from public.chaotic_preview_mugic_token_catalog
     where creature_name='Duardin' and starting_tokens<>2 limit 1$probe$)
+), catalog_conflict_indexes(table_name, immediate) as (
+ -- ON CONFLICT infers the indexed key columns regardless of order or included columns.
+ select n.table_name, i.indimmediate
+ from native_catalogs n join pg_index i on i.indrelid=to_regclass(n.table_name)
+ where i.indisunique and i.indisvalid and i.indislive and i.indpred is null and i.indexprs is null
+  and n.conflict_columns=array(
+   select distinct a.attname collate "C" as key_name
+   from unnest(i.indkey) with ordinality as key_column(attnum, position)
+   join pg_attribute a on a.attrelid=i.indrelid and a.attnum=key_column.attnum
+   where key_column.position<=i.indnkeyatts
+   order by key_name)
 ), checks(object, expected, observed) as (
  select signature, expected, md5(pg_get_functiondef(to_regprocedure(signature))) from native_functions
  union all
@@ -328,6 +341,13 @@ with native_functions(signature, expected) as (
    when xpath_exists('/table/row', query_to_xml(n.conflicts,false,false,'')) then 'conflicting entry'
    else 'compatible' end
  from native_catalogs n join pg_class c on c.oid=to_regclass(n.table_name)
+ union all
+ select n.table_name||' Duardin conflict key', 'usable',
+  case when bool_or(not i.immediate) then 'deferrable unique index'
+   when bool_or(i.immediate) then 'usable' else 'missing matching unique index' end
+ from native_catalogs n join pg_class c on c.oid=to_regclass(n.table_name)
+ left join catalog_conflict_indexes i on i.table_name=n.table_name
+ group by n.table_name
  union all
  select 'supabase_realtime publication', 'explicit tables',
   (select case when puballtables then 'FOR ALL TABLES' else 'explicit tables' end from realtime_publication)
