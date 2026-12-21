@@ -398,5 +398,25 @@ do $wrong_turn_write$ begin
   end if;
 end $wrong_turn_write$;
 
+
+-- Stale client turn must fail even for the current player with a valid deck.
+set local role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',true);
+do $stale_turn$
+begin
+  begin
+    perform public.chaotic_declare_combat_action('00000000-0000-4000-8000-000000000010',6,'attack',3,1);
+    raise exception 'Stale turn accepted';
+  exception when raise_exception then
+    if sqlerrm <> 'Não é sua vez ou o turno mudou' then raise; end if;
+  end;
+end $stale_turn$;
+reset role;
+do $stale_turn$ begin
+  if (select count(*) from public.chaotic_combat_declarations) <> 2 then
+    raise exception 'Stale turn changed persisted row count';
+  end if;
+end $stale_turn$;
+
 rollback;
 \echo 'PASS: empty deck, own deck, wrong mode, legacy slot, expired lobby, out-of-range turn, duplicate action, subsequent attack, guest turn, guest own slot and alias deduplication, empty guest deck, outsider, missing identity, anonymous grant'
