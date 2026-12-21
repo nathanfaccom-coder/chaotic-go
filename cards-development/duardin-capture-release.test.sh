@@ -56,6 +56,10 @@ backup_inventory(){
   pg "$1" -f - <"$fixture_dir/duardin-backup-inventory.sql"
 }
 
+backup_integrity(){
+  pg "$1" -f - <"$fixture_dir/duardin-backup-integrity.sql"
+}
+
 release_function_signatures(){
   pg "$1" -c 'set search_path = pg_catalog' -f - <<'SQL' | LC_ALL=C sort -u
 select format('%I.%I(%s)', n.nspname, p.proname, replace(oidvectortypes(p.proargtypes), ', ', ','))
@@ -653,6 +657,7 @@ echo 'PASS: the backup restored schema, permissions and legacy rows, and the che
 if [[ "$mode" == full ]]; then
   readiness=$(release_readiness "$restored")
   [[ "$readiness" == *'|0|[]' ]]
+  test "$(backup_integrity "$restored")" = '9|0|[]'
   pg "$restored" -f - <"$temp/capture.sql"
   test "$(schema_digest "$restored")" = "$installed_schema"
   test "$(legacy_digest "$restored")" = "$original_data"
@@ -662,6 +667,19 @@ if [[ "$mode" == full ]]; then
   echo 'PASS: the complete package installed on the restored backup with capture paused, and the 105 fixture preserved the recovered rows.'
 
   recovered_inventory=$(backup_inventory "$restored")
+  # A split import can leave validated foreign keys with orphaned rows, even when counts match.
+  pg "$restored" -c "begin; set local session_replication_role=replica;
+    update public.chaotic_preview_loadouts set actor_id='d0500000-0000-4000-8000-000000000009'
+    where actor_id='d0500000-0000-4000-8000-000000000001'; commit;"
+  test "$(backup_inventory "$restored")" = "$recovered_inventory"
+  test "$(legacy_digest "$restored")" = "$original_data"
+  integrity=$(backup_integrity "$restored")
+  test "$integrity" = '9|2|[{"orphan_rows": 1, "relationship": "loadout_actor"}, {"orphan_rows": 1, "relationship": "training_hp_loadout"}]'
+  pg "$restored" -c "update public.chaotic_preview_loadouts set actor_id='d0500000-0000-4000-8000-000000000001'
+    where actor_id='d0500000-0000-4000-8000-000000000009';"
+  test "$(backup_integrity "$restored")" = '9|0|[]'
+  echo 'PASS: the backup integrity check detected broken formation and HP references without a change in row counts.'
+
   # Simulate one omitted parent row after a split import with foreign-key triggers suspended.
   pg "$restored" -c "begin; set local session_replication_role=replica;
     delete from public.chaotic_preview_loadouts where actor_id='d0500000-0000-4000-8000-000000000001'; commit;"
