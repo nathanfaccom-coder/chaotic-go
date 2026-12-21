@@ -327,5 +327,25 @@ do $attack_own$ begin
   end if;
 end $attack_own$;
 
+-- An authenticated outsider cannot invoke the authoritative write RPC.
+update public.chaotic_match_turns set turn_no=7;
+set local role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000003',true);
+do $outsider_write$
+begin
+  begin
+    perform public.chaotic_declare_combat_action('00000000-0000-4000-8000-000000000010',7,'creature',3,1);
+    raise exception 'Outsider write accepted';
+  exception when raise_exception then
+    if sqlerrm <> 'Você não participa deste teste' then raise; end if;
+  end;
+end $outsider_write$;
+reset role;
+do $outsider_write$ begin
+  if (select count(*) from public.chaotic_combat_declarations) <> 2 then
+    raise exception 'Outsider write changed persisted row count';
+  end if;
+end $outsider_write$;
+
 rollback;
 \echo 'PASS: empty deck, own deck, wrong mode, legacy slot, expired lobby, out-of-range turn, duplicate action, subsequent attack, guest turn, guest own slot and alias deduplication, empty guest deck, outsider, missing identity, anonymous grant'
