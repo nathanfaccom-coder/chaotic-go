@@ -347,5 +347,24 @@ do $outsider_write$ begin
   end if;
 end $outsider_write$;
 
+-- A participant with a valid deck must not write on the other player's turn.
+set local role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000002',true);
+do $wrong_turn_write$
+begin
+  begin
+    perform public.chaotic_declare_combat_action('00000000-0000-4000-8000-000000000010',7,'creature',3,1);
+    raise exception 'Wrong-turn participant write accepted';
+  exception when raise_exception then
+    if sqlerrm <> 'Não é sua vez ou o turno mudou' then raise; end if;
+  end;
+end $wrong_turn_write$;
+reset role;
+do $wrong_turn_write$ begin
+  if (select count(*) from public.chaotic_combat_declarations) <> 2 then
+    raise exception 'Wrong-turn write changed persisted row count';
+  end if;
+end $wrong_turn_write$;
+
 rollback;
 \echo 'PASS: empty deck, own deck, wrong mode, legacy slot, expired lobby, out-of-range turn, duplicate action, subsequent attack, guest turn, guest own slot and alias deduplication, empty guest deck, outsider, missing identity, anonymous grant'
