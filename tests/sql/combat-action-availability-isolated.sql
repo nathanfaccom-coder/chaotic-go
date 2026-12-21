@@ -291,5 +291,41 @@ begin
   end if;
 end $duplicate$;
 
+-- An attack on a later turn must still require a deck owned by the actor.
+update public.chaotic_match_turns set turn_no=6;
+update public.chaotic_game_nodes set node_path='decks/3x3_slot_3'
+ where user_id='00000000-0000-4000-8000-000000000001' and node_path='decks/1x1_slot_3';
+set local role authenticated;
+do $attack_own$
+begin
+  begin
+    perform public.chaotic_declare_combat_action('00000000-0000-4000-8000-000000000010',6,'attack',3,1);
+    raise exception 'Opponent-only attack slot accepted';
+  exception when raise_exception then
+    if sqlerrm <> 'Salve um deck para este modo e slot primeiro' then raise; end if;
+  end;
+end $attack_own$;
+reset role;
+do $attack_own$ begin
+  if (select count(*) from public.chaotic_combat_declarations) <> 1 then
+    raise exception 'Rejected attack changed persisted row count';
+  end if;
+end $attack_own$;
+insert into public.chaotic_game_nodes(user_id,node_path,data) values
+ ('00000000-0000-4000-8000-000000000001','decks/1x1_slot_3','{"ataques":["own_attack"]}');
+set local role authenticated;
+do $attack_own$ declare r public.chaotic_combat_declarations; begin
+  r:=public.chaotic_declare_combat_action('00000000-0000-4000-8000-000000000010',6,'attack',3,1);
+  if r.card_id is distinct from 'own_attack' or r.actor_id is distinct from auth.uid() then
+    raise exception 'Own attack incorrect';
+  end if;
+end $attack_own$;
+reset role;
+do $attack_own$ begin
+  if (select count(*) from public.chaotic_combat_declarations) <> 2 then
+    raise exception 'Valid attack did not persist exactly once';
+  end if;
+end $attack_own$;
+
 rollback;
 \echo 'PASS: empty deck, own deck, wrong mode, legacy slot, expired lobby, out-of-range turn, duplicate action, subsequent attack, guest turn, guest own slot and alias deduplication, empty guest deck, outsider, missing identity, anonymous grant'
