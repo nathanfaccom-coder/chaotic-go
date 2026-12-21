@@ -66,6 +66,10 @@ backup_combat_values(){
   pg "$database" "$@" -f - <"$fixture_dir/duardin-backup-combat-values.sql"
 }
 
+backup_access(){
+  pg "$1" -f - <"$fixture_dir/duardin-backup-access.sql"
+}
+
 release_function_signatures(){
   pg "$1" -c 'set search_path = pg_catalog' -f - <<'SQL' | LC_ALL=C sort -u
 select format('%I.%I(%s)', n.nspname, p.proname, replace(oidvectortypes(p.proargtypes), ', ', ','))
@@ -231,6 +235,8 @@ test -n "$original_inventory"
 if [[ "$mode" == full ]]; then
   original_combat_values=$(backup_combat_values "$work")
   test -n "$original_combat_values"
+  original_access=$(backup_access "$work")
+  test -n "$original_access"
 fi
 docker exec "$container" pg_dump -U postgres --format=custom "$work" >"$temp/baseline.dump"
 
@@ -668,6 +674,31 @@ if [[ "$mode" == full ]]; then
   readiness=$(release_readiness "$restored")
   [[ "$readiness" == *'|0|[]' ]]
   test "$(backup_integrity "$restored")" = '9|0|[]'
+  test "$(backup_access "$restored")" = "$original_access"
+  original_loadout_policy=$(pg "$restored" -c "select pg_get_expr(polqual,polrelid) from pg_policy
+    where polrelid='public.chaotic_preview_loadouts'::regclass and polname='chaotic_preview_loadout_members_read'")
+  test -n "$original_loadout_policy"
+  pg "$restored" -c 'alter policy chaotic_preview_loadout_members_read on public.chaotic_preview_loadouts using (false)'
+  test "$(release_readiness "$restored")" = "$readiness"
+  test "$(backup_combat_values "$restored")" = "$original_combat_values"
+  test "$(pg "$restored" -c "set role authenticated; set request.jwt.claim.sub='d0500000-0000-4000-8000-000000000001'" \
+  -c 'select count(*) from public.chaotic_preview_loadouts')" = 0
+  printf '%s\n%s\n' "$original_access" "$(backup_access "$restored")" | node -e '
+    const assert = require("node:assert/strict");
+    const [before, after] = require("node:fs").readFileSync(0, "utf8").trim().split("\n").map(JSON.parse);
+    const table = "chaotic_preview_loadouts";
+    assert.equal(Object.keys(before).length, 7);
+    assert.notEqual(after[table].policy_fingerprint, before[table].policy_fingerprint);
+    after[table].policy_fingerprint = before[table].policy_fingerprint;
+    assert.deepEqual(after, before);
+  '
+  pg "$restored" -c "alter policy chaotic_preview_loadout_members_read on public.chaotic_preview_loadouts
+    using ($original_loadout_policy)"
+  test "$(backup_access "$restored")" = "$original_access"
+  test "$(pg "$restored" -c "set role authenticated; set request.jwt.claim.sub='d0500000-0000-4000-8000-000000000001'" \
+  -c 'select count(*) from public.chaotic_preview_loadouts')" = 2
+  echo 'PASS: the backup access report detected the changed loadout policy and restoring it recovered both visible formations.'
+
   test "$(backup_combat_values "$restored" -c "set time zone 'America/Sao_Paulo'")" = "$original_combat_values"
   # A legal change to a formation can preserve the existing digest, inventory and references.
   pg "$restored" -c "update public.chaotic_preview_loadouts set stats=jsonb_set(stats,'{c}','51')
