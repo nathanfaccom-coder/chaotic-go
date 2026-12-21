@@ -48,8 +48,15 @@ export_part(){
 }
 
 restore(){
-  cat "$temp/roles.sql" "$temp/schema.sql" "$temp/data.sql" \
-    | pg "$restored" --single-transaction -f -
+  {
+    cat "$temp/roles.sql" "$temp/schema.sql" "$temp/data.sql" &&
+      printf '\n%s\n' "${1:-}"
+  } | pg "$restored" --single-transaction -f -
+}
+
+assert_restore_rolled_back(){
+  test "$(pg postgres -c "select to_regrole('$probe_role') is null")" = t
+  test "$(pg "$restored" -c "select to_regclass('public.chaotic_game_nodes') is null")" = t
 }
 
 test "$(pg "$baseline" -c "select not exists(select 1 from auth.users)
@@ -81,17 +88,33 @@ if ! rg -q 'ERROR:  (schema "(auth|extensions)"|publication "supabase_realtime")
   cat "$temp/restore-error.log" >&2
   exit 1
 fi
-test "$(pg postgres -c "select to_regrole('$probe_role') is null")" = t
-test "$(pg "$restored" -c "select to_regclass('public.chaotic_game_nodes') is null")" = t
+assert_restore_rolled_back
 echo 'PASS: the filtered restore into a bare database failed and rolled back the trial role and schema.'
 
 # Supply the managed components of this synthetic source in the disposable destination.
 docker exec "$container" pg_dump -U postgres --schema-only --schema=auth --schema=extensions "$source_db" \
   | pg "$restored" -f -
 pg "$restored" -c 'create publication supabase_realtime'
+
+# A grant default on the destination can survive the dump's explicit ACL statements.
+album_acl="select has_table_privilege('anon','public.chaotic_game_nodes','SELECT'), relrowsecurity
+ from pg_class where oid='public.chaotic_game_nodes'::regclass;"
+test "$(pg "$source_db" -c "$album_acl")" = 'f|t'
+pg "$restored" -c 'alter default privileges for role postgres in schema public grant select on tables to anon'
+if restore "$album_acl select 1 / 0;" >"$temp/restore-error.log" 2>&1; then
+  echo 'The restore trial unexpectedly committed after the intentional error.' >&2
+  exit 1
+fi
+rg -qx 't\|t' "$temp/restore-error.log"
+rg -q 'ERROR:  division by zero' "$temp/restore-error.log"
+assert_restore_rolled_back
+pg "$restored" -c 'alter default privileges for role postgres in schema public revoke select on tables from anon'
+echo 'PASS: a destination default added anon SELECT while RLS stayed active, and the trial was rolled back.'
+
 restore
 test "$(pg postgres -c "select to_regrole('$probe_role') is not null")" = t
 test "$(pg "$restored" -c 'select (select count(*) from auth.users),(select count(*) from public.chaotic_game_nodes)')" = '1|1'
+test "$(pg "$restored" -c "$album_acl")" = 'f|t'
 for check in duardin-release-readiness duardin-backup-inventory duardin-backup-integrity \
   duardin-backup-combat-values duardin-backup-access; do
   original=$(pg "$source_db" -f - <"$fixture_dir/$check.sql")
