@@ -23,6 +23,7 @@ create policy lobby_participant on public.chaotic_lobbies for select to authenti
 create policy own_decks on public.chaotic_game_nodes for select to authenticated using (user_id=auth.uid());
 create policy match_declarations on public.chaotic_combat_declarations for select to authenticated using (exists(select 1 from public.chaotic_match_turns m where m.lobby_id=chaotic_combat_declarations.lobby_id));
 \ir ../../supabase/migrations/20261120140500_combat_action_availability.sql
+\ir ../../supabase/migrations/20261221044000_combat_attack_requires_own_slot.sql
 insert into public.chaotic_match_turns values ('00000000-0000-4000-8000-000000000010','00000000-0000-4000-8000-000000000001','00000000-0000-4000-8000-000000000002','00000000-0000-4000-8000-000000000001',1,'active');
 insert into public.chaotic_lobbies values ('00000000-0000-4000-8000-000000000010','00000000-0000-4000-8000-000000000001','00000000-0000-4000-8000-000000000002','1x1','ready',now()+interval '1 hour');
 insert into public.chaotic_game_nodes values ('00000000-0000-4000-8000-000000000002','decks/1x1_slot_3');
@@ -85,8 +86,18 @@ do $$ declare r jsonb; begin
   r:=public.chaotic_my_combat_action_availability('00000000-0000-4000-8000-000000000010');
   if r->'can_declare_creature' is distinct from 'false'::jsonb or r->'can_declare_attack' is distinct from 'true'::jsonb then raise exception 'Attack unavailable on subsequent turn: %',r; end if;
 end $$;
+reset role;
+update public.chaotic_game_nodes set node_path='decks/3x3_slot_2' where user_id='00000000-0000-4000-8000-000000000001';
+set local role authenticated;
+do $ declare r jsonb; begin
+  r:=public.chaotic_my_combat_action_availability('00000000-0000-4000-8000-000000000010');
+  if r->'can_declare_attack' is distinct from 'false'::jsonb or r->'available_deck_slots' is distinct from '[]'::jsonb then raise exception 'Attack unlocked without own slot: %',r; end if;
+end $;
+reset role;
+update public.chaotic_game_nodes set node_path='decks/1x1_2' where user_id='00000000-0000-4000-8000-000000000001';
+set local role authenticated;
 select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000002',true);
-do $$ declare r jsonb; begin
+do $ declare r jsonb; begin
   r:=public.chaotic_my_combat_action_availability('00000000-0000-4000-8000-000000000010');
   if r->'can_declare_creature' is distinct from 'false'::jsonb or r->'available_deck_slots' is distinct from '[3]'::jsonb then raise exception 'Guest wrong turn or slot: %',r; end if;
 end $$;
