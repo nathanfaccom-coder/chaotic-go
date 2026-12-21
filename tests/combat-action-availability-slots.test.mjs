@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const sql = readFileSync(new URL('../supabase/migrations/20261120140500_combat_action_availability.sql', import.meta.url), 'utf8');
+const sql = readFileSync(new URL('../supabase/migrations/20261221044000_combat_attack_requires_own_slot.sql', import.meta.url), 'utf8');
 const declaration = sql.match(/'can_declare_creature',\s*\(([\s\S]*?)\),\s*'can_declare_attack'/)?.[1] ?? '';
 const attack = sql.match(/'can_declare_attack',\s*\(([\s\S]*?)\n\s*\)\s*\n\s*\);/)?.[1] ?? '';
 
@@ -20,7 +20,7 @@ test('creature and attack availability preserve turn and existing-action guards'
   }
   assert.match(declaration, /not v_has_creature/);
   assert.match(attack, /and v_has_creature/);
-  assert.doesNotMatch(attack, /jsonb_array_length/);
+  assert.match(attack, /and coalesce\(jsonb_array_length\(v_slots\),\s*0\)\s*>\s*0/);
 });
 
 test('availability is read-only, invoker scoped and private to the actor', () => {
