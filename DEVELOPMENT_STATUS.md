@@ -1,6 +1,13 @@
 # Chaotic GO — Development status
 
-Updated: 2026-12-20 America/Sao_Paulo.
+Updated: 2026-12-21 America/Sao_Paulo.
+
+## 2026-12-21 — Attack availability requires own deck
+- Functional migration 790641db911f752e8375ac5435ee0bf94677215a adds the same fail-closed slot guard to attack availability; original migration preserved. Existing creature guard uses non-null JSONB array aggregation.
+- Regression ec3cbb102834ebf69e94f229baebb2771767978b loads both migrations and tests attack with own slot and after switching own deck to another mode. Push CI: [{"id":50729773526,"status":"queued","conclusion":null}]. No local execution or production deployment.
+- Next: verify exact regression CI; reconcile authoritative fixture with migration history before merge. Preserve Duardin.
+
+
 
 ## 2026-12-20 — Authoritative declaration regression
 - Commit `46b0aa95dab55ce608e062394d2278376bd56795`: isolated SQL executes the deployed preview RPC definition retrieved read-only via pg_get_functiondef; opponent-only slot must reject without persisting, own slot must succeed. Fixture is not a migration; repository migration path lookup returned 404. No production write.
