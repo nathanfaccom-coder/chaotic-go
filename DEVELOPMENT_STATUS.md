@@ -2,6 +2,10 @@
 
 Updated: 2026-12-21 America/Sao_Paulo.
 
+## 2026-12-21 — Authoritative attack regression
+- Exact previous head c0c98bbc push CI 50743786565 passed. Commit 1a47f5cbfa1b4ad7561fe72f250fb4ea00a44889 adds negative opponent-only attack slot and positive own attack assertions, including persisted row counts, against the existing isolated preview RPC fixture. Push CI: []. No local execution or production change.
+- Next: verify exact commit CI and locate the original authoritative migration (fixture provenance remains a limitation); no merge or deployment yet. Preserve Duardin.
+
 ## 2026-12-21 — Effective migration regression
 - Prior exact-head push CI 50737018296 passed. Commit 41515c4c70948bc9165061fe1ab68539dcd5bfa3 updates static regression to inspect the effective attack-slot migration and require both guards. New CI pending verification; no production change.
 - Next: verify exact-head CI and reconcile authoritative fixture with migration history before merge.
