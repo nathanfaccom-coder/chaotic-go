@@ -2,6 +2,10 @@
 
 Updated: 2026-12-21 America/Sao_Paulo.
 
+## 2026-12-21 — Effective migration regression
+- Prior exact-head push CI 50737018296 passed. Commit 41515c4c70948bc9165061fe1ab68539dcd5bfa3 updates static regression to inspect the effective attack-slot migration and require both guards. New CI pending verification; no production change.
+- Next: verify exact-head CI and reconcile authoritative fixture with migration history before merge.
+
 ## 2026-12-21 — Attack availability requires own deck
 - Functional migration 790641db911f752e8375ac5435ee0bf94677215a adds the same fail-closed slot guard to attack availability; original migration preserved. Existing creature guard uses non-null JSONB array aggregation.
 - Regression ec3cbb102834ebf69e94f229baebb2771767978b loads both migrations and tests attack with own slot and after switching own deck to another mode. Push CI: [{"id":50729773526,"status":"queued","conclusion":null}]. No local execution or production deployment.
