@@ -52,6 +52,10 @@ release_readiness(){
   pg "$1" -c 'set search_path = pg_catalog' -f - <"$fixture_dir/duardin-release-readiness.sql"
 }
 
+backup_inventory(){
+  pg "$1" -f - <"$fixture_dir/duardin-backup-inventory.sql"
+}
+
 release_function_signatures(){
   pg "$1" -c 'set search_path = pg_catalog' -f - <<'SQL' | LC_ALL=C sort -u
 select format('%I.%I(%s)', n.nspname, p.proname, replace(oidvectortypes(p.proargtypes), ', ', ','))
@@ -212,6 +216,8 @@ SQL
 original_schema=$(schema_digest "$work")
 original_data=$(legacy_digest "$work")
 test -n "$original_data"
+original_inventory=$(backup_inventory "$work")
+test -n "$original_inventory"
 docker exec "$container" pg_dump -U postgres --format=custom "$work" >"$temp/baseline.dump"
 
 docker exec "$container" createdb -U postgres -T "$work" "$failed"
@@ -631,6 +637,7 @@ else
 fi
 test "$(schema_digest "$restored")" = "$original_schema"
 test "$(legacy_digest "$restored")" = "$original_data"
+test "$(backup_inventory "$restored")" = "$original_inventory"
 # Each probe rolls back on disconnect and must change the digest independently.
 changed_turn=$(legacy_digest "$restored" -c 'begin; update public.chaotic_match_turns set current_player=last_player')
 changed_events=$(legacy_digest "$restored" -c 'begin; delete from public.chaotic_match_events where seq=2')
@@ -653,4 +660,18 @@ if [[ "$mode" == full ]]; then
   pg "$restored" <"$fixture_dir/duardin-105-integration.test.sql"
   test "$(legacy_digest "$restored")" = "$original_data"
   echo 'PASS: the complete package installed on the restored backup with capture paused, and the 105 fixture preserved the recovered rows.'
+
+  recovered_inventory=$(backup_inventory "$restored")
+  # Simulate one omitted parent row after a split import with foreign-key triggers suspended.
+  pg "$restored" -c "begin; set local session_replication_role=replica;
+    delete from public.chaotic_preview_loadouts where actor_id='d0500000-0000-4000-8000-000000000001'; commit;"
+  test "$(legacy_digest "$restored")" = "$original_data"
+  printf '%s\n%s\n' "$recovered_inventory" "$(backup_inventory "$restored")" | node -e '
+    const assert = require("node:assert/strict");
+    const [before, after] = require("node:fs").readFileSync(0, "utf8").trim().split("\n").map(JSON.parse);
+    const table = "public.chaotic_preview_loadouts";
+    assert.deepEqual(before.find(entry => entry.table === table), {table, status: "counted", rows: 2});
+    assert.deepEqual(after.find(entry => entry.table === table), {table, status: "counted", rows: 1});
+  '
+  echo 'PASS: the backup inventory detected a lost combat loadout in a restored copy with the same legacy digest.'
 fi
