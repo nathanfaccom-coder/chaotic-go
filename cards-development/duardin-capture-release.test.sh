@@ -60,6 +60,12 @@ backup_integrity(){
   pg "$1" -f - <"$fixture_dir/duardin-backup-integrity.sql"
 }
 
+backup_combat_values(){
+  local database=$1
+  shift
+  pg "$database" "$@" -f - <"$fixture_dir/duardin-backup-combat-values.sql"
+}
+
 release_function_signatures(){
   pg "$1" -c 'set search_path = pg_catalog' -f - <<'SQL' | LC_ALL=C sort -u
 select format('%I.%I(%s)', n.nspname, p.proname, replace(oidvectortypes(p.proargtypes), ', ', ','))
@@ -222,6 +228,10 @@ original_data=$(legacy_digest "$work")
 test -n "$original_data"
 original_inventory=$(backup_inventory "$work")
 test -n "$original_inventory"
+if [[ "$mode" == full ]]; then
+  original_combat_values=$(backup_combat_values "$work")
+  test -n "$original_combat_values"
+fi
 docker exec "$container" pg_dump -U postgres --format=custom "$work" >"$temp/baseline.dump"
 
 docker exec "$container" createdb -U postgres -T "$work" "$failed"
@@ -658,6 +668,25 @@ if [[ "$mode" == full ]]; then
   readiness=$(release_readiness "$restored")
   [[ "$readiness" == *'|0|[]' ]]
   test "$(backup_integrity "$restored")" = '9|0|[]'
+  test "$(backup_combat_values "$restored" -c "set time zone 'America/Sao_Paulo'")" = "$original_combat_values"
+  # A legal change to a formation can preserve the existing digest, inventory and references.
+  pg "$restored" -c "update public.chaotic_preview_loadouts set stats=jsonb_set(stats,'{c}','51')
+    where actor_id='d0500000-0000-4000-8000-000000000001';"
+  test "$(legacy_digest "$restored")" = "$original_data"
+  test "$(backup_inventory "$restored")" = "$original_inventory"
+  test "$(backup_integrity "$restored")" = '9|0|[]'
+  printf '%s\n%s\n' "$original_combat_values" "$(backup_combat_values "$restored")" | node -e '
+    const assert = require("node:assert/strict");
+    const [before, after] = require("node:fs").readFileSync(0, "utf8").trim().split("\n").map(JSON.parse);
+    assert.equal(Object.keys(before).length, 5);
+    assert.deepEqual(Object.keys(after), Object.keys(before));
+    assert.deepEqual(Object.keys(before).filter(table => before[table] !== after[table]), ["chaotic_preview_loadouts"]);
+  '
+  pg "$restored" -c "update public.chaotic_preview_loadouts set stats=jsonb_set(stats,'{c}','50')
+    where actor_id='d0500000-0000-4000-8000-000000000001';"
+  test "$(backup_combat_values "$restored")" = "$original_combat_values"
+  echo 'PASS: the backup combat fingerprints detected stale formation values with the same counts and references.'
+
   pg "$restored" -f - <"$temp/capture.sql"
   test "$(schema_digest "$restored")" = "$installed_schema"
   test "$(legacy_digest "$restored")" = "$original_data"
