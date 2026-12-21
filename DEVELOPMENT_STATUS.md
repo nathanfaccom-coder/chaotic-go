@@ -2,6 +2,10 @@
 
 Updated: 2026-12-21 America/Sao_Paulo.
 
+## 2026-12-21 — Stale turn regression
+- Prior head 1eda503adbf9ecdc1d900830173de31c7f3e66d1 passed push CI 50916308418. New commit 7fc6e380ff2bdcc592a5f530d31820c1bd66a43b tests stale expected turn for current player and unchanged persisted row count. Push CI: []. No local execution, merge or production write.
+- Next: verify exact commit CI, then validate migration staging and review PR diff before merge. Preserve Duardin.
+
 ## 2026-12-21 — Authoritative attack regression
 - Exact previous head c0c98bbc push CI 50743786565 passed. Commit 1a47f5cbfa1b4ad7561fe72f250fb4ea00a44889 adds negative opponent-only attack slot and positive own attack assertions, including persisted row counts, against the existing isolated preview RPC fixture. Push CI: []. No local execution or production change.
 - Next: verify exact commit CI and locate the original authoritative migration (fixture provenance remains a limitation); no merge or deployment yet. Preserve Duardin.
