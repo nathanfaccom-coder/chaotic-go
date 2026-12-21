@@ -89,15 +89,15 @@ end $$;
 reset role;
 update public.chaotic_game_nodes set node_path='decks/3x3_slot_2' where user_id='00000000-0000-4000-8000-000000000001';
 set local role authenticated;
-do $ declare r jsonb; begin
+do $$ declare r jsonb; begin
   r:=public.chaotic_my_combat_action_availability('00000000-0000-4000-8000-000000000010');
   if r->'can_declare_attack' is distinct from 'false'::jsonb or r->'available_deck_slots' is distinct from '[]'::jsonb then raise exception 'Attack unlocked without own slot: %',r; end if;
-end $;
+end $$;
 reset role;
 update public.chaotic_game_nodes set node_path='decks/1x1_2' where user_id='00000000-0000-4000-8000-000000000001';
 set local role authenticated;
 select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000002',true);
-do $ declare r jsonb; begin
+do $$ declare r jsonb; begin
   r:=public.chaotic_my_combat_action_availability('00000000-0000-4000-8000-000000000010');
   if r->'can_declare_creature' is distinct from 'false'::jsonb or r->'available_deck_slots' is distinct from '[3]'::jsonb then raise exception 'Guest wrong turn or slot: %',r; end if;
 end $$;
