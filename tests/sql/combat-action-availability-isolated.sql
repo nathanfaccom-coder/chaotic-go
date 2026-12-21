@@ -158,16 +158,17 @@ do $$ begin
   if has_function_privilege('anon','public.chaotic_my_combat_action_availability(uuid)','execute') then raise exception 'anon has execute'; end if;
 end $$;
 
--- Authoritative preview RPC snapshot retrieved from pg_get_functiondef on 2026-12-20.
+-- Authoritative preview RPC and guards from applied migration history (2026-12-21).
 -- This is a disposable test fixture, not a migration or production deployment.
 alter table public.chaotic_game_nodes add column data jsonb;
 alter table public.chaotic_combat_declarations add column deck_slot integer, add column card_slot integer, add column card_id text;
-CREATE OR REPLACE FUNCTION public.chaotic_declare_combat_action(p_lobby_id uuid, p_expected_turn integer, p_kind text, p_deck_slot integer, p_card_slot integer)
- RETURNS chaotic_combat_declarations
- LANGUAGE plpgsql
- SECURITY DEFINER
- SET search_path TO ''
-AS $function$
+-- Applied migration 20261030152241
+-- Compatibility with the original Chaotic GO Decks slot names.
+create or replace function public.chaotic_declare_combat_action(
+  p_lobby_id uuid,p_expected_turn integer,p_kind text,p_deck_slot integer,p_card_slot integer
+) returns public.chaotic_combat_declarations
+language plpgsql security definer set search_path = ''
+as $$
 declare
   actor uuid:=auth.uid();
   m public.chaotic_match_turns;
@@ -214,12 +215,12 @@ begin
     where d.lobby_id=p_lobby_id and d.actor_id=actor and d.kind='creature'
   ) then raise exception 'A criatura de teste já foi selecionada'; end if;
 
-  -- Deck builder writes: decks/1x1_slot_1. Some migrated saves use
-  -- the older decks/1x1_1 convention. Prefer the modern key.
   select g.data into deck from public.chaotic_game_nodes g
-    where g.user_id=actor and g.node_path in (
-      'decks/'||l.mode||'_slot_'||p_deck_slot::text,
-      'decks/'||l.mode||'_'||p_deck_slot::text)
+    where g.user_id=actor
+      and g.node_path in (
+        'decks/'||l.mode||'_slot_'||p_deck_slot::text,
+        'decks/'||l.mode||'_'||p_deck_slot::text
+      )
     order by (g.node_path='decks/'||l.mode||'_slot_'||p_deck_slot::text) desc
     limit 1;
   if deck is null then raise exception 'Salve um deck para este modo e slot primeiro'; end if;
@@ -237,11 +238,42 @@ begin
     returning * into result;
   return result;
 end;
-$function$
+$$;
+revoke all on function public.chaotic_declare_combat_action(uuid,integer,text,integer,integer)
+  from public,anon,authenticated;
+grant execute on function public.chaotic_declare_combat_action(uuid,integer,text,integer,integer)
+  to authenticated;
 
-;
-revoke all on function public.chaotic_declare_combat_action(uuid,integer,text,integer,integer) from public;
-grant execute on function public.chaotic_declare_combat_action(uuid,integer,text,integer,integer) to authenticated;
+-- Applied migration 20261114230432
+CREATE OR REPLACE FUNCTION public.chaotic_guard_combat_declaration_actor() RETURNS trigger LANGUAGE plpgsql SET search_path = '' AS $$ DECLARE v_host uuid; v_guest uuid; BEGIN SELECT m.host_id,m.guest_id INTO v_host,v_guest FROM public.chaotic_match_turns m WHERE m.lobby_id=NEW.lobby_id; IF NOT FOUND THEN RAISE EXCEPTION 'Declaração sem partida correspondente' USING ERRCODE='23514'; END IF; IF NEW.actor_id IS NULL OR (NEW.actor_id IS DISTINCT FROM v_host AND NEW.actor_id IS DISTINCT FROM v_guest) THEN RAISE EXCEPTION 'Declaração de combate exige participante da partida' USING ERRCODE='23514'; END IF; RETURN NEW; END; $$; DROP TRIGGER IF EXISTS chaotic_combat_declaration_actor_guard ON public.chaotic_combat_declarations; CREATE TRIGGER chaotic_combat_declaration_actor_guard BEFORE INSERT OR UPDATE OF actor_id,lobby_id ON public.chaotic_combat_declarations FOR EACH ROW EXECUTE FUNCTION public.chaotic_guard_combat_declaration_actor();
+
+-- Applied migration 20261115000444
+CREATE OR REPLACE FUNCTION public.chaotic_guard_combat_declaration_identity() RETURNS trigger LANGUAGE plpgsql SET search_path = '' AS $$ BEGIN IF NEW.lobby_id IS DISTINCT FROM OLD.lobby_id OR NEW.turn_no IS DISTINCT FROM OLD.turn_no OR NEW.actor_id IS DISTINCT FROM OLD.actor_id THEN RAISE EXCEPTION 'Identidade da declaração de combate é imutável' USING ERRCODE = '23514'; END IF; RETURN NEW; END; $$; DROP TRIGGER IF EXISTS chaotic_guard_combat_declaration_identity_update ON public.chaotic_combat_declarations; CREATE TRIGGER chaotic_guard_combat_declaration_identity_update BEFORE UPDATE ON public.chaotic_combat_declarations FOR EACH ROW EXECUTE FUNCTION public.chaotic_guard_combat_declaration_identity();
+
+-- Applied migration 20261115010522
+CREATE OR REPLACE FUNCTION public.chaotic_guard_combat_declaration_turn()
+RETURNS trigger LANGUAGE plpgsql SET search_path = ''
+AS $$
+DECLARE v_match public.chaotic_match_turns%ROWTYPE;
+BEGIN
+  SELECT * INTO v_match FROM public.chaotic_match_turns
+    WHERE lobby_id = NEW.lobby_id FOR UPDATE;
+  IF NOT FOUND OR v_match.status IS DISTINCT FROM 'active' THEN
+    RAISE EXCEPTION 'Declaração exige partida ativa' USING ERRCODE='23514';
+  END IF;
+  IF NEW.turn_no IS DISTINCT FROM v_match.turn_no THEN
+    RAISE EXCEPTION 'Declaração fora do turno atual' USING ERRCODE='23514';
+  END IF;
+  IF NEW.actor_id IS DISTINCT FROM v_match.current_player THEN
+    RAISE EXCEPTION 'Declaração exige o jogador da vez' USING ERRCODE='23514';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+DROP TRIGGER IF EXISTS chaotic_combat_declaration_turn_guard ON public.chaotic_combat_declarations;
+CREATE TRIGGER chaotic_combat_declaration_turn_guard
+BEFORE INSERT ON public.chaotic_combat_declarations
+FOR EACH ROW EXECUTE FUNCTION public.chaotic_guard_combat_declaration_turn();
 -- Fresh synthetic turn: opponent owns the requested slot, caller does not.
 delete from public.chaotic_combat_declarations;
 update public.chaotic_match_turns set turn_no=4, current_player=host_id;
