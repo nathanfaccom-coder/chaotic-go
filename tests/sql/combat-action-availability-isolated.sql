@@ -10,7 +10,7 @@ $$;
 create table public.chaotic_match_turns (lobby_id uuid primary key, host_id uuid, guest_id uuid, current_player uuid, turn_no integer, status text);
 create table public.chaotic_lobbies (id uuid primary key, host_id uuid, guest_id uuid, mode text, status text, expires_at timestamptz);
 create table public.chaotic_combat_declarations (lobby_id uuid, actor_id uuid, kind text, turn_no integer);
-create table public.chaotic_game_nodes (user_id uuid, node_path text);
+create table public.chaotic_game_nodes (user_id uuid, node_path text, data jsonb default '{"criaturas":["synthetic_card"],"ataques":["synthetic_attack"]}'::jsonb);
 grant usage on schema auth, public to authenticated;
 grant execute on function auth.uid() to authenticated;
 grant select on public.chaotic_match_turns, public.chaotic_lobbies, public.chaotic_combat_declarations, public.chaotic_game_nodes to authenticated;
@@ -24,6 +24,7 @@ create policy own_decks on public.chaotic_game_nodes for select to authenticated
 create policy match_declarations on public.chaotic_combat_declarations for select to authenticated using (exists(select 1 from public.chaotic_match_turns m where m.lobby_id=chaotic_combat_declarations.lobby_id));
 \ir ../../supabase/migrations/20261120140500_combat_action_availability.sql
 \ir ../../supabase/migrations/20261221044000_combat_attack_requires_own_slot.sql
+\ir ../../supabase/migrations/20261222183400_combat_availability_valid_cards.sql
 insert into public.chaotic_match_turns values ('00000000-0000-4000-8000-000000000010','00000000-0000-4000-8000-000000000001','00000000-0000-4000-8000-000000000002','00000000-0000-4000-8000-000000000001',1,'active');
 insert into public.chaotic_lobbies values ('00000000-0000-4000-8000-000000000010','00000000-0000-4000-8000-000000000001','00000000-0000-4000-8000-000000000002','1x1','ready',now()+interval '1 hour');
 insert into public.chaotic_game_nodes values ('00000000-0000-4000-8000-000000000002','decks/1x1_slot_3');
@@ -160,7 +161,7 @@ end $$;
 
 -- Authoritative preview RPC and guards from applied migration history (2026-12-21).
 -- This is a disposable test fixture, not a migration or production deployment.
-alter table public.chaotic_game_nodes add column data jsonb;
+
 alter table public.chaotic_combat_declarations add column deck_slot integer, add column card_slot integer, add column card_id text;
 -- Applied migration 20261030152241
 -- Compatibility with the original Chaotic GO Decks slot names.
@@ -418,5 +419,30 @@ do $stale_turn$ begin
   end if;
 end $stale_turn$;
 
+-- Current empty slot shadows a valid legacy alias; invalid IDs cannot unlock attack.
+reset role;
+delete from public.chaotic_game_nodes where user_id='00000000-0000-4000-8000-000000000001';
+insert into public.chaotic_game_nodes(user_id,node_path,data) values
+ ('00000000-0000-4000-8000-000000000001','decks/1x1_1','{"ataques":["valid_attack"]}'),
+ ('00000000-0000-4000-8000-000000000001','decks/1x1_slot_1','{"ataques":[null,"null","bad id"]}');
+set local role authenticated;
+do $content$ declare r jsonb; begin
+ r:=public.chaotic_my_combat_action_availability('00000000-0000-4000-8000-000000000010');
+ if r->'can_declare_attack' is distinct from 'false'::jsonb then raise exception 'Invalid current deck unlocked attack: %',r; end if;
+ begin
+  perform public.chaotic_declare_combat_action('00000000-0000-4000-8000-000000000010',7,'attack',1,3);
+  raise exception 'Invalid card accepted';
+ exception when raise_exception then
+  if sqlerrm <> 'A posição do deck não contém uma carta válida' then raise; end if;
+ end;
+end $content$;
+reset role;
+delete from public.chaotic_game_nodes where node_path='decks/1x1_slot_1' and user_id='00000000-0000-4000-8000-000000000001';
+set local role authenticated;
+do $content$ declare r jsonb; begin
+ r:=public.chaotic_my_combat_action_availability('00000000-0000-4000-8000-000000000010');
+ if r->'can_declare_attack' is distinct from 'true'::jsonb then raise exception 'Valid legacy attack unavailable: %',r; end if;
+end $content$;
+reset role;
 rollback;
 \echo 'PASS: empty deck, own deck, wrong mode, legacy slot, expired lobby, out-of-range turn, duplicate action, subsequent attack, guest turn, guest own slot and alias deduplication, empty guest deck, outsider, missing identity, anonymous grant'
