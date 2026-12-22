@@ -74,34 +74,7 @@ begin
     ) with ordinality c(card_id, pos)
     where c.pos <= 20 and c.card_id <> 'null'
       and length(c.card_id) between 1 and 48
-      and c.card_id ~ '^[a-zA-Z0-9_-]+
-    'lobby_id', p_lobby_id,
-    'mode', v_lobby.mode,
-    'turn_no', v_match.turn_no,
-    'match_status', v_match.status,
-    'your_turn', v_match.current_player = v_actor,
-    'available_deck_slots', v_slots,
-    'can_declare_creature', (
-      v_match.status = 'active' and v_match.current_player = v_actor
-      and v_lobby.status = 'ready' and v_lobby.expires_at > now()
-      and v_match.turn_no between 1 and 120
-      and not v_has_turn_action and not v_has_creature
-      and coalesce(jsonb_array_length(v_slots), 0) > 0 and v_has_valid_card
-    ),
-    'can_declare_attack', (
-      v_match.status = 'active' and v_match.current_player = v_actor
-      and v_lobby.status = 'ready' and v_lobby.expires_at > now()
-      and v_match.turn_no between 1 and 120
-      and not v_has_turn_action and v_has_creature
-      and coalesce(jsonb_array_length(v_slots), 0) > 0 and v_has_valid_card
-    )
-  );
-end;
-$$;
-
-revoke all on function public.chaotic_my_combat_action_availability(uuid) from public, anon;
-grant execute on function public.chaotic_my_combat_action_availability(uuid) to authenticated;
-
+      and c.card_id ~ '^[a-zA-Z0-9_-]+$'
   ) into v_has_valid_card;
 
   return jsonb_build_object(
