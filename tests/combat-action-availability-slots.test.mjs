@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const sql = readFileSync(new URL('../supabase/migrations/20261221044000_combat_attack_requires_own_slot.sql', import.meta.url), 'utf8');
+const sql = readFileSync(new URL('../supabase/migrations/20261222183400_combat_availability_valid_cards.sql', import.meta.url), 'utf8');
 const declaration = sql.match(/'can_declare_creature',\s*\(([\s\S]*?)\),\s*'can_declare_attack'/)?.[1] ?? '';
 const attack = sql.match(/'can_declare_attack',\s*\(([\s\S]*?)\n\s*\)\s*\n\s*\);/)?.[1] ?? '';
 
@@ -30,4 +30,13 @@ test('availability is read-only, invoker scoped and private to the actor', () =>
   assert.match(sql, /where g\.user_id = v_actor/);
   assert.match(sql, /revoke all on function public\.chaotic_my_combat_action_availability\(uuid\) from public, anon/);
   assert.match(sql, /grant execute on function public\.chaotic_my_combat_action_availability\(uuid\) to authenticated/);
+});
+
+test('effective availability requires valid card content for both actions', () => {
+  for (const action of [declaration, attack]) {
+    assert.match(action, /and v_has_valid_card/);
+  }
+  assert.match(sql, /c\.pos <= 20/);
+  assert.match(sql, /length\(c\.card_id\) between 1 and 48/);
+  assert.match(sql, /jsonb_typeof\(d\.data->/);
 });
