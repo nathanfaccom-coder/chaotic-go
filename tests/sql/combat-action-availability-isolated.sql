@@ -467,5 +467,21 @@ begin
   end if;
 end $missing_write$;
 
+-- A valid legacy attack must persist exactly once after removing the invalid current alias.
+set local role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',true);
+do $legacy_write$ declare r public.chaotic_combat_declarations; begin
+  r:=public.chaotic_declare_combat_action('00000000-0000-4000-8000-000000000010',7,'attack',1,1);
+  if r.card_id is distinct from 'valid_attack' or r.actor_id is distinct from auth.uid() then
+    raise exception 'Legacy attack resolved incorrectly';
+  end if;
+end $legacy_write$;
+reset role;
+do $legacy_write$ begin
+  if (select count(*) from public.chaotic_combat_declarations) <> 3 then
+    raise exception 'Legacy attack did not persist exactly once';
+  end if;
+end $legacy_write$;
+
 rollback;
 \echo 'PASS: empty deck, own deck, wrong mode, legacy slot, expired lobby, out-of-range turn, duplicate action, subsequent attack, guest turn, guest own slot and alias deduplication, empty guest deck, outsider, missing identity, anonymous grant'
