@@ -1,6 +1,50 @@
 # Chaotic GO — Development status
 
-Updated: 2026-12-09 22:39 America/Sao_Paulo.
+Updated: 2026-12-21 America/Sao_Paulo.
+
+## 2026-12-21 — Stale turn regression
+- Prior head 1eda503adbf9ecdc1d900830173de31c7f3e66d1 passed push CI 50916308418. New commit 7fc6e380ff2bdcc592a5f530d31820c1bd66a43b tests stale expected turn for current player and unchanged persisted row count. Push CI: []. No local execution, merge or production write.
+- Next: verify exact commit CI, then validate migration staging and review PR diff before merge. Preserve Duardin.
+
+## 2026-12-21 — Authoritative attack regression
+- Exact previous head c0c98bbc push CI 50743786565 passed. Commit 1a47f5cbfa1b4ad7561fe72f250fb4ea00a44889 adds negative opponent-only attack slot and positive own attack assertions, including persisted row counts, against the existing isolated preview RPC fixture. Push CI: []. No local execution or production change.
+- Next: verify exact commit CI and locate the original authoritative migration (fixture provenance remains a limitation); no merge or deployment yet. Preserve Duardin.
+
+## 2026-12-21 — Effective migration regression
+- Prior exact-head push CI 50737018296 passed. Commit 41515c4c70948bc9165061fe1ab68539dcd5bfa3 updates static regression to inspect the effective attack-slot migration and require both guards. New CI pending verification; no production change.
+- Next: verify exact-head CI and reconcile authoritative fixture with migration history before merge.
+
+## 2026-12-21 — Attack availability requires own deck
+- Functional migration 790641db911f752e8375ac5435ee0bf94677215a adds the same fail-closed slot guard to attack availability; original migration preserved. Existing creature guard uses non-null JSONB array aggregation.
+- Regression ec3cbb102834ebf69e94f229baebb2771767978b loads both migrations and tests attack with own slot and after switching own deck to another mode. Push CI: [{"id":50729773526,"status":"queued","conclusion":null}]. No local execution or production deployment.
+- Next: verify exact regression CI; reconcile authoritative fixture with migration history before merge. Preserve Duardin.
+
+
+
+## 2026-12-20 — Authoritative declaration regression
+- Commit `46b0aa95dab55ce608e062394d2278376bd56795`: isolated SQL executes the deployed preview RPC definition retrieved read-only via pg_get_functiondef; opponent-only slot must reject without persisting, own slot must succeed. Fixture is not a migration; repository migration path lookup returned 404. No production write.
+- Push CI lookup initially returned no runs; local execution not performed. Next: check exact commit CI, fix failures, reconcile fixture with migration history and validate staging before any merge. Preserve Duardin.
+
+
+
+## 2026-12-17 — Guest deck regression
+- Commit `75db4c583c2d66e996316043a5c2b6bf6d915296`: isolated SQL tests cover guest own slot, duplicate legacy/current aliases, and guest without slots while host retains a deck. No production SQL changed.
+- Push CI: [{"id":50203156747,"status":"queued","conclusion":null}]; local execution not performed.
+- Authoritative migration search for chaotic_combat_declarations returned no matches; next locate via repository tree or client RPC call, then test real declaration in disposable PostgreSQL. Do not merge/deploy yet.
+
+## 2026-12-17 — Availability regression tests
+- Commit `c62d8de8ac2199f04ce08c4f3c313393cdf87ec0`: isolated SQL tests reject expired lobbies and turn 121 even with an own deck. Existing positive and empty-slot tests retained. No production SQL changed.
+- Push CI: 50033869074: in_progress/pending; no local execution in this round.
+- Next: verify exact commit CI, then test authoritative declaration against absent own slot using the real declaration migration in disposable PostgreSQL. Do not merge or deploy yet.
+
+
+## 2026-12-16 — Draft PR #16: validation and main synchronization
+- Draft PR #16 remains separate from production: https://github.com/nathanfaccom-coder/chaotic-go/pull/16. Parent `e3e573e5e7002f525aee74833fbf53151fdb7f09` fixed four failing assertions, keeping malformed receipt checks fail-closed. That revision passed push run [49910830552](https://github.com/nathanfaccom-coder/chaotic-go/actions/runs/49910830552), including the isolated combat job.
+- Synchronized this draft with main `57a84b488d8b67144aa922d6e91644ec8a5b7734`. Preserved main's card alignment in both scanners, the draft's branch/isolated PostgreSQL CI trigger and all receipt checks.
+- After conflict resolution: 641/641 Node tests and the CI module syntax checks passed locally. No production or Supabase change. A separate exact-head CI run and mobile/browser/PWA checks are required; neither a green CI nor a merge into this draft proves the live game changed.
+- Next: verify the new exact-head workflow and compare both scanners' image/overlay alignment on the same preview at mobile width before considering integration. Keep Duardin separate.
+
+The December 9 snapshot below is retained as history.
 
 ## Verified baseline
 - main: `595d6ebdd83ed1d32287cc7f0c924fe52b351518`.
