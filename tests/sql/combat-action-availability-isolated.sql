@@ -444,5 +444,28 @@ do $content$ declare r jsonb; begin
  if r->'can_declare_attack' is distinct from 'true'::jsonb then raise exception 'Valid legacy attack unavailable: %',r; end if;
 end $content$;
 reset role;
+-- Missing identity must also be rejected by the authoritative write RPC.
+set local role authenticated;
+select set_config('request.jwt.claim.sub','',true);
+do $missing_write$
+begin
+  begin
+    perform public.chaotic_declare_combat_action('00000000-0000-4000-8000-000000000010',7,'attack',1,1);
+    raise exception 'Unauthenticated write accepted';
+  exception when raise_exception then
+    if sqlerrm <> 'Faça login' then raise; end if;
+  end;
+end $missing_write$;
+reset role;
+do $missing_write$
+begin
+  if (select count(*) from public.chaotic_combat_declarations) <> 2 then
+    raise exception 'Unauthenticated write changed persisted row count';
+  end if;
+  if has_function_privilege('anon','public.chaotic_declare_combat_action(uuid,integer,text,integer,integer)','execute') then
+    raise exception 'Anonymous role can execute authoritative write';
+  end if;
+end $missing_write$;
+
 rollback;
 \echo 'PASS: empty deck, own deck, wrong mode, legacy slot, expired lobby, out-of-range turn, duplicate action, subsequent attack, guest turn, guest own slot and alias deduplication, empty guest deck, outsider, missing identity, anonymous grant'
