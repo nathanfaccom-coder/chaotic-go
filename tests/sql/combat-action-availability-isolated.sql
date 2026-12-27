@@ -483,5 +483,27 @@ do $legacy_write$ begin
   end if;
 end $legacy_write$;
 
+
+-- A valid card beyond the authoritative 20-position limit must not unlock an action.
+update public.chaotic_match_turns set turn_no=8;
+update public.chaotic_game_nodes
+ set data=jsonb_build_object('ataques', (select jsonb_agg(case when n=21 then 'valid_attack'::text else null end order by n) from generate_series(1,21) n))
+ where user_id='00000000-0000-4000-8000-000000000001' and node_path='decks/1x1_1';
+set local role authenticated;
+do $position_limit$ declare r jsonb; begin
+ r:=public.chaotic_my_combat_action_availability('00000000-0000-4000-8000-000000000010');
+ if r->'can_declare_attack' is distinct from 'false'::jsonb then raise exception 'Card beyond position limit unlocked attack: %',r; end if;
+ begin
+  perform public.chaotic_declare_combat_action('00000000-0000-4000-8000-000000000010',8,'attack',1,21);
+  raise exception 'Out-of-range card accepted';
+ exception when raise_exception then
+  if sqlerrm <> 'Posição de carta inválida' then raise; end if;
+ end;
+end $position_limit$;
+reset role;
+do $position_limit$ begin
+ if (select count(*) from public.chaotic_combat_declarations) <> 3 then raise exception 'Out-of-range card changed persisted row count'; end if;
+end $position_limit$;
+
 rollback;
 \echo 'PASS: empty deck, own deck, wrong mode, legacy slot, expired lobby, out-of-range turn, duplicate action, subsequent attack, guest turn, guest own slot and alias deduplication, empty guest deck, outsider, missing identity, anonymous grant'
