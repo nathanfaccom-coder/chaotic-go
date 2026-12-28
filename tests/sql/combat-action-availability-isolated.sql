@@ -546,5 +546,28 @@ do $attack_prerequisite$ begin
  if (select count(*) from public.chaotic_combat_declarations) <> 4 then raise exception 'Rejected guest attack changed persisted row count'; end if;
 end $attack_prerequisite$;
 
+
+-- Guest can select their own creature and subsequently attack on a fresh turn.
+set local role authenticated;
+do $guest_positive$ declare a jsonb; r public.chaotic_combat_declarations; begin
+ a:=public.chaotic_my_combat_action_availability('00000000-0000-4000-8000-000000000010');
+ if a->'can_declare_creature' is distinct from 'true'::jsonb then raise exception 'Guest creature unavailable: %',a; end if;
+ r:=public.chaotic_declare_combat_action('00000000-0000-4000-8000-000000000010',9,'creature',3,1);
+ if r.card_id is distinct from 'synthetic_card' or r.actor_id is distinct from auth.uid() then raise exception 'Guest creature resolved incorrectly'; end if;
+end $guest_positive$;
+reset role;
+update public.chaotic_match_turns set turn_no=10;
+set local role authenticated;
+do $guest_positive$ declare a jsonb; r public.chaotic_combat_declarations; begin
+ a:=public.chaotic_my_combat_action_availability('00000000-0000-4000-8000-000000000010');
+ if a->'can_declare_attack' is distinct from 'true'::jsonb then raise exception 'Guest attack unavailable after own creature: %',a; end if;
+ r:=public.chaotic_declare_combat_action('00000000-0000-4000-8000-000000000010',10,'attack',2,1);
+ if r.card_id is distinct from 'guest_attack' or r.actor_id is distinct from auth.uid() then raise exception 'Guest attack resolved incorrectly'; end if;
+end $guest_positive$;
+reset role;
+do $guest_positive$ begin
+ if (select count(*) from public.chaotic_combat_declarations) <> 6 then raise exception 'Guest actions did not persist exactly once'; end if;
+end $guest_positive$;
+
 rollback;
 \echo 'PASS: empty deck, own deck, wrong mode, legacy slot, expired lobby, out-of-range turn, duplicate action, subsequent attack, guest turn, guest own slot and alias deduplication, empty guest deck, outsider, missing identity, anonymous grant'
