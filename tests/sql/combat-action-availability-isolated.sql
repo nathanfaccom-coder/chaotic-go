@@ -524,5 +524,27 @@ do $position_boundary$ begin
  if (select count(*) from public.chaotic_combat_declarations) <> 4 then raise exception 'Boundary attack did not persist exactly once'; end if;
 end $position_boundary$;
 
+
+-- A valid attack deck does not authorize an attack before the actor selects a creature.
+update public.chaotic_match_turns set turn_no=9, current_player=guest_id;
+insert into public.chaotic_game_nodes(user_id,node_path,data) values
+ ('00000000-0000-4000-8000-000000000002','decks/1x1_slot_2','{"ataques":["guest_attack"]}');
+set local role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000002',true);
+do $attack_prerequisite$ declare a jsonb; begin
+ a:=public.chaotic_my_combat_action_availability('00000000-0000-4000-8000-000000000010');
+ if a->'can_declare_attack' is distinct from 'false'::jsonb then raise exception 'Guest attack unlocked without own creature: %',a; end if;
+ begin
+  perform public.chaotic_declare_combat_action('00000000-0000-4000-8000-000000000010',9,'attack',2,1);
+  raise exception 'Attack without own creature accepted';
+ exception when raise_exception then
+  if sqlerrm <> 'Primeiro selecione uma criatura em um turno anterior' then raise; end if;
+ end;
+end $attack_prerequisite$;
+reset role;
+do $attack_prerequisite$ begin
+ if (select count(*) from public.chaotic_combat_declarations) <> 4 then raise exception 'Rejected guest attack changed persisted row count'; end if;
+end $attack_prerequisite$;
+
 rollback;
 \echo 'PASS: empty deck, own deck, wrong mode, legacy slot, expired lobby, out-of-range turn, duplicate action, subsequent attack, guest turn, guest own slot and alias deduplication, empty guest deck, outsider, missing identity, anonymous grant'
