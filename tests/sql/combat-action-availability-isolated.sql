@@ -505,5 +505,24 @@ do $position_limit$ begin
  if (select count(*) from public.chaotic_combat_declarations) <> 3 then raise exception 'Out-of-range card changed persisted row count'; end if;
 end $position_limit$;
 
+
+-- Position 20 is inclusive: the same boundary rejected at 21 must succeed at 20.
+update public.chaotic_game_nodes
+ set data=jsonb_build_object('ataques', (select jsonb_agg(case when n=20 then 'boundary_attack'::text else null end order by n) from generate_series(1,20) n))
+ where user_id='00000000-0000-4000-8000-000000000001' and node_path='decks/1x1_1';
+set local role authenticated;
+do $position_boundary$ declare a jsonb; r public.chaotic_combat_declarations; begin
+ a:=public.chaotic_my_combat_action_availability('00000000-0000-4000-8000-000000000010');
+ if a->'can_declare_attack' is distinct from 'true'::jsonb then raise exception 'Position 20 attack unavailable: %',a; end if;
+ r:=public.chaotic_declare_combat_action('00000000-0000-4000-8000-000000000010',8,'attack',1,20);
+ if r.card_id is distinct from 'boundary_attack' or r.actor_id is distinct from auth.uid() or r.card_slot is distinct from 20 then raise exception 'Boundary attack resolved incorrectly'; end if;
+ a:=public.chaotic_my_combat_action_availability('00000000-0000-4000-8000-000000000010');
+ if a->'can_declare_attack' is distinct from 'false'::jsonb then raise exception 'Attack still available after boundary declaration: %',a; end if;
+end $position_boundary$;
+reset role;
+do $position_boundary$ begin
+ if (select count(*) from public.chaotic_combat_declarations) <> 4 then raise exception 'Boundary attack did not persist exactly once'; end if;
+end $position_boundary$;
+
 rollback;
 \echo 'PASS: empty deck, own deck, wrong mode, legacy slot, expired lobby, out-of-range turn, duplicate action, subsequent attack, guest turn, guest own slot and alias deduplication, empty guest deck, outsider, missing identity, anonymous grant'
