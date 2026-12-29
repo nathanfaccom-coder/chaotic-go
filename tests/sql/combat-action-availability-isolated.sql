@@ -25,6 +25,7 @@ create policy match_declarations on public.chaotic_combat_declarations for selec
 \ir ../../supabase/migrations/20261120140500_combat_action_availability.sql
 \ir ../../supabase/migrations/20261221044000_combat_attack_requires_own_slot.sql
 \ir ../../supabase/migrations/20261222183400_combat_availability_valid_cards.sql
+\ir ../../supabase/migrations/20261229083500_combat_availability_participant_consistency.sql
 insert into public.chaotic_match_turns values ('00000000-0000-4000-8000-000000000010','00000000-0000-4000-8000-000000000001','00000000-0000-4000-8000-000000000002','00000000-0000-4000-8000-000000000001',1,'active');
 insert into public.chaotic_lobbies values ('00000000-0000-4000-8000-000000000010','00000000-0000-4000-8000-000000000001','00000000-0000-4000-8000-000000000002','1x1','ready',now()+interval '1 hour');
 insert into public.chaotic_game_nodes values ('00000000-0000-4000-8000-000000000002','decks/1x1_slot_3');
@@ -568,6 +569,36 @@ reset role;
 do $guest_positive$ begin
  if (select count(*) from public.chaotic_combat_declarations) <> 6 then raise exception 'Guest actions did not persist exactly once'; end if;
 end $guest_positive$;
+
+-- Both rows remain visible to the guest, but their host identities disagree.
+update public.chaotic_match_turns set turn_no=11;
+update public.chaotic_lobbies set host_id='00000000-0000-4000-8000-000000000003';
+set local role authenticated;
+do $participant_consistency$ begin
+  begin
+    perform public.chaotic_my_combat_action_availability('00000000-0000-4000-8000-000000000010');
+    raise exception 'Mismatched host accepted by availability';
+  exception when insufficient_privilege then
+    if sqlerrm <> 'Participantes da sala e partida divergentes' then raise; end if;
+  end;
+  begin
+    perform public.chaotic_declare_combat_action('00000000-0000-4000-8000-000000000010',11,'attack',2,1);
+    raise exception 'Mismatched host accepted by declaration';
+  exception when raise_exception then
+    if sqlerrm <> 'Sala indisponível ou jogadores alterados' then raise; end if;
+  end;
+end $participant_consistency$;
+reset role;
+do $participant_consistency$ begin
+  if (select count(*) from public.chaotic_combat_declarations) <> 6 then raise exception 'Rejected mismatch persisted'; end if;
+end $participant_consistency$;
+update public.chaotic_lobbies set host_id='00000000-0000-4000-8000-000000000001';
+set local role authenticated;
+do $participant_consistency$ declare a jsonb; begin
+  a:=public.chaotic_my_combat_action_availability('00000000-0000-4000-8000-000000000010');
+  if a->'can_declare_attack' is distinct from 'true'::jsonb then raise exception 'Matching participants did not restore availability: %',a; end if;
+end $participant_consistency$;
+reset role;
 
 rollback;
 \echo 'PASS: empty deck, own deck, wrong mode, legacy slot, expired lobby, out-of-range turn, duplicate action, subsequent attack, guest turn, guest own slot and alias deduplication, empty guest deck, outsider, missing identity, anonymous grant'
