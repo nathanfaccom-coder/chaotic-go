@@ -1,6 +1,13 @@
 # Chaotic GO — Development status
 
-Updated: 2026-12-21 America/Sao_Paulo.
+Updated: 2026-12-29 America/Sao_Paulo.
+
+## 2026-12-29 — Participant consistency regression
+- Commit cedc837320303e0fea55a717d1e3dea2d3ab7fc2 loads the effective 20261229083500 migration in the isolated SQL fixture and tests mismatched host rejection by both RPCs, unchanged declaration count, and restored availability after matching identities. Previous head c6be8d23 push CI 52512080022 succeeded but did not load this migration in the fixture.
+- Exact regression push CI: [{"id":52554354648,"status":"queued","conclusion":null}]. No local execution, merge or production write.
+- Next: verify exact regression CI and add null/guest mismatch coverage; review staging before merge. Preserve Duardin.
+
+
 
 ## 2026-12-21 — Stale turn regression
 - Prior head 1eda503adbf9ecdc1d900830173de31c7f3e66d1 passed push CI 50916308418. New commit 7fc6e380ff2bdcc592a5f530d31820c1bd66a43b tests stale expected turn for current player and unchanged persisted row count. Push CI: []. No local execution, merge or production write.
