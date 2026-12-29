@@ -600,5 +600,49 @@ do $participant_consistency$ declare a jsonb; begin
 end $participant_consistency$;
 reset role;
 
+
+-- Keep the host visible in both rows while the guest identity diverges or is null.
+update public.chaotic_match_turns set current_player=host_id, turn_no=12;
+update public.chaotic_game_nodes set data='{"ataques":["host_recovery_attack"]}'::jsonb
+ where user_id='00000000-0000-4000-8000-000000000001' and node_path='decks/1x1_1';
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',true);
+do $guest_consistency$
+declare bad_guest uuid;
+begin
+ foreach bad_guest in array array['00000000-0000-4000-8000-000000000003'::uuid,null::uuid] loop
+  update public.chaotic_lobbies set guest_id=bad_guest;
+  set local role authenticated;
+  begin
+   perform public.chaotic_my_combat_action_availability('00000000-0000-4000-8000-000000000010');
+   raise exception 'Divergent or null guest accepted by availability';
+  exception when insufficient_privilege then
+   if sqlerrm <> 'Participantes da sala e partida divergentes' then raise; end if;
+  end;
+  begin
+   perform public.chaotic_declare_combat_action('00000000-0000-4000-8000-000000000010',12,'attack',1,1);
+   raise exception 'Divergent or null guest accepted by declaration';
+  exception when raise_exception then
+   if sqlerrm <> 'Sala indisponível ou jogadores alterados' then raise; end if;
+  end;
+  reset role;
+  if (select count(*) from public.chaotic_combat_declarations) <> 6 then
+   raise exception 'Rejected guest mismatch persisted';
+  end if;
+ end loop;
+end $guest_consistency$;
+update public.chaotic_lobbies set guest_id='00000000-0000-4000-8000-000000000002';
+set local role authenticated;
+do $guest_recovery$ declare a jsonb; r public.chaotic_combat_declarations; begin
+ a:=public.chaotic_my_combat_action_availability('00000000-0000-4000-8000-000000000010');
+ if a->'can_declare_attack' is distinct from 'true'::jsonb then raise exception 'Restored guest did not unlock host attack: %',a; end if;
+ r:=public.chaotic_declare_combat_action('00000000-0000-4000-8000-000000000010',12,'attack',1,1);
+ if r.card_id is distinct from 'host_recovery_attack' or r.actor_id is distinct from auth.uid() then raise exception 'Restored host attack resolved incorrectly'; end if;
+end $guest_recovery$;
+reset role;
+do $guest_recovery$ begin
+ if (select count(*) from public.chaotic_combat_declarations) <> 7 then raise exception 'Restored host attack did not persist exactly once'; end if;
+end $guest_recovery$;
+
+
 rollback;
 \echo 'PASS: empty deck, own deck, wrong mode, legacy slot, expired lobby, out-of-range turn, duplicate action, subsequent attack, guest turn, guest own slot and alias deduplication, empty guest deck, outsider, missing identity, anonymous grant'
