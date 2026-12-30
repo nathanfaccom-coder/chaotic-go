@@ -644,5 +644,31 @@ do $guest_recovery$ begin
 end $guest_recovery$;
 
 
+
+-- Alternating actors: guest may attack on the next turn, host may not.
+update public.chaotic_match_turns set turn_no=13,current_player=guest_id;
+set local role authenticated;
+do $alternating$ declare a jsonb; begin
+ a:=public.chaotic_my_combat_action_availability('00000000-0000-4000-8000-000000000010');
+ if a->'can_declare_attack' is distinct from 'false'::jsonb then raise exception 'Host attack available on guest turn: %',a; end if;
+ begin
+  perform public.chaotic_declare_combat_action('00000000-0000-4000-8000-000000000010',13,'attack',1,1);
+  raise exception 'Host attack accepted on guest turn';
+ exception when raise_exception then
+  if sqlerrm <> 'Não é sua vez ou o turno mudou' then raise; end if;
+ end;
+end $alternating$;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000002',true);
+do $alternating$ declare a jsonb; r public.chaotic_combat_declarations; begin
+ a:=public.chaotic_my_combat_action_availability('00000000-0000-4000-8000-000000000010');
+ if a->'can_declare_attack' is distinct from 'true'::jsonb then raise exception 'Guest attack unavailable on next turn: %',a; end if;
+ r:=public.chaotic_declare_combat_action('00000000-0000-4000-8000-000000000010',13,'attack',2,1);
+ if r.actor_id is distinct from auth.uid() or r.card_id is distinct from 'guest_attack' or r.turn_no is distinct from 13 then raise exception 'Guest next-turn attack incorrect'; end if;
+end $alternating$;
+reset role;
+do $alternating$ begin
+ if (select count(*) from public.chaotic_combat_declarations) <> 8 then raise exception 'Alternating turn did not persist exactly one action'; end if;
+end $alternating$;
+
 rollback;
 \echo 'PASS: empty deck, own deck, wrong mode, legacy slot, expired lobby, out-of-range turn, duplicate action, subsequent attack, guest turn, guest own slot and alias deduplication, empty guest deck, outsider, missing identity, anonymous grant'
