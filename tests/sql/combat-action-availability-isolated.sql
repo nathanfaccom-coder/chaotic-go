@@ -670,5 +670,27 @@ do $alternating$ begin
  if (select count(*) from public.chaotic_combat_declarations) <> 8 then raise exception 'Alternating turn did not persist exactly one action'; end if;
 end $alternating$;
 
+
+-- A completed turn must not permit a second action of a different kind.
+set local role authenticated;
+do $cross_kind_duplicate$
+declare a jsonb;
+begin
+ a:=public.chaotic_my_combat_action_availability('00000000-0000-4000-8000-000000000010');
+ if a->'can_declare_creature' is distinct from 'false'::jsonb or a->'can_declare_attack' is distinct from 'false'::jsonb then
+  raise exception 'Completed guest turn still exposes an action: %',a;
+ end if;
+ begin
+  perform public.chaotic_declare_combat_action('00000000-0000-4000-8000-000000000010',13,'creature',3,1);
+  raise exception 'Cross-kind duplicate accepted';
+ exception when raise_exception then
+  if sqlerrm <> 'Já foi registrada uma ação neste turno' then raise; end if;
+ end;
+end $cross_kind_duplicate$;
+reset role;
+do $cross_kind_duplicate$ begin
+ if (select count(*) from public.chaotic_combat_declarations) <> 8 then raise exception 'Cross-kind duplicate changed persisted row count'; end if;
+end $cross_kind_duplicate$;
+
 rollback;
 \echo 'PASS: empty deck, own deck, wrong mode, legacy slot, expired lobby, out-of-range turn, duplicate action, subsequent attack, guest turn, guest own slot and alias deduplication, empty guest deck, outsider, missing identity, anonymous grant'
